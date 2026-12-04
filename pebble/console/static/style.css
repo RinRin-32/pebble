@@ -320,8 +320,23 @@
     font-weight: 500;
     color: var(--ink);
   }
+  /* .scell clips (ellipsis); the badge border and padding overhang the
+     text line, so its cell must not clip and the badge sizes as a box. */
+  #saved-coord-cards .scell:has(.kind-tag) {
+    overflow: visible;
+    line-height: 1;
+  }
   #saved-coord-cards .kind-tag {
+    display: inline-block;
     font-size: 10px;
+    line-height: 14px;
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+  /* no recorded usage renders as an em-dash; skip the line rather than
+     show "- context" */
+  #saved-coord-cards .scell:has(.ctx-idle) {
+    display: none;
   }
   #saved-coord-cards .dash-row.ws-delete-mode .dash-row-main {
     padding-left: 40px;
