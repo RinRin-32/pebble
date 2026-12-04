@@ -1868,7 +1868,7 @@
   }
   .msg.assistant .msg-body pre {
     margin: 8px 0;
-    border-radius: 10px;
+    border-radius: 8px;
   }
   .msg.user {
     width: fit-content;
@@ -1877,7 +1877,7 @@
     padding: 9px 14px;
     background: var(--panel);
     border: 1px solid var(--hair);
-    border-radius: 18px;
+    border-radius: 14px;
   }
   .msg.user.system-nudge {
     width: auto;
@@ -1906,12 +1906,12 @@
   .composer--chat {
     margin: 0 10px calc(8px + env(safe-area-inset-bottom));
     padding: 8px 8px 8px 14px;
-    border-radius: 24px;
+    border-radius: 14px;
   }
   .composer--chat .composer-send {
     width: 40px;
     padding: 0;
-    border-radius: 50%;
+    border-radius: 10px;
     font-size: 18px;
   }
   /* Token / tool / turn counters are desk detail; the bar stays only while

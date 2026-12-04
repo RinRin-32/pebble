@@ -198,19 +198,19 @@
   .launcher-kinds {
     align-self: center;
     margin-bottom: 2px;
-    border-radius: 999px;
+    border-radius: 10px;
   }
   .kind-btn {
     min-height: 32px;
     padding: 4px 12px;
-    border-radius: 999px;
+    border-radius: 7px;
     font-size: 13px;
   }
   #home-coord-composer-mount .composer {
     padding: 10px 10px 8px 16px;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
-    border-radius: 24px;
+    border-radius: 14px;
     box-shadow: 0 2px 14px rgba(0, 0, 0, 0.07);
   }
   #home-coord-composer-mount .composer-input {
@@ -221,7 +221,7 @@
   #home-coord-composer-mount .composer-attach,
   #home-coord-composer-mount .composer-options-btn {
     height: 36px;
-    border-radius: 18px;
+    border-radius: 8px;
   }
   #home-coord-composer-mount .composer-attach {
     width: 36px;
@@ -229,7 +229,7 @@
   #home-coord-composer-mount .composer-send {
     height: 40px;
     padding: 0 18px;
-    border-radius: 20px;
+    border-radius: 10px;
   }
   /* The dock grows upward when Options opens; cap it so the keyboard plus
      the option grid can never cover the whole screen. */
@@ -238,11 +238,13 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  /* Saved sessions read as a recent-chats list: name + when, no table. */
+  /* Saved sessions read as a grouped recent-chats list: the title on top,
+     kind + context use underneath, when on the right.  Cells are found by
+     what they hold, since the visible columns vary per cluster. */
   #saved-coordinators .dash-header {
     flex-wrap: wrap;
     gap: 8px;
-    padding: 0 4px 6px;
+    padding: 0 2px 8px;
     background: none;
     border: none;
   }
@@ -253,35 +255,87 @@
     flex: 1;
     min-height: 40px;
     font-size: 16px;
-    border-radius: 20px;
-    padding: 0 14px;
+    border-radius: 10px;
+    padding: 0 12px 0 34px;
+    background: var(--panel)
+      no-repeat 11px 50% / 15px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
   }
   #coord-saved-colheaders {
     display: none;
   }
-  #saved-coord-cards .dash-row {
-    border-left: none;
+  #saved-coord-cards {
+    background: var(--panel);
+    border: 1px solid var(--hair);
     border-radius: 12px;
+    overflow: hidden;
+  }
+  #saved-coord-cards .dash-row {
+    border: none;
+    border-left: none;
+    border-radius: 0;
     background: none;
   }
-  #saved-coord-cards .dash-row-main {
-    grid-template-columns: minmax(0, 1fr) auto !important;
-    gap: 12px;
-    min-height: 48px;
-    padding: 8px 12px;
+  #saved-coord-cards .dash-row + .dash-row {
+    border-top: 1px solid var(--hair);
   }
-  #saved-coord-cards .scell:nth-child(2),
-  #saved-coord-cards .scell:nth-child(3),
-  #saved-coord-cards .scell:nth-child(4) {
+  #saved-coord-cards .dash-row:active {
+    background: var(--hover, rgba(127, 127, 127, 0.08));
+  }
+  #saved-coord-cards .dash-row-main {
+    grid-template-columns: auto minmax(0, 1fr) auto !important;
+    grid-template-areas:
+      "name name last"
+      "kind ctx  ctx";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 3px;
+    min-height: 58px;
+    padding: 9px 14px;
+  }
+  #saved-coord-cards .scell {
     display: none;
+  }
+  #saved-coord-cards .scell:has(.scell-name) {
+    display: block;
+    grid-area: name;
+  }
+  #saved-coord-cards .scell:has(.kind-tag) {
+    display: block;
+    grid-area: kind;
+  }
+  #saved-coord-cards .scell:has(.dash-cell-ctx) {
+    display: block;
+    grid-area: ctx;
+    text-align: left;
+  }
+  #saved-coord-cards .scell:last-child {
+    display: block;
+    grid-area: last;
+    color: var(--ink-3);
+    font-size: 12px;
   }
   #saved-coord-cards .scell-nm {
     font-size: 15px;
+    font-weight: 500;
     color: var(--ink);
   }
-  #saved-coord-cards .scell:last-child {
-    color: var(--ink-3);
+  #saved-coord-cards .kind-tag {
+    font-size: 10px;
+  }
+  #saved-coord-cards .dash-row.ws-delete-mode .dash-row-main {
+    padding-left: 40px;
+  }
+  #saved-coord-cards .dash-cell-ctx {
+    display: inline;
     font-size: 12px;
+    color: var(--ink-3);
+  }
+  #saved-coord-cards .dash-cell-ctx::after {
+    content: " context";
+  }
+  #coord-saved-footer {
+    padding: 8px 4px 0;
   }
 }
 
