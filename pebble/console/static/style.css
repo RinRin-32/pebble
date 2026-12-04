@@ -151,6 +151,79 @@
 .home-greeting {
   display: none;
 }
+/* Desktop home: the same landing in one centred column — greeting, the
+   launcher as a raised card, then the saved sessions as a clean table. */
+@media (min-width: 701px) {
+  #view-home {
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  .home-greeting {
+    display: block;
+    margin: 5vh 0 2px;
+    font-family: var(--font-ui);
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-align: center;
+    color: var(--ink);
+  }
+  #view-home:has(> #saved-coordinators[style*="none"]) .home-greeting {
+    margin-top: 16vh;
+  }
+  .launcher-kinds {
+    align-self: center;
+    border-radius: 10px;
+  }
+  .kind-btn {
+    border-radius: 7px;
+  }
+  #home-coord-composer-mount .composer {
+    padding: 12px 14px;
+    border: 1px solid var(--hair-2);
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.04),
+      0 8px 28px rgba(0, 0, 0, 0.06);
+  }
+  #home-coord-composer-mount .composer-input {
+    font-family: var(--font-ui);
+    font-size: 15px;
+    resize: none;
+    border: none;
+    background: none;
+  }
+  #home-coord-composer-mount .composer-input:focus-visible {
+    box-shadow: none;
+    outline: none;
+  }
+  #home-coord-composer-mount .composer-attach,
+  #home-coord-composer-mount .composer-options-btn,
+  #home-coord-composer-mount .composer-send {
+    border-radius: 8px;
+  }
+  #saved-coordinators {
+    border: 1px solid var(--hair);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  #saved-coordinators .dash-header {
+    background: none;
+  }
+  #saved-coordinators .saved-filter {
+    border-radius: 8px;
+    padding-left: 28px;
+    background: var(--bg)
+      no-repeat 9px 50% / 13px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  }
+  #saved-coord-cards .dash-row {
+    border-left-color: transparent;
+  }
+}
 @media (max-width: 700px) {
   #main {
     overscroll-behavior: contain;

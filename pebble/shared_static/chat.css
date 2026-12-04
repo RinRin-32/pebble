@@ -1851,71 +1851,138 @@
 }
 
 /* ==========================================================================
-   Phone chat (<700px) — shaped like the ChatGPT / Claude apps: the assistant
-   writes straight onto the page, the user's turns are right-aligned bubbles,
-   body text grows to a readable 15px, and the composer floats as a rounded
-   box.  Last in the file so it overrides the base .msg variants above.
+   Chat-app shape (every width) — like the ChatGPT / Claude apps: the
+   assistant writes straight onto the page, the user's turns are
+   right-aligned bubbles, reasoning is a clamped preview a click expands
+   (shell.js), and the composer is a rounded box in the UI font.  Last in the
+   file so it overrides the base .msg variants above.
    ========================================================================== */
+.msg {
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+.msg.assistant {
+  padding: 4px 2px;
+  background: none;
+  border: none;
+}
+.msg.assistant .msg-body pre {
+  margin: 8px 0;
+  border-radius: 8px;
+}
+.msg.user {
+  width: fit-content;
+  max-width: min(85%, 640px);
+  margin-left: auto;
+  padding: 9px 14px;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+}
+.msg.user.system-nudge {
+  width: auto;
+  max-width: none;
+  margin-left: 0;
+  border-radius: var(--r-sm);
+}
+.msg.reasoning {
+  padding: 2px 10px;
+  background: none;
+  border: none;
+  border-left: 2px solid var(--hair-2);
+  border-radius: 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+/* The trace itself is clamped: the interactive pane writes reasoning text
+   straight into .msg.reasoning, with no .msg-body. */
+.msg.reasoning:not(.is-expanded) {
+  max-height: calc(4.8em + 4px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 35%, transparent);
+  mask-image: linear-gradient(#000 35%, transparent);
+}
+.composer--chat {
+  padding: 10px 10px 10px 14px;
+  border-radius: 14px;
+  border-color: var(--hair-2);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 6px 20px rgba(0, 0, 0, 0.05);
+}
+.composer--chat .composer-input {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  resize: none;
+}
+.composer--chat .composer-send {
+  width: 36px;
+  padding: 0;
+  border-radius: 10px;
+  font-size: 17px;
+}
+
+/* Desktop: one centred reading column, like the chat apps.  The padding
+   form (not max-width on each child) keeps right-aligned user bubbles on
+   the column's edge and still fits narrow split panes. */
+@media (min-width: 701px) {
+  /* html-prefixed: the pane sheets (coord-chrome.css, interactive.css)
+     load after this one and set their own padding. */
+  html #coord-messages,
+  html .pane--embedded .pane-messages {
+    padding-left: max(20px, calc((100% - 780px) / 2));
+    padding-right: max(20px, calc((100% - 780px) / 2));
+  }
+  .msg + .msg {
+    margin-top: 6px;
+  }
+  .composer--chat {
+    width: min(780px, calc(100% - 32px));
+    margin: 4px auto 16px;
+    box-sizing: border-box;
+  }
+  .ws-status-bar {
+    padding-left: max(16px, calc((100% - 780px) / 2 + 4px));
+    padding-right: max(16px, calc((100% - 780px) / 2 + 4px));
+    background: none;
+    border-top: none;
+  }
+}
+
+/* Mouse: the hover actions no longer overlay the text now that messages are
+   unboxed — under an assistant reply (like the chat apps), and just left of
+   a user bubble. */
+@media (min-width: 701px) and (hover: hover) {
+  .msg.assistant .msg-actions {
+    position: static;
+    justify-content: flex-start;
+    min-height: 24px;
+    margin: 2px 0 0 -6px;
+  }
+  .msg.user:not(.system-nudge) .msg-actions {
+    top: 50%;
+    right: 100%;
+    padding-right: 4px; /* flush to the bubble so hover survives the move */
+    transform: translateY(-50%);
+  }
+}
+
+/* Phones: bigger body text, the composer clears the home indicator, and the
+   token / tool / turn counters only show while they warn about the context
+   window or a dropped connection. */
 @media (max-width: 700px) {
   .msg {
     font-size: 15px;
     line-height: 1.6;
   }
-  .msg.assistant {
-    padding: 4px 2px;
-    background: none;
-    border: none;
-  }
-  .msg.assistant .msg-body pre {
-    margin: 8px 0;
-    border-radius: 8px;
-  }
-  .msg.user {
-    width: fit-content;
-    max-width: 85%;
-    margin-left: auto;
-    padding: 9px 14px;
-    background: var(--panel);
-    border: 1px solid var(--hair);
-    border-radius: 14px;
-  }
-  .msg.user.system-nudge {
-    width: auto;
-    max-width: none;
-    margin-left: 0;
-    border-radius: var(--r-sm);
-  }
-  /* Reasoning is a clamped, fading preview; a tap expands it (shell.js). */
-  .msg.reasoning {
-    padding: 2px 10px;
-    background: none;
-    border: none;
-    border-left: 2px solid var(--hair-2);
-    border-radius: 0;
-    font-size: 13px;
-    cursor: pointer;
-  }
-  /* The trace itself is clamped: the interactive pane writes reasoning
-     text straight into .msg.reasoning, with no .msg-body. */
-  .msg.reasoning:not(.is-expanded) {
-    max-height: calc(4.8em + 4px);
-    overflow: hidden;
-    -webkit-mask-image: linear-gradient(#000 35%, transparent);
-    mask-image: linear-gradient(#000 35%, transparent);
-  }
   .composer--chat {
     margin: 0 10px calc(8px + env(safe-area-inset-bottom));
     padding: 8px 8px 8px 14px;
-    border-radius: 14px;
   }
   .composer--chat .composer-send {
     width: 40px;
-    padding: 0;
-    border-radius: 10px;
     font-size: 18px;
   }
-  /* Token / tool / turn counters are desk detail; the bar stays only while
-     it warns about the context window or a dropped connection. */
   .ws-status-bar:not(.ws-sb-warn):not(.ws-sb-danger):not(.ws-sb-disconnected) {
     display: none;
   }

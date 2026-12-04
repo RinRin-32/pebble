@@ -612,15 +612,11 @@ async function mountShell() {
     vv.addEventListener("scroll", syncViewport);
     syncViewport();
   }
-  // Phones show a reasoning trace as a clamped preview (chat.css); a tap
+  // A reasoning trace shows as a clamped preview (chat.css); a click or tap
   // expands or re-collapses it.  Finishing a text selection inside the trace
   // is not a tap, and links / buttons inside it keep their own behaviour.
   // The clamp is visual only — the full text stays in the accessibility tree.
-  const phoneChat = window.matchMedia
-    ? window.matchMedia("(max-width: 700px)")
-    : null;
   document.addEventListener("click", (e) => {
-    if (!phoneChat || !phoneChat.matches) return;
     if (!(e.target instanceof Element)) return;
     const trace = e.target.closest(".msg.reasoning");
     if (!trace || e.target.closest("a, button, summary, input, textarea")) {

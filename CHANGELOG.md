@@ -128,22 +128,25 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
-- **Phone layout redesigned.** Below 700px the console reads like a chat app.
-  - The page is locked to the visible screen, so it no longer slides around
-    or zooms. The composer stays directly above the on-screen keyboard and
-    clears the notch and home indicator. Text fields are at least 16px, so
-    iOS no longer zooms in on focus.
-  - The home page has a greeting, the saved sessions as a plain list, and
-    the launcher docked at the bottom.
-  - In chats, your messages are right-aligned bubbles and the assistant's
-    replies sit directly on the page.
-  - Reasoning collapses to a preview you tap to expand. Message actions sit
-    under the message instead of covering it.
-  - The token/turn status bar shows only when it has a warning. The
-    coordinator's children/tasks panel starts collapsed and is hidden while
-    empty.
-  - Toasts appear at the top of the screen.
-  - Desktop is unchanged.
+- **Chat-app redesign of the web UI, phone and desktop.**
+  - Chats: your messages are right-aligned bubbles, the assistant's replies
+    sit directly on the page, and reasoning collapses to a short preview
+    you click or tap to expand. The composer is a rounded box in the UI
+    font. On desktop the conversation is one centred column, and hover
+    actions sit under a reply or beside your bubble instead of covering
+    text.
+  - The coordinator's children/tasks column is hidden until it has
+    something to list.
+  - Home: a "What should we work on?" greeting and the launcher as a
+    raised card. On desktop the saved sessions stay a full table in a
+    rounded card. On phones they become a two-line list (title, then kind
+    and context use).
+  - Phones: the page is locked to the visible screen, so it no longer
+    slides around or zooms. The composer stays directly above the keyboard
+    and clears the notch and home indicator. Text fields are at least 16px,
+    so iOS no longer zooms in on focus. The token/turn status bar shows
+    only while it has a warning, and toasts appear at the top.
+  - New pixel-art pebble logo and favicon.
 
 - **Breaking (1.8): compaction feedback moved from `info` events to the
   typed `compaction` SSE event.** Pre-1.8 SSE/SDK clients that ignore
