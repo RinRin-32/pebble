@@ -143,6 +143,291 @@
 }
 
 /* ==========================================================================
+   Phone home — the chat-app landing: a greeting, recent sessions as a plain
+   list, and the launcher docked to the bottom of the screen like a chat
+   composer.  #main loses its bottom padding so the dock sits flush; the other
+   views keep that breathing room themselves.
+   ========================================================================== */
+.home-greeting {
+  display: none;
+}
+/* Desktop home: the same landing in one centred column — greeting, the
+   launcher as a raised card, then the saved sessions as a clean table. */
+@media (min-width: 701px) {
+  #view-home {
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  .home-greeting {
+    display: block;
+    margin: 5vh 0 2px;
+    font-family: var(--font-ui);
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-align: center;
+    color: var(--ink);
+  }
+  #view-home:has(> #saved-coordinators[style*="none"]) .home-greeting {
+    margin-top: 16vh;
+  }
+  .launcher-kinds {
+    align-self: center;
+    border-radius: 10px;
+  }
+  .kind-btn {
+    border-radius: 7px;
+  }
+  #home-coord-composer-mount .composer {
+    padding: 12px 14px;
+    border: 1px solid var(--hair-2);
+    border-radius: 14px;
+    background: var(--panel);
+    box-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.04),
+      0 8px 28px rgba(0, 0, 0, 0.06);
+  }
+  #home-coord-composer-mount .composer-input {
+    font-family: var(--font-ui);
+    font-size: 15px;
+    resize: none;
+    border: none;
+    background: none;
+  }
+  #home-coord-composer-mount .composer-input:focus-visible {
+    box-shadow: none;
+    outline: none;
+  }
+  #home-coord-composer-mount .composer-attach,
+  #home-coord-composer-mount .composer-options-btn,
+  #home-coord-composer-mount .composer-send {
+    border-radius: 8px;
+  }
+  #saved-coordinators {
+    border: 1px solid var(--hair);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--panel);
+  }
+  #saved-coordinators .dash-header {
+    background: none;
+  }
+  #saved-coordinators .saved-filter {
+    border-radius: 8px;
+    padding-left: 28px;
+    background: var(--bg)
+      no-repeat 9px 50% / 13px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  }
+  #saved-coord-cards .dash-row {
+    border-left-color: transparent;
+  }
+}
+@media (max-width: 700px) {
+  #main {
+    overscroll-behavior: contain;
+  }
+  body #main {
+    padding-bottom: 0;
+  }
+  #view-filtered,
+  #view-admin {
+    padding-bottom: 48px;
+  }
+  #view-home {
+    min-height: 100%;
+    gap: 14px;
+  }
+  .home-greeting {
+    display: block;
+    order: 1;
+    margin: 8px 0 0;
+    padding: 16px 8px 4px;
+    font: 600 24px/1.25 var(--font-ui);
+    color: var(--ink);
+    text-align: center;
+    letter-spacing: -0.01em;
+  }
+  /* With no saved sessions the greeting floats in the middle of the screen. */
+  #view-home:has(> #saved-coordinators[style*="none"]) .home-greeting {
+    margin-top: auto;
+  }
+  #saved-coordinators {
+    order: 2;
+  }
+  #coord-composer-panel {
+    order: 3;
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-top: auto;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+  .home-composer-error:empty {
+    display: none;
+  }
+  .launcher-kinds {
+    align-self: center;
+    margin-bottom: 2px;
+    border-radius: 10px;
+  }
+  .kind-btn {
+    min-height: 32px;
+    padding: 4px 12px;
+    border-radius: 7px;
+    font-size: 13px;
+  }
+  #home-coord-composer-mount .composer {
+    padding: 10px 10px 8px 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.07);
+  }
+  #home-coord-composer-mount .composer-input {
+    min-height: 44px;
+    padding: 4px 0;
+    border: none;
+  }
+  #home-coord-composer-mount .composer-attach,
+  #home-coord-composer-mount .composer-options-btn {
+    height: 36px;
+    border-radius: 8px;
+  }
+  #home-coord-composer-mount .composer-attach {
+    width: 36px;
+  }
+  #home-coord-composer-mount .composer-send {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 10px;
+  }
+  /* The dock grows upward when Options opens; cap it so the keyboard plus
+     the option grid can never cover the whole screen. */
+  #home-coord-composer-mount .composer-options-panel {
+    max-height: 32svh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* Saved sessions read as a grouped recent-chats list: the title on top,
+     kind + context use underneath, when on the right.  Cells are found by
+     what they hold, since the visible columns vary per cluster. */
+  #saved-coordinators .dash-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 2px 8px;
+    background: none;
+    border: none;
+  }
+  #saved-coordinators .saved-toolbar {
+    flex: 1 1 100%;
+  }
+  #saved-coordinators .saved-filter {
+    flex: 1;
+    min-height: 40px;
+    font-size: 16px;
+    border-radius: 10px;
+    padding: 0 12px 0 34px;
+    background: var(--panel)
+      no-repeat 11px 50% / 15px
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+  }
+  #coord-saved-colheaders {
+    display: none;
+  }
+  #saved-coord-cards {
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  #saved-coord-cards .dash-row {
+    border: none;
+    border-left: none;
+    border-radius: 0;
+    background: none;
+  }
+  #saved-coord-cards .dash-row + .dash-row {
+    border-top: 1px solid var(--hair);
+  }
+  #saved-coord-cards .dash-row:active {
+    background: var(--hover, rgba(127, 127, 127, 0.08));
+  }
+  #saved-coord-cards .dash-row-main {
+    grid-template-columns: auto minmax(0, 1fr) auto !important;
+    grid-template-areas:
+      "name name last"
+      "kind ctx  ctx";
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 3px;
+    min-height: 58px;
+    padding: 9px 14px;
+  }
+  #saved-coord-cards .scell {
+    display: none;
+  }
+  #saved-coord-cards .scell:has(.scell-name) {
+    display: block;
+    grid-area: name;
+  }
+  #saved-coord-cards .scell:has(.kind-tag) {
+    display: block;
+    grid-area: kind;
+  }
+  #saved-coord-cards .scell:has(.dash-cell-ctx) {
+    display: block;
+    grid-area: ctx;
+    text-align: left;
+  }
+  #saved-coord-cards .scell:last-child {
+    display: block;
+    grid-area: last;
+    color: var(--ink-3);
+    font-size: 12px;
+  }
+  #saved-coord-cards .scell-nm {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  /* .scell clips (ellipsis); the badge border and padding overhang the
+     text line, so its cell must not clip and the badge sizes as a box. */
+  #saved-coord-cards .scell:has(.kind-tag) {
+    overflow: visible;
+    line-height: 1;
+  }
+  #saved-coord-cards .kind-tag {
+    display: inline-block;
+    font-size: 10px;
+    line-height: 14px;
+    padding: 0 5px;
+    border-radius: 4px;
+  }
+  /* no recorded usage renders as an em-dash; skip the line rather than
+     show "- context" */
+  #saved-coord-cards .scell:has(.ctx-idle) {
+    display: none;
+  }
+  #saved-coord-cards .dash-row.ws-delete-mode .dash-row-main {
+    padding-left: 40px;
+  }
+  #saved-coord-cards .dash-cell-ctx {
+    display: inline;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  #saved-coord-cards .dash-cell-ctx::after {
+    content: " context";
+  }
+  #coord-saved-footer {
+    padding: 8px 4px 0;
+  }
+}
+
+/* ==========================================================================
    Breadcrumb
    ========================================================================== */
 .breadcrumb {

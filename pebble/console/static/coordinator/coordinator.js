@@ -4752,6 +4752,10 @@ function createCoordinatorPane(root, wsId, opts) {
         sidebarToggleGlyph.textContent = next ? "\u25BE" : "\u25B8"; // ▾ / ▸
       }
     });
+    // Phones open with it collapsed so the conversation owns the screen.
+    if (window.matchMedia && window.matchMedia("(max-width: 700px)").matches) {
+      sidebarToggle.click();
+    }
   }
 
   // ------------------------------------------------------------------
