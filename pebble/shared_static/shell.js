@@ -591,6 +591,46 @@ async function mountShell() {
   });
   pm.onActiveChange(() => setDrawer(false));
 
+  // ----- Phone viewport lock -----
+  // Below the drawer breakpoint shell.css sizes the app from --pb-app-h, kept
+  // here at the VISIBLE viewport height.  Android (interactive-widget=
+  // resizes-content) already shrinks the layout for the keyboard; iOS Safari
+  // instead pans the page up under it, so pin the height and undo the pan to
+  // keep the composer directly above the keyboard.  Pinch-zoom also shrinks
+  // the visual viewport — skip while zoomed so zooming never resizes the app.
+  const vv = window.visualViewport;
+  if (vv) {
+    const syncViewport = () => {
+      if (Math.abs(vv.scale - 1) > 0.01) return;
+      document.documentElement.style.setProperty(
+        "--pb-app-h",
+        Math.round(vv.height) + "px",
+      );
+      if (window.scrollY) window.scrollTo(0, 0);
+    };
+    vv.addEventListener("resize", syncViewport);
+    vv.addEventListener("scroll", syncViewport);
+    syncViewport();
+  }
+  // Phones show a reasoning trace as a clamped preview (chat.css); a tap
+  // expands or re-collapses it.  Finishing a text selection inside the trace
+  // is not a tap, and links / buttons inside it keep their own behaviour.
+  // The clamp is visual only — the full text stays in the accessibility tree.
+  const phoneChat = window.matchMedia
+    ? window.matchMedia("(max-width: 700px)")
+    : null;
+  document.addEventListener("click", (e) => {
+    if (!phoneChat || !phoneChat.matches) return;
+    if (!(e.target instanceof Element)) return;
+    const trace = e.target.closest(".msg.reasoning");
+    if (!trace || e.target.closest("a, button, summary, input, textarea")) {
+      return;
+    }
+    const sel = window.getSelection();
+    if (sel && String(sel) && trace.contains(sel.anchorNode)) return;
+    trace.classList.toggle("is-expanded");
+  });
+
   // Pane keyboard accelerators (shared by every surface): the per-pane tab-menu
   // actions — close pane, edit/refresh title, fork, delete — driven off the
   // ACTIVE conversational pane's OWN menu, so the chord runs the exact action

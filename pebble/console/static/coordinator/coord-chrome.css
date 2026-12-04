@@ -555,4 +555,26 @@
   #coord-sidebar[aria-expanded="false"] {
     max-height: none;
   }
+  /* Phones: children + tasks is a slim disclosure bar under the
+     conversation (starts collapsed — coordinator.js), and leaves entirely
+     while it has nothing to list; the plan dock above the composer already
+     carries the tasks. */
+  #coord-sidebar.sidebar:not(:has(.ch-row)):not(:has(.task-row)) {
+    display: none;
+  }
+  #coord-sidebar.sidebar[aria-expanded="true"] {
+    max-height: 45svh;
+    overscroll-behavior: contain;
+  }
+  #coord-sidebar-toggle {
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
+  #coord-messages {
+    overscroll-behavior: contain;
+  }
 }

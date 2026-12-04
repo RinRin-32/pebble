@@ -143,6 +143,149 @@
 }
 
 /* ==========================================================================
+   Phone home — the chat-app landing: a greeting, recent sessions as a plain
+   list, and the launcher docked to the bottom of the screen like a chat
+   composer.  #main loses its bottom padding so the dock sits flush; the other
+   views keep that breathing room themselves.
+   ========================================================================== */
+.home-greeting {
+  display: none;
+}
+@media (max-width: 700px) {
+  #main {
+    overscroll-behavior: contain;
+  }
+  body #main {
+    padding-bottom: 0;
+  }
+  #view-filtered,
+  #view-admin {
+    padding-bottom: 48px;
+  }
+  #view-home {
+    min-height: 100%;
+    gap: 14px;
+  }
+  .home-greeting {
+    display: block;
+    order: 1;
+    margin: 8px 0 0;
+    padding: 16px 8px 4px;
+    font: 600 24px/1.25 var(--font-ui);
+    color: var(--ink);
+    text-align: center;
+    letter-spacing: -0.01em;
+  }
+  /* With no saved sessions the greeting floats in the middle of the screen. */
+  #view-home:has(> #saved-coordinators[style*="none"]) .home-greeting {
+    margin-top: auto;
+  }
+  #saved-coordinators {
+    order: 2;
+  }
+  #coord-composer-panel {
+    order: 3;
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    margin-top: auto;
+    padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+    background: var(--bg);
+  }
+  .home-composer-error:empty {
+    display: none;
+  }
+  .launcher-kinds {
+    align-self: center;
+    margin-bottom: 2px;
+    border-radius: 999px;
+  }
+  .kind-btn {
+    min-height: 32px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 13px;
+  }
+  #home-coord-composer-mount .composer {
+    padding: 10px 10px 8px 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 24px;
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.07);
+  }
+  #home-coord-composer-mount .composer-input {
+    min-height: 44px;
+    padding: 4px 0;
+    border: none;
+  }
+  #home-coord-composer-mount .composer-attach,
+  #home-coord-composer-mount .composer-options-btn {
+    height: 36px;
+    border-radius: 18px;
+  }
+  #home-coord-composer-mount .composer-attach {
+    width: 36px;
+  }
+  #home-coord-composer-mount .composer-send {
+    height: 40px;
+    padding: 0 18px;
+    border-radius: 20px;
+  }
+  /* The dock grows upward when Options opens; cap it so the keyboard plus
+     the option grid can never cover the whole screen. */
+  #home-coord-composer-mount .composer-options-panel {
+    max-height: 32svh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* Saved sessions read as a recent-chats list: name + when, no table. */
+  #saved-coordinators .dash-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 4px 6px;
+    background: none;
+    border: none;
+  }
+  #saved-coordinators .saved-toolbar {
+    flex: 1 1 100%;
+  }
+  #saved-coordinators .saved-filter {
+    flex: 1;
+    min-height: 40px;
+    font-size: 16px;
+    border-radius: 20px;
+    padding: 0 14px;
+  }
+  #coord-saved-colheaders {
+    display: none;
+  }
+  #saved-coord-cards .dash-row {
+    border-left: none;
+    border-radius: 12px;
+    background: none;
+  }
+  #saved-coord-cards .dash-row-main {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    gap: 12px;
+    min-height: 48px;
+    padding: 8px 12px;
+  }
+  #saved-coord-cards .scell:nth-child(2),
+  #saved-coord-cards .scell:nth-child(3),
+  #saved-coord-cards .scell:nth-child(4) {
+    display: none;
+  }
+  #saved-coord-cards .scell-nm {
+    font-size: 15px;
+    color: var(--ink);
+  }
+  #saved-coord-cards .scell:last-child {
+    color: var(--ink-3);
+    font-size: 12px;
+  }
+}
+
+/* ==========================================================================
    Breadcrumb
    ========================================================================== */
 .breadcrumb {

@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <title>pebble console</title>
     <link
       rel="icon"
@@ -100,6 +103,8 @@
        Nodes are reached via the bottom-bar node picker; #view-filtered
        remains for state/node drill-down deep-links. -->
       <div id="view-home">
+        <!-- Phone-only greeting (style.css); desktop keeps the bare launcher. -->
+        <h2 class="home-greeting">What should we work on?</h2>
         <!-- Persistent "start a new coordinator task" composer.  Visibility is
          gated on the admin.coordinator permission (same rule the existing
          +coordinator header button + modal use).  Submission errors surface

@@ -19,6 +19,9 @@
   /* --pb-rail-w is set by the rail's drag handle (frame.js); unset = 266px. */
   grid-template-columns: var(--pb-rail-w, 266px) 1fr;
   height: 100vh;
+  /* dvh tracks the mobile browser's collapsing toolbars; 100vh alone is the
+     LARGEST viewport there, which parks the composer under the toolbar. */
+  height: 100dvh;
   overflow: hidden;
 }
 /* Responsive: desktop-first.  Two rail modes beyond the default 266px column,
@@ -1476,10 +1479,102 @@
   .app.rail-open .rail-scrim {
     display: block;
   }
+  /* Phone layout lock: the app is exactly the VISIBLE viewport — shell.js
+     keeps --pb-app-h at visualViewport.height, so the composer rides just
+     above the on-screen keyboard (iOS Safari pans the page rather than
+     resizing it) — and the page itself never scrolls or rubber-bands; only
+     the pane bodies inside it scroll. */
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+  .app,
+  .app.rail-collapsed {
+    height: var(--pb-app-h, 100dvh);
+  }
+  /* iOS Safari zooms the page into any focused field under 16px and leaves
+     it zoomed.  Component rules size their fields with class selectors, so
+     this floor has to be !important to hold everywhere (composer, approval
+     feedback, filters, option selects, admin forms). */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em) !important;
+  }
   /* the tab strip scrolls horizontally (burger + [+] stay pinned); tabs
-     tighten so 2-3 stay legible */
+     tighten so 2-3 stay legible.  The bar clears the notch / status bar
+     (viewport-fit=cover) and its controls grow to touch size. */
   .tabbar {
-    padding: 8px 8px;
+    gap: 6px;
+    min-height: 52px;
+    padding: calc(6px + env(safe-area-inset-top))
+      max(8px, env(safe-area-inset-right)) 6px
+      max(8px, env(safe-area-inset-left));
+  }
+  .rail-burger {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+  .tab {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  /* the caret opens the tab menu (Close pane lives there now that the
+     floating × is hidden) — widen its hit area without moving the glyph */
+  .tab-caret {
+    margin: -8px -8px -8px 2px;
+    padding: 10px 8px;
+    font-size: 11px;
+  }
+  /* The side-panel toggle has no chrome of its own; on a phone give it the
+     icon-button look… */
+  .tb-side {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: none;
+    color: var(--ink-3);
+  }
+  /* …and draw it: phone fonts often lack ▥ and fall back to a colour emoji. */
+  .tb-side .tb-glyph {
+    display: none;
+  }
+  .tb-side::before {
+    content: "";
+    width: 18px;
+    height: 18px;
+    background-color: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  /* Toasts drop in under the tab bar; at the bottom they cover the composer. */
+  #toast {
+    top: calc(60px + env(safe-area-inset-top));
+    bottom: auto;
+    transform: translateX(-50%) translateY(-12px);
+  }
+  .rail {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    overscroll-behavior: contain;
+  }
+  /* drawer rows are thumb targets, not mouse rows */
+  .row,
+  .grp-head,
+  .grp-items .row {
+    min-height: 40px;
+    font-size: 14px;
+  }
+  /* A single pane fills the phone, so its floating × only covers the
+     conversation — the tab menu's "Close pane" does the same job. */
+  .cell-unsplit--close {
+    display: none;
   }
   .tabstrip {
     overflow-x: auto;

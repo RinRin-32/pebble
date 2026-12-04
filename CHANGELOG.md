@@ -128,6 +128,23 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Phone layout redesigned.** Below 700px the console reads like a chat app.
+  - The page is locked to the visible screen, so it no longer slides around
+    or zooms. The composer stays directly above the on-screen keyboard and
+    clears the notch and home indicator. Text fields are at least 16px, so
+    iOS no longer zooms in on focus.
+  - The home page has a greeting, the saved sessions as a plain list, and
+    the launcher docked at the bottom.
+  - In chats, your messages are right-aligned bubbles and the assistant's
+    replies sit directly on the page.
+  - Reasoning collapses to a preview you tap to expand. Message actions sit
+    under the message instead of covering it.
+  - The token/turn status bar shows only when it has a warning. The
+    coordinator's children/tasks panel starts collapsed and is hidden while
+    empty.
+  - Toasts appear at the top of the screen.
+  - Desktop is unchanged.
+
 - **Breaking (1.8): compaction feedback moved from `info` events to the
   typed `compaction` SSE event.** Pre-1.8 SSE/SDK clients that ignore
   unknown event types no longer see compaction lines (they are
