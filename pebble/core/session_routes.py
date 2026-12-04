@@ -2800,7 +2800,7 @@ def make_create_handler(
             # unspecified model for a restricted user falls back to a permitted
             # alias.  Checked against ``enforcement_uid`` (the acting user).
             if enforcement_uid:
-                from pebble.core.access import resolve_allowed_model
+                from pebble.core.access import allowed_model_set, resolve_allowed_model
                 from pebble.core.storage._registry import get_storage as _get_storage
 
                 _stm = _get_storage()
@@ -2826,14 +2826,33 @@ def make_create_handler(
                     # dropped from the fallback candidates: a transcription or
                     # voice model can't run a conversation.  An explicit request
                     # for one is still honoured as asked.
+                    #
+                    # The console binds its registry as ``coord_registry`` (it
+                    # has no ``registry``), and a coordinator's default is the
+                    # coordinator chain (coordinator.model_alias →
+                    # model.default_alias → registry.default), not the bare
+                    # registry default.  Reading only ``registry`` left the
+                    # console with no default and no known aliases, so a
+                    # restricted user's home-screen chat landed on the
+                    # alphabetically first allowed alias — the TTS model.
                     _known: set[str] | None = None
                     _default_alias = ""
                     try:
                         _reg = getattr(request.app.state, "registry", None)
+                        if _reg is None:
+                            _reg = getattr(request.app.state, "coord_registry", None)
                         if _reg is not None:
                             _known = set(_reg.list_aliases())
                             _default_alias = str(getattr(_reg, "default", "") or "")
                             _cs = getattr(request.app.state, "config_store", None)
+                            if _cs is not None and mgr.kind.value == "coordinator":
+                                from pebble.console.coordinator_alias import (
+                                    resolve_coordinator_alias,
+                                )
+
+                                _default_alias = resolve_coordinator_alias(
+                                    explicit=None, config_store=_cs, registry=_reg
+                                )
                             if _cs is not None:
                                 for _role_key in (
                                     "audio.stt_model_alias",
@@ -2851,7 +2870,13 @@ def make_create_handler(
                     )
                     if _model_err:
                         return JSONResponse({"error": _model_err}, status_code=403)
-                    if _eff_model:
+                    # Only a restricted user's coerced pick is pinned.  For an
+                    # unrestricted user the resolver just echoes the default,
+                    # which the session factory resolves itself — leaving the
+                    # body model empty keeps that contract.
+                    if _eff_model and (
+                        _requested_model or allowed_model_set(_stm, enforcement_uid)
+                    ):
                         body["model"] = _eff_model
 
             kwargs = cfg.create_build_kwargs(
