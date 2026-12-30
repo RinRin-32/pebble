@@ -131,6 +131,7 @@ export class RightPanel {
     this.viewport = (opts && opts.viewport) || (() => window.innerWidth);
     this.railWidth = (opts && opts.railWidth) || (() => 0);
     this.pref = 0; // preferred px width; 0 = closed
+    this.parked = 0; // the width to return to once the window has room again
     this.tabs = new Map(); // id -> {tab, body, onShow}
     this.active = null;
 
@@ -229,12 +230,20 @@ export class RightPanel {
       delete this.workspace.dataset.animating;
     }, 600);
     this.pref = open ? defaultRightWidth(this.viewport()) : 0;
+    this.parked = 0;
     this.layout();
   }
 
   layout() {
+    if (this.parked && this.viewport() >= FULLSCREEN_BELOW) {
+      this.pref = this.parked;
+      this.parked = 0;
+    }
     const c = computeColumns(this.viewport(), this.railWidth(), this.pref);
-    if (c.autoClosed) this.pref = 0;
+    if (c.autoClosed) {
+      this.parked = this.pref;
+      this.pref = 0;
+    }
     const open = c.right > 0;
     this.workspace.dataset.right = open ? (c.fullscreen ? "fullscreen" : "open") : "closed";
     this.workspace.style.setProperty("--pb-right-w", (c.fullscreen ? 0 : c.right) + "px");

@@ -1834,7 +1834,16 @@ h3.skill-spec-heading {
   user-select: all;
 }
 
-@media (max-width: 700px) {
+/* The narrow layouts follow the panel, not the window: the side menu and a
+   split view take their share of the window. */
+#admin-content {
+  container: admin / inline-size;
+}
+@container admin (max-width: 660px) {
+  #admin-tls .admin-colheaders,
+  #admin-tls .admin-row {
+    grid-template-columns: 1fr 1fr 82px 90px 76px;
+  }
   #admin-users .admin-colheaders,
   #admin-users .admin-row {
     grid-template-columns: 100px 1fr 80px;
@@ -2539,7 +2548,7 @@ h3.skill-spec-heading {
 /* ==========================================================================
    Governance: Responsive
    ========================================================================== */
-@media (max-width: 700px) {
+@container admin (max-width: 660px) {
   #admin-roles .admin-colheaders,
   #admin-roles .admin-row {
     grid-template-columns: 1fr 100px;
@@ -2604,6 +2613,8 @@ h3.skill-spec-heading {
   .usage-bar-row {
     grid-template-columns: 70px 1fr 50px;
   }
+}
+@media (max-width: 700px) {
   .perm-grid {
     grid-template-columns: 1fr;
   }
@@ -3020,7 +3031,7 @@ h3.skill-spec-heading {
   grid-template-columns: 1.5fr 80px 55px 45px 80px 95px 120px;
   gap: 0 6px;
 }
-@media (max-width: 700px) {
+@container admin (max-width: 660px) {
   .mcp-grid {
     grid-template-columns: 1fr 100px 130px;
   }
@@ -3683,7 +3694,7 @@ h3.skill-spec-heading {
   transform: rotate(90deg);
 }
 
-@media (max-width: 700px) {
+@container admin (max-width: 660px) {
   .oidc-identity-row {
     grid-template-columns: 70px 1fr 50px;
   }
@@ -3702,7 +3713,7 @@ h3.skill-spec-heading {
   grid-template-columns: 1.2fr 1.2fr 80px 90px 80px 160px;
   gap: 0 6px;
 }
-@media (max-width: 700px) {
+@container admin (max-width: 660px) {
   .models-grid {
     grid-template-columns: 1fr 80px 160px;
   }

@@ -570,7 +570,8 @@
 .composer-row.has-mic .composer-mic-btn {
   margin-left: auto;
 }
-.composer-row.has-mic .composer-send {
+.composer-row.has-mic .composer-send,
+.composer-row.has-mic .composer-voice-btn {
   margin-left: 0;
 }
 
@@ -1961,6 +1962,18 @@
   font-size: 17px;
 }
 
+/* A wide table scrolls by itself, not the whole conversation. */
+.msg .table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.msg .table-wrap th,
+.msg .table-wrap td {
+  padding: 4px 14px 4px 0;
+  text-align: left;
+  vertical-align: top;
+}
+
 /* Desktop: one centred reading column, like the chat apps.  The padding
    form (not max-width on each child) keeps right-aligned user bubbles on
    the column's edge and still fits narrow split panes. */
@@ -2059,9 +2072,6 @@
   .composer .composer-voice-btn,
   .composer--stacked .composer-voice-btn:not([hidden]) ~ .composer-send {
     margin-left: auto;
-  }
-  .composer-row.has-mic .composer-voice-btn {
-    margin-left: 0;
   }
 }
 /* Same place on wider screens, beside the launcher's Start button. */

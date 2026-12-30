@@ -585,6 +585,9 @@
   background: none;
   font-family: var(--font-ui);
 }
+.tb-split[hidden] {
+  display: none;
+}
 .tb-split:hover {
   background: var(--panel-2);
   color: var(--ink-2);

@@ -595,17 +595,19 @@ export function createSavedTable(opts) {
     });
   }
 
-  /* Saved table owns its responsive layout: below the breakpoint the
-     hideBelow columns drop and NAME reclaims the width. */
-  if (typeof window !== "undefined" && window.matchMedia) {
-    var mq = window.matchMedia("(max-width: 760px)");
-    state.compact = mq.matches;
-    var onMq = function (e) {
-      state.compact = e.matches;
+  /* Saved table owns its responsive layout: when the full set of columns
+     would leave NAME under 160px, the hideBelow columns drop.  Measured on the
+     table, since the side menu and split views narrow it without the window. */
+  if (typeof ResizeObserver !== "undefined" && opts.bodyEl) {
+    var needed = opts.columns.reduce(function (sum, c) {
+      return sum + (parseInt(c.width, 10) || 160) + 12;
+    }, 32);
+    new ResizeObserver(function () {
+      var width = opts.bodyEl.clientWidth;
+      if (!width || width < needed === state.compact) return;
+      state.compact = width < needed;
       render();
-    };
-    if (mq.addEventListener) mq.addEventListener("change", onMq);
-    else if (mq.addListener) mq.addListener(onMq);
+    }).observe(opts.bodyEl);
   }
 
   return {

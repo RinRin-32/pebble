@@ -647,6 +647,7 @@ async function mountShell() {
     // it changes mid-tap, and a layout that follows it moves the tapped button.
     let width = 0;
     let tallest = 0;
+    const touch = window.matchMedia("(pointer: coarse)");
     const syncViewport = () => {
       if (Math.abs(vv.scale - 1) > 0.01) return;
       document.documentElement.style.setProperty(
@@ -658,7 +659,11 @@ async function mountShell() {
         tallest = 0;
       }
       tallest = Math.max(tallest, vv.height);
-      shell.app.classList.toggle("keyboard-open", vv.height < tallest * 0.75);
+      // Only touch screens have one; a desktop window is just made shorter.
+      shell.app.classList.toggle(
+        "keyboard-open",
+        touch.matches && vv.height < tallest * 0.75,
+      );
       if (window.scrollY) window.scrollTo(0, 0);
     };
     vv.addEventListener("resize", syncViewport);
