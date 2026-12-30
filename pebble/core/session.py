@@ -380,6 +380,8 @@ _IMAGE_EXTENSIONS: frozenset[str] = frozenset(
 # pebble.core.attachments so the server upload cap and the
 # in-session read cap can't drift.
 _IMAGE_SIZE_CAP = _ATTACH_IMAGE_SIZE_CAP
+# Recordings one request carries to a model that hears audio.
+_MAX_RECORDINGS_SENT = 8
 
 
 def _prefix_sender_label(content: Any, sender: str, nonce: str) -> Any:
@@ -3579,7 +3581,7 @@ class ChatSession:
                 # after a compaction it is messages[0], and titling from the
                 # bare label yields a meaningless title.
                 if m.role is Role.USER and not user_msg and m.source != COMPACTION_SOURCE:
-                    user_msg = content[:300]
+                    user_msg = content[:300] or ("(spoken)" if m.content else "")
                 elif m.role is Role.ASSISTANT and not asst_msg:
                     asst_msg = content[:200]
                 if user_msg and asst_msg:
@@ -4327,6 +4329,15 @@ class ChatSession:
                     out[aid] = part
                     if cache is not None:
                         cache[(aid, caps_sig)] = part
+        # A spoken chat resends its recordings every turn, and servers limit how
+        # many a request may hold.  The replies still carry the older ones.
+        recordings = [
+            i
+            for i in dict.fromkeys(ids)
+            if isinstance(out.get(i), dict) and out[i].get("type") == "input_audio"
+        ]
+        for att_id in recordings[:-_MAX_RECORDINGS_SENT]:
+            out[att_id] = {"type": "text", "text": "[earlier voice message]"}
         return out
 
     def _wire_content_part(
@@ -5829,7 +5840,10 @@ class ChatSession:
             # AttachmentRef); the bytes — already committed content-addressed
             # below — materialize at each output (wire / display), where the
             # bad-UTF-8 / unrenderable handling now lives.
-            parts: list[dict[str, Any]] = [{"type": "text", "text": user_input}]
+            # No empty text part: a recording can be the whole message.
+            parts: list[dict[str, Any]] = (
+                [{"type": "text", "text": user_input}] if user_input else []
+            )
             for att in attachments:
                 if att.is_image:
                     parts.append({"type": "image", "attachment_id": att.attachment_id})
@@ -6268,7 +6282,7 @@ class ChatSession:
         # ``on_rename`` (queue/locked fan-out), both documented
         # auxiliary-thread-safe on ``SessionUIBase``; the provider + client
         # handle concurrent requests (the same path ``task_agent`` uses).
-        if not self._title_generated and user_input.strip() and not from_wake:
+        if not self._title_generated and (user_input.strip() or attachments) and not from_wake:
             self._title_generated = True
             threading.Thread(target=self._generate_title, daemon=True).start()
 

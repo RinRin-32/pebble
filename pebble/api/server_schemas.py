@@ -777,6 +777,10 @@ class ListAvailableModelsResponse(BaseModel):
     default_alias: str = ""
     channel_default_alias: str = ""
     judge_default_alias: str = ""
+    voice_aliases: list[str] = Field(
+        default_factory=list,
+        description="Models the caller can talk to in voice mode (they take audio themselves)",
+    )
     stt_default_alias: str = Field(
         default="",
         description="Effective speech-to-text role alias (blank = voice input disabled)",

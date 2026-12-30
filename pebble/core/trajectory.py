@@ -442,14 +442,15 @@ def materialize_attachments(
     """
     if resolve is None:
         return messages
-    ids = sorted(
-        {
+    # In conversation order: the resolver may keep only the latest of a kind.
+    ids = list(
+        dict.fromkeys(
             str(p["attachment_id"])
             for m in messages
             if isinstance(m.get("content"), list)
             for p in m["content"]
             if isinstance(p, dict) and p.get("attachment_id")
-        }
+        )
     )
     if not ids:
         return messages

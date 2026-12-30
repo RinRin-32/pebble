@@ -166,6 +166,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Voice mode sends your recording to the model.** Nothing is transcribed any
+  more, so it needs a chat model that hears audio and no speech-to-text role.
 - Transcription through a chat model that accepts audio now insists on the
   spoken language and script; some models translated instead.
 

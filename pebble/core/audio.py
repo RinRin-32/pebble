@@ -175,6 +175,12 @@ def model_supports_role(cfg: Any, role: str) -> bool:
     return _infer_audio_capability(getattr(cfg, "model", ""), role)
 
 
+def hears_audio(cfg: Any) -> bool:
+    """Whether a model can be spoken to: it takes audio in chat, untranscribed."""
+    caps = getattr(cfg, "capabilities", None) or {}
+    return bool(caps.get("supports_audio_input")) and _provider_carries_audio(cfg)
+
+
 def resolve_role_alias(*, config_store: Any | None, registry: Any | None, role: str) -> str | None:
     """Return the configured, capability-eligible alias for *role*, or ``None``.
 

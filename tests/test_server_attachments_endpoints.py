@@ -554,6 +554,38 @@ class TestSendMessageAttachments:
         assert atts[0].attachment_id == aid
         assert atts[0].kind == "text"
 
+    def test_send_attachment_without_text(self, app_client):
+        client, mgr = app_client
+        captured, _ = self._wire_ws(mgr, "ws-A", "userA")
+        aid = _upload(client, "ws-A", "userA", "n.md", b"hi", "text/markdown")
+
+        resp = client.post(
+            "/v1/api/workstreams/ws-A/send",
+            json={"message": "", "attachment_ids": [aid]},
+            headers=_auth("userA"),
+        )
+        assert resp.status_code == 200
+
+        # Give the worker thread a moment to run fake_send
+        import time
+
+        for _ in range(50):
+            if "attachments" in captured:
+                break
+            time.sleep(0.01)
+        assert captured.get("message") == ""
+        atts = captured["attachments"]
+        assert atts is not None and len(atts) == 1
+        assert atts[0].attachment_id == aid
+        assert atts[0].kind == "text"
+
+    def test_send_without_text_needs_a_live_attachment(self, app_client):
+        client, mgr = app_client
+        self._wire_ws(mgr, "ws-A", "userA")
+        for body in ({"message": ""}, {"message": "", "attachment_ids": ["gone"]}):
+            r = client.post("/v1/api/workstreams/ws-A/send", json=body, headers=_auth("userA"))
+            assert r.status_code == 400
+
     def test_send_auto_consumes_pending_when_ids_omitted(self, app_client):
         client, mgr = app_client
         captured, _ = self._wire_ws(mgr, "ws-A", "userA")

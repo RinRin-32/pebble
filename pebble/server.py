@@ -1300,9 +1300,22 @@ async def list_available_models(request: Request) -> JSONResponse:
     tts_default_alias = resolve_role_alias(config_store=cs, registry=registry, role="tts") or ""
     if tts_default_alias and not await asyncio.to_thread(_speech_for(request).available):
         tts_default_alias = ""  # this user may use none of the voices
+    from pebble.core.access import model_alias_filter
+    from pebble.core.audio import hears_audio
+    from pebble.core.storage import get_storage
+    from pebble.core.web_helpers import auth_user_id
+
+    allowed = await asyncio.to_thread(model_alias_filter, get_storage(), auth_user_id(request))
+    voice_aliases = [
+        m["alias"]
+        for m in models
+        if allowed(m["alias"]) and hears_audio(registry.get_config(m["alias"]))
+    ]
     return JSONResponse(
         {
             "models": models,
+            # Models this user can talk to in voice mode.
+            "voice_aliases": voice_aliases,
             "default_alias": default_alias,
             "channel_default_alias": channel_default_alias,
             "judge_default_alias": judge_default_alias,
@@ -1557,13 +1570,16 @@ async def voice_socket(websocket: WebSocket) -> None:
     """WS /v1/api/workstreams/{ws_id}/voice — voice mode for a live session.
 
     Browser to server: one binary message per recorded utterance, and
-    ``{"type": "interrupt"}``.  Server to browser: ``ready``, ``transcript``,
-    ``no_speech``, ``caption``, ``state``, ``approval``, ``no_voice``,
-    ``stopped`` and ``error`` messages, and binary 24 kHz mono s16le audio.
+    ``{"type": "interrupt"}``.  Server to browser: ``ready``, ``heard`` (the
+    recording's attachment id, for the browser to send), ``caption``, ``state``,
+    ``approval``, ``no_voice``, ``stopped`` and ``error`` messages, and binary
+    24 kHz mono s16le audio.
     """
     from starlette.websockets import WebSocketDisconnect
 
     from pebble.core import audio, voice
+    from pebble.core.attachment_buffer import get_attachment_buffer
+    from pebble.core.attachments import classify_upload
     from pebble.core.auth import authenticate_websocket
 
     if not authenticate_websocket(
@@ -1574,30 +1590,33 @@ async def voice_socket(websocket: WebSocket) -> None:
     ws_id = websocket.path_params["ws_id"]
     state = websocket.app.state
     mgr: SessionManager = state.workstreams
-    _owner, err = _require_ws_access(websocket, ws_id, mgr=mgr)  # type: ignore[arg-type]
+    owner, err = _require_ws_access(websocket, ws_id, mgr=mgr)  # type: ignore[arg-type]
     if err:
         await websocket.close(1008)
         return
     await websocket.accept()
 
     registry = getattr(state, "registry", None)
-    config_store = getattr(state, "config_store", None)
-    stt = audio.resolve_role_alias(config_store=config_store, registry=registry, role="stt")
     speech = _speech_for(websocket)
     can_speak = await asyncio.to_thread(speech.available)
     ws, ui = _get_ws(mgr, ws_id)
     session = ws.session if ws else None
     problem = ""
-    if not stt or not can_speak or config_store is None:
-        problem = "Voice mode needs speech-to-text and text-to-speech roles (Models → Roles)."
+    if not can_speak:
+        problem = "Voice mode needs a text-to-speech model (Models → Roles)."
     elif ui is None or session is None:
         problem = "This session is not open."
+    elif not (
+        registry
+        and registry.has_alias(session.model_alias)
+        and audio.hears_audio(registry.get_config(session.model_alias))
+    ):
+        problem = "This chat's model cannot hear. Start a voice chat from the home page."
     if problem:
         await websocket.send_json({"type": "error", "message": problem, "fatal": True})
         await websocket.close(1011)
         return
-    assert stt and config_store is not None and session is not None
-    stt_alias, store = stt, config_store
+    assert session is not None
 
     loop = asyncio.get_running_loop()
 
@@ -1610,29 +1629,6 @@ async def voice_socket(websocket: WebSocket) -> None:
     def _emit(message: dict[str, Any] | bytes) -> None:
         asyncio.run_coroutine_threadsafe(_send(message), loop).result(timeout=30)
 
-    one_at_a_time = asyncio.Lock()
-
-    async def _transcribe(data: bytes) -> None:
-        async with one_at_a_time:
-            try:
-                result = await asyncio.to_thread(
-                    audio.transcribe,
-                    registry=registry,
-                    alias=stt_alias,
-                    data=data,
-                    filename="speech.wav",
-                    prompt=(store.get("audio.stt_prompt") or "").strip(),
-                )
-            except (audio.AudioUnavailableError, audio.AudioBackendError):
-                log.warning("voice.transcription_failed", exc_info=True)
-                speaker.notify({"type": "error", "message": "Speech transcription failed"})
-                return
-            if result.transcript:
-                speaker.notify({"type": "transcript", "text": result.transcript})
-            else:
-                speaker.notify({"type": "no_speech"})
-
-    tasks: set[asyncio.Task[None]] = set()
     session.voice_connections += 1
     speaker = voice.VoiceSpeaker(ui, speech.stream, _emit)
     try:
@@ -1646,9 +1642,19 @@ async def voice_socket(websocket: WebSocket) -> None:
                 if len(data) > voice.MAX_UTTERANCE_BYTES:
                     speaker.notify({"type": "error", "message": "That was too long"})
                     continue
-                task = asyncio.create_task(_transcribe(data))
-                tasks.add(task)
-                task.add_done_callback(tasks.discard)
+                kind, mime, _err = classify_upload("voice.wav", "audio/wav", data)
+                if kind != "audio" or not mime:
+                    speaker.notify({"type": "error", "message": "That was not a recording"})
+                    continue
+                staged = get_attachment_buffer().stage(
+                    ws_id=ws_id,
+                    user_id=owner,
+                    filename="voice.wav",
+                    mime_type=mime,
+                    kind=kind,
+                    content=data,
+                )
+                speaker.notify({"type": "heard", "attachment_id": staged.attachment_id})
             elif message.get("text"):
                 with contextlib.suppress(ValueError, AttributeError):
                     if json.loads(message["text"]).get("type") == "interrupt":
@@ -1657,8 +1663,6 @@ async def voice_socket(websocket: WebSocket) -> None:
         pass
     finally:
         session.voice_connections -= 1
-        for task in tasks:
-            task.cancel()
         speaker.close()
         await asyncio.to_thread(speaker.join)
 

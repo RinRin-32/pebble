@@ -1,8 +1,9 @@
 // Voice mode: a full-screen spoken conversation with a live session.
 //
 // One WebSocket (server.py voice_socket) takes recorded utterances up and
-// brings transcripts, captions and audio back.  The transcript is sent through
-// the pane's ordinary send, so the chat underneath is the same conversation.
+// brings captions and audio back.  Nothing is transcribed: each recording is
+// sent through the pane's ordinary send to a model that hears it, so the chat
+// underneath is the same conversation.
 
 const MIC_RATE = 16000;
 const BLOCK_MS = 20;
@@ -183,7 +184,7 @@ const STATUS = {
   connecting: "Connecting…",
   listening: "Listening",
   hearing: "Listening",
-  transcribing: "One moment…",
+  sending: "One moment…",
   thinking: "Thinking…",
   speaking: "Tap to interrupt",
   approval: "Needs your approval",
@@ -218,13 +219,11 @@ function buildView() {
   const status = document.createElement("div");
   status.className = "voice-status";
   status.setAttribute("role", "status");
-  const heard = document.createElement("p");
-  heard.className = "voice-heard";
   const caption = document.createElement("p");
   caption.className = "voice-caption";
   const words = document.createElement("div");
   words.className = "voice-words";
-  words.append(heard, caption);
+  words.append(caption);
   const mute = button("voice-mute", "Turn the microphone off");
   mute.setAttribute("aria-pressed", "false");
   mute.append(icon("icon-mic"));
@@ -234,7 +233,7 @@ function buildView() {
   bar.className = "voice-bar";
   bar.append(mute, end);
   root.append(chat, orb, status, words, bar);
-  return { root, chat, orb, status, heard, caption, mute, end };
+  return { root, chat, orb, status, caption, mute, end };
 }
 
 function micError(err) {
@@ -270,7 +269,8 @@ export function openVoiceMode(opts) {
   let discarding = false; // audio of an interrupted reply is still arriving
   let sessionState = "idle";
   let approval = false;
-  let transcribing = 0;
+  let sending = 0; // recordings on their way to the server
+  let unsent = []; // attachment ids waiting for the turn to end
   let silent = null; // a language the speech server has no voice for
   let recording = null; // blocks of the utterance being spoken
   let preRoll = [];
@@ -282,7 +282,7 @@ export function openVoiceMode(opts) {
     if (failed) return "failed";
     if (!ready) return "connecting";
     if (recording) return "hearing";
-    if (transcribing) return "transcribing";
+    if (sending) return "sending";
     if (approval) return "approval";
     if (player.playing) return "speaking";
     if (sessionState !== "idle" && sessionState !== "error") return "thinking";
@@ -407,7 +407,7 @@ export function openVoiceMode(opts) {
       const blocks = recording;
       recording = null;
       if (event === "end" && socket && socket.readyState === 1) {
-        transcribing += 1;
+        sending += 1;
         socket.send(encodeWav(blocks, MIC_RATE));
       } else playCtx.resume();
     }
@@ -422,6 +422,14 @@ export function openVoiceMode(opts) {
     session.onInterrupt();
   }
 
+  // A turn takes no recordings once it is running, so they wait for its end.
+  function say() {
+    if (!unsent.length || !["idle", "error"].includes(sessionState)) return;
+    view.caption.textContent = "";
+    sessionState = "thinking";
+    session.onSay(unsent.splice(0));
+  }
+
   // -- socket ----------------------------------------------------------------
 
   function onMessage(msg) {
@@ -429,18 +437,13 @@ export function openVoiceMode(opts) {
       ready = true;
       tries = 0;
       player.rate = msg.sample_rate;
-    } else if (msg.type === "transcript") {
-      transcribing = Math.max(0, transcribing - 1);
-      // Talking over a reply replaces it; during silent work it queues.
+    } else if (msg.type === "heard") {
+      sending = Math.max(0, sending - 1);
+      unsent.push(msg.attachment_id);
+      // Talking over a reply replaces it; during silent work it waits.
       if (player.playing) interrupt();
       playCtx.resume();
-      view.heard.textContent = msg.text;
-      view.caption.textContent = "";
-      sessionState = "thinking";
-      session.onSay(msg.text);
-    } else if (msg.type === "no_speech") {
-      transcribing = Math.max(0, transcribing - 1);
-      playCtx.resume();
+      say();
     } else if (msg.type === "caption") {
       player.flush();
       showSilent();
@@ -450,6 +453,7 @@ export function openVoiceMode(opts) {
       player.flush();
       showSilent();
       sessionState = msg.state;
+      say();
     } else if (msg.type === "approval") {
       approval = msg.pending;
       if (approval) {
@@ -464,7 +468,7 @@ export function openVoiceMode(opts) {
       silent = msg.language;
       showSilent();
     } else if (msg.type === "error") {
-      transcribing = 0;
+      sending = 0;
       playCtx.resume();
       if (msg.fatal) fail(msg.message);
       else view.caption.textContent = msg.message;
@@ -489,7 +493,7 @@ export function openVoiceMode(opts) {
       if (closed || failed) return;
       ready = false;
       discarding = false;
-      transcribing = 0;
+      sending = 0;
       recording = null;
       playCtx.resume();
       if (++tries > RECONNECT_TRIES) fail("The connection was lost.");

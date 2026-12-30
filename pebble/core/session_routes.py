@@ -4666,7 +4666,8 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
 
         ws_id = request.path_params.get("ws_id", "")
         message = (body.get("message") or "").strip()
-        if not message:
+        # A recording can be the whole message (voice mode).
+        if not message and not (cfg.supports_attachments and body.get("attachment_ids")):
             return JSONResponse({"error": "message is required"}, status_code=400)
 
         if cfg.tenant_check is not None:
@@ -4730,6 +4731,8 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
                 requested_ids, ws_id, attach_user_id
             )
             taken_set = set(ordered_taken)
+        if not message and not resolved_atts:
+            return JSONResponse({"error": "the attachment is no longer available"}, status_code=400)
 
         # If a cancel was just issued, briefly poll for the worker to
         # exit before dispatching — avoids spawning into a stale
