@@ -5,7 +5,8 @@ on:
     branches: [main, "stable/*"]
     tags: ["v*"]
   pull_request:
-    branches: [main, "stable/*"]
+    # feat/** so each PR of a stack (based on the branch below it) is tested too.
+    branches: [main, "stable/*", "feat/**"]
 
 permissions:
   contents: read
@@ -184,10 +185,14 @@ jobs:
         # operator-controlled strength (see ``pebble/core/auth.py``),
         # so the advisory does not apply.  The advisory lists no fix
         # version (still the case at the pinned pyjwt >= 2.15).
+        # CVE-2026-137940 (pillow): ImageMath divide/modulo crash on a crafted
+        # image.  No fixed release yet (13.0.0 is the latest), and nothing here
+        # uses ImageMath.  Remove once pillow ships a fix.
         run: >-
           uv export --no-emit-project --frozen
           | uv run pip-audit --strict --desc -r /dev/stdin
           --ignore-vuln PYSEC-2025-183
+          --ignore-vuln CVE-2026-137940
 
   security-ts:
     runs-on: ubuntu-latest

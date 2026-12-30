@@ -145,6 +145,19 @@ logging.raiseExceptions = False
 _THREAD_LEAK_GRACE = 5.0
 
 
+def _is_idle_anyio_worker(thread: threading.Thread) -> bool:
+    """Whether *thread* is parked in anyio's process-wide worker pool.
+
+    Since 4.17 anyio keeps idle workers for reuse across event loops, so one
+    outliving a test is not a leak.  A worker still running a job is.  Older
+    versions have no shared pool and stop their workers with the loop.
+    """
+    from anyio._backends import _asyncio
+
+    pool = getattr(_asyncio, "_threadpool", None)
+    return pool is not None and thread in getattr(pool, "idle_workers", ())
+
+
 @pytest.fixture(autouse=True)
 def _no_leaked_threads(request: pytest.FixtureRequest) -> Iterator[None]:
     """Fail a test that leaves a background thread running past teardown.
@@ -169,16 +182,23 @@ def _no_leaked_threads(request: pytest.FixtureRequest) -> Iterator[None]:
     # teardown budget (not per-thread), so a pathological test can't stall
     # teardown by N×grace. A genuine never-stopping leak exhausts it and fails.
     deadline = time.monotonic() + _THREAD_LEAK_GRACE
-    leaked = []
-    for t in threading.enumerate():
-        if t in before or t is main or t is current or not t.is_alive():
-            continue
-        t.join(timeout=max(0.0, deadline - time.monotonic()))
-        if t.is_alive():
-            leaked.append(t.name)
+    while True:
+        leaked = [
+            t
+            for t in threading.enumerate()
+            if t not in before
+            and t is not main
+            and t is not current
+            and not _is_idle_anyio_worker(t)
+        ]
+        remaining = deadline - time.monotonic()
+        if not leaked or remaining <= 0:
+            break
+        # Short joins, not one long one: a pooled worker goes idle, it never exits.
+        leaked[0].join(timeout=min(0.05, remaining))
     if leaked:
         pytest.fail(
-            f"test left background threads running after teardown: {leaked}. "
+            f"test left background threads running after teardown: {[t.name for t in leaked]}. "
             "Stop them in teardown (shut down servers / close event loops / join "
             "threads), or mark @pytest.mark.allow_thread_leak if intentional."
         )

@@ -126,6 +126,20 @@
             role="radiogroup"
             aria-label="Session kind"
           >
+            <!-- Chat, like Dispatcher below, is an interactive session pinned
+             to a persona: everyday conversation with the regular tools. -->
+            <button
+              type="button"
+              id="kind-chat"
+              class="kind-btn kind-btn--chat"
+              role="radio"
+              aria-checked="false"
+              tabindex="-1"
+              hidden
+            >
+              <span class="kind-led" aria-hidden="true"></span>
+              Chat
+            </button>
             <button
               type="button"
               id="kind-coordinator"

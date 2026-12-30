@@ -221,7 +221,7 @@ def get_searxng_url() -> str | None:
     if _searxng_url_loaded:
         return _searxng_url
     _searxng_url_loaded = True
-    cfg_url = load_config("tools").get("searxng_url", "").strip()
+    cfg_url: str = load_config("tools").get("searxng_url", "").strip()
     if cfg_url:
         _searxng_url = cfg_url
         return _searxng_url

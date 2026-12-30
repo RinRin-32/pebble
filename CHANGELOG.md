@@ -18,6 +18,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Chat mode.** The launcher has a Chat button next to Coordinator and
+  Interactive: an ordinary interactive session pinned to a new built-in `chat`
+  persona, written for everyday conversation and carrying the regular tools,
+  MCP and memory. Leaving Chat or Dispatcher now also resets the persona
+  picker; it used to stay on the pinned persona.
+
 - **Compaction is visible now: lifecycle events, a progress bar, and a
   persistent transcript card.** Context compaction (manual `/compact` and
   auto) emits a first-class `compaction` SSE event
