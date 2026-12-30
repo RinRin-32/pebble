@@ -62,7 +62,7 @@
   opacity: 0.45;
 }
 .voice[data-state="thinking"] .voice-orb,
-.voice[data-state="transcribing"] .voice-orb {
+.voice[data-state="sending"] .voice-orb {
   animation: voice-breathe 1.6s ease-in-out infinite;
 }
 .voice[data-state="approval"] .voice-orb {
@@ -85,13 +85,9 @@
   overflow-y: auto;
   text-align: center;
 }
-.voice-heard,
 .voice-caption {
   margin: 0 0 12px;
   overflow-wrap: anywhere;
-}
-.voice-heard {
-  color: var(--fg-dim);
 }
 .voice-caption {
   color: var(--fg-bright);

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import queue
 import threading
 import time
+import wave
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
@@ -18,6 +20,7 @@ from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from pebble.core import audio
+from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
     JWT_AUD_CONSOLE,
@@ -27,6 +30,7 @@ from pebble.core.auth import (
 )
 from pebble.core.model_registry import ModelConfig, ModelRegistry
 from pebble.core.session_ui_base import _ListenerQueue
+from pebble.core.storage import get_storage
 from pebble.core.voice import (
     SpeechChunker,
     Utterance,
@@ -209,7 +213,7 @@ def test_interrupt_after_the_reply_does_not_silence_the_next_one(speaking: Any) 
 
 
 def _registry(model: str = "pebble-tts") -> tuple[ModelRegistry, MagicMock]:
-    caps = {"supports_transcription": True, "supports_speech_synthesis": True}
+    caps = {"supports_audio_input": True, "supports_speech_synthesis": True}
     registry = ModelRegistry(
         models={
             "voice": ModelConfig(
@@ -224,7 +228,6 @@ def _registry(model: str = "pebble-tts") -> tuple[ModelRegistry, MagicMock]:
         default="voice",
     )
     client = MagicMock()
-    client.audio.transcriptions.create.return_value = MagicMock(text="hello")
     client.audio.speech.create.side_effect = lambda **kw: MagicMock(
         read=lambda: kw["input"].encode()
     )
@@ -285,13 +288,13 @@ def node(tmp_db: Any) -> Iterator[Any]:
     import pebble.server as srv_mod
 
     registry, client = _registry()
-    ui, session = _UI(), SimpleNamespace(voice_connections=0)
+    ui, session = _UI(), SimpleNamespace(voice_connections=0, model_alias="voice")
     ws = SimpleNamespace(user_id="u1", project_id="", ui=ui, session=session)
     mgr = MagicMock()
     mgr.get.side_effect = lambda ws_id: ws if ws_id == "ws-A" else None
     mgr.list_all.return_value = []
     mgr.max_active = 10
-    settings = {"audio.stt_model_alias": "voice", "audio.tts_model_alias": "voice"}
+    settings = {"audio.tts_model_alias": "voice"}
     app = srv_mod.create_app(
         workstreams=mgr,
         global_queue=queue.Queue(),
@@ -316,13 +319,29 @@ def _bearer(scopes: tuple[str, ...] = ("read", "write"), aud: str = JWT_AUD_SERV
 _PATH = "/v1/api/workstreams/ws-A/voice"
 
 
-def test_socket_transcribes_and_speaks(node: Any) -> None:
+def _wav() -> bytes:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * 1600)
+    return out.getvalue()
+
+
+def test_socket_stages_the_recording_and_speaks(node: Any) -> None:
     headers = {"Authorization": f"Bearer {_bearer()}"}
     with node.http.websocket_connect(_PATH, headers=headers) as sock:
         assert sock.receive_json() == {"type": "ready", "sample_rate": 24000}
         assert node.session.voice_connections == 1
         sock.send_bytes(b"RIFF")
-        assert sock.receive_json() == {"type": "transcript", "text": "hello"}
+        assert sock.receive_json()["type"] == "error"
+        sock.send_bytes(_wav())
+        heard = sock.receive_json()
+        assert heard["type"] == "heard"
+        staged = get_attachment_buffer().get(heard["attachment_id"], ws_id="ws-A", user_id="u1")
+        assert staged is not None and (staged.kind, staged.content) == ("audio", _wav())
+        node.client.audio.transcriptions.create.assert_not_called()
         node.ui.say(type="content", text="[[lang:en]]Hi! ")
         assert sock.receive_json() == {"type": "caption", "text": "Hi!", "language": "en"}
         assert [sock.receive_bytes() for _ in range(3)] == [b"ab", b"cd", b"ef"]
@@ -365,6 +384,25 @@ def test_socket_explains_missing_roles(node: Any) -> None:
         message = sock.receive_json()
     assert message["fatal"] is True
     assert "Roles" in message["message"]
+
+
+def test_socket_refuses_a_model_that_cannot_hear(node: Any) -> None:
+    node.session.model_alias = "deaf"
+    with node.http.websocket_connect(
+        _PATH, headers={"Authorization": f"Bearer {_bearer()}"}
+    ) as sock:
+        message = sock.receive_json()
+    assert message["fatal"] is True and "cannot hear" in message["message"]
+
+
+def test_models_you_can_talk_to_follow_the_allow_list(node: Any) -> None:
+    def aliases() -> list[str]:
+        r = node.http.get("/v1/api/models", headers={"Authorization": f"Bearer {_bearer()}"})
+        return r.json()["voice_aliases"]  # type: ignore[no-any-return]
+
+    assert aliases() == ["voice"]
+    get_storage().set_user_allowed_models("u1", ["something-else"])
+    assert aliases() == []
 
 
 # -- console relay ------------------------------------------------------------

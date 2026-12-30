@@ -127,6 +127,23 @@ class TestMultipartBuild:
             },
         }
 
+    def test_recordings_alone_and_only_the_latest_are_sent(self, tmp_db, mock_openai_client):
+        s = _make_session(mock_openai_client)
+        for i in range(10):
+            clip = Attachment(f"{9 - i}", "voice.wav", "audio/wav", "audio", b"RIFF%d" % i)
+            _run_send(s, "", attachments=[clip])
+        hears = ModelCapabilities(supports_audio_input=True)
+        sent = [
+            m["content"]
+            for m in materialize_attachments(
+                dicts_from_turns(s.messages), lambda ids: s._resolve_attachments(ids, hears)
+            )
+            if m["role"] == "user"
+        ]
+        older = {"type": "text", "text": "[earlier voice message]"}
+        assert [c == [older] for c in sent] == [True] * 2 + [False] * 8
+        assert all(len(c) == 1 and c[0]["type"] == "input_audio" for c in sent[2:])
+
     def test_mixed_attachments_order_preserved(self, tmp_db, mock_openai_client):
         s = _make_session(mock_openai_client)
         atts = [

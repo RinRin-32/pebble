@@ -1982,11 +1982,15 @@ function _initHomeVoice() {
     asked = true;
     window.TS_SHELL.getVoiceRoles("/node/" + encodeURIComponent(node)).then(
       function (roles) {
-        btn.hidden = !(roles.stt && roles.tts);
+        _voiceAliases = roles.voiceAliases;
+        btn.hidden = !(roles.tts && _voiceAliases.length);
       },
     );
   });
 }
+
+// Models this user can talk to.  Voice mode sends the recording itself.
+let _voiceAliases = [];
 
 function _startHomeVoice() {
   // A coordinator is not something to chat with.
@@ -1997,7 +2001,9 @@ function _startHomeVoice() {
       name: opts.name,
       skill: opts.skill,
       persona: _PERSONA_MODES[_launcherMode] || opts.persona,
-      model: opts.model,
+      model: _voiceAliases.includes(opts.model)
+        ? opts.model
+        : _voiceAliases[0],
       judge_model: opts.judge_model,
       project_id: opts.project !== _PROJECT_NEW ? opts.project : "",
       node_strategy: opts.node_strategy,

@@ -99,8 +99,9 @@ export function getVoiceRoles(base) {
       .then((d) => ({
         stt: !!(d && d.stt_default_alias),
         tts: !!(d && d.tts_default_alias),
+        voiceAliases: (d && d.voice_aliases) || [],
       }))
-      .catch(() => ({ stt: false, tts: false }));
+      .catch(() => ({ stt: false, tts: false, voiceAliases: [] }));
   }
   return _voiceRolesPromises[base];
 }
@@ -324,7 +325,7 @@ class Pane {
     this._forceTimeout = null;
     this._pendingEditSend = null;
     // Voice I/O (mic STT + per-message TTS playback)
-    this._voiceRoles = { stt: false, tts: false };
+    this._voiceRoles = { stt: false, tts: false, voiceAliases: [] };
     this._micBtn = null;
     this._micIcon = null;
     this._micDenied = false;
@@ -1322,7 +1323,7 @@ class Pane {
     getVoiceRoles(this._base).then((roles) => {
       this._voiceRoles = roles;
       if (this._micBtn) this._micBtn.style.display = roles.stt ? "" : "none";
-      if (this._voiceBtn) this._voiceBtn.hidden = !(roles.stt && roles.tts);
+      this._syncVoiceButton();
       // Right-align the mic next to send (instead of stranded by the model
       // chip) only when STT is actually available; .has-mic drives the CSS.
       if (this.composer && this.composer.actionsRowEl)
@@ -2292,6 +2293,7 @@ class Pane {
       case "connected":
         this.model = evt.model || "";
         this.modelAlias = evt.model_alias || evt.model || "";
+        this._syncVoiceButton();
         this._paintModelChip();
         this.projectName = evt.project_name || "";
         this._paintProjectChip();
@@ -2483,7 +2485,7 @@ class Pane {
     this.composer.actionsRowEl.insertBefore(btn, this.sendBtn || null);
     this._micBtn = btn;
 
-    // Voice mode: a spoken conversation, so it needs both audio roles.
+    // Voice mode: a spoken conversation, with a model that hears audio.
     const voice = document.createElement("button");
     voice.type = "button";
     voice.className = "composer-voice-btn";
@@ -2497,6 +2499,14 @@ class Pane {
     voice.addEventListener("click", () => this.startVoiceMode());
     this.composer.actionsRowEl.insertBefore(voice, this.sendBtn || null);
     this._voiceBtn = voice;
+  }
+
+  _syncVoiceButton() {
+    const roles = this._voiceRoles;
+    if (this._voiceBtn)
+      this._voiceBtn.hidden = !(
+        roles.tts && roles.voiceAliases.includes(this.modelAlias)
+      );
   }
 
   // Must run inside a click: browsers only allow sound to start from one.
@@ -2521,13 +2531,16 @@ class Pane {
         "/v1/api/workstreams/" +
         encodeURIComponent(this.wsId) +
         "/voice",
-      onSay: (text) => {
-        // The ordinary send path, without losing a half-typed message.
-        const draft = this.inputEl.value;
-        this.inputEl.value = text;
-        this.sendMessage();
-        this.inputEl.value = draft;
-      },
+      // Staged recordings, sent the ordinary way as one message.
+      onSay: (ids) =>
+        this.sendMessage({
+          attachment_ids: ids,
+          attachments: ids.map((id) => ({
+            attachment_id: id,
+            kind: "audio",
+            filename: "voice.wav",
+          })),
+        }),
       onInterrupt: () => this.cancelGeneration(),
     };
   }
@@ -4107,9 +4120,10 @@ class Pane {
     this.scrollToBottom(stick);
   }
 
-  sendMessage() {
-    const text = this.inputEl.value.trim();
-    if (!text) return;
+  // `spoken`: recordings that are the whole message; the box is left alone.
+  sendMessage(spoken) {
+    const text = spoken ? "" : this.inputEl.value.trim();
+    if (!text && !spoken) return;
 
     if (text.startsWith("/")) {
       if (this.busy) {
@@ -4202,7 +4216,7 @@ class Pane {
     const isBusy = this.busy;
     let queuedEl = null;
     let optimisticEl = null;
-    const snap = this.attachments.snapshot();
+    const snap = spoken || this.attachments.snapshot();
 
     // Display-only strip of the !!! prefix (the server re-parses it
     // authoritatively); shared parse so the settle helper's retro-convert
@@ -4219,7 +4233,7 @@ class Pane {
       this.setBusy(true, "optimistic");
       optimisticEl = this.addUserMessage(text, snap.attachments);
     }
-    this.composer.clear();
+    if (!spoken) this.composer.clear();
 
     // Bound the send POST with an AbortController + ~15s timeout (mirrors
     // composer_queue.js _deleteRequest) so a wedged proxied node can't leave a

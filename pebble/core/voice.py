@@ -1,9 +1,10 @@
 """Voice mode: speak a session's reply while it is still being written.
 
 One WebSocket per open voice screen carries both directions.  The browser sends
-recorded utterances (binary) and gets back transcripts, captions and 24 kHz mono
-s16le audio.  It sends the transcript itself through the ordinary ``/send``
-route, so tools, approvals and history work exactly as they do for typed chat.
+recorded utterances (binary) and gets back captions and 24 kHz mono s16le audio.
+Nothing is transcribed: a recording is staged as an attachment, which the browser
+sends by itself through the ordinary ``/send`` route, to a model that hears audio.
+Tools, approvals and history work exactly as they do for typed chat.
 
 The model marks the language of its reply with ``[[lang:xx]]`` tags
 (:data:`VOICE_MODE_PROMPT`), which pick the speech voice and are never shown.
@@ -45,8 +46,9 @@ Tags are hidden from the user; never mention them.
 Offer more detail instead of giving it all at once.
 - No headings, lists, tables, links, emoji or code unless the user asks to see \
 something; those are shown on screen but not read out.
-- The user's words come from speech recognition. Read past small mistakes, and \
-ask when the meaning is unclear."""
+- The user's messages are recordings of their voice. Listen, and answer what \
+they say; do not describe or transcribe the recording. If you cannot make it \
+out, ask them to repeat it."""
 
 _LANG_TAG = re.compile(r"\[\[lang:([A-Za-z]{2,3})(?:-[A-Za-z0-9]+)*\]\]")
 # A sentence end followed by space, a full-width one on its own, or a new line.
