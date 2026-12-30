@@ -1,15 +1,18 @@
 """Multilingual text-to-speech behind the OpenAI ``/v1/audio/speech`` protocol.
 
-Two small CPU models, picked by language:
+Two small CPU engines, each a model of its own (``GET /v1/models`` lists their
+languages and voices):
 
-* Kyutai Pocket TTS — English, French, German, Spanish, Italian, Portuguese, Dutch
-* chibi-tts — Japanese
+* ``kyutai-tts`` — Kyutai Pocket TTS: English, French, German, Spanish, Italian,
+  Portuguese, Dutch
+* ``chibi-tts`` — Japanese
+* ``pebble-tts`` — both, picked by language
 
 The language comes from ``[[lang:xx]]`` tags in the text, else the request's
 ``language`` field, else a guess (Japanese when there is kana, or
 ``TTS_DEFAULT_LANGUAGE``).  Text may switch language part-way; each run is
-spoken by its own engine and the audio is joined.  A language neither engine
-speaks is refused with ``unsupported_language``, never read by the wrong voice.
+spoken by its own engine and the audio is joined.  A language the model does
+not speak is refused with ``unsupported_language``, never read by the wrong voice.
 
 ``response_format=pcm`` streams 24 kHz mono s16le as it is generated; the other
 formats are returned whole.
@@ -53,7 +56,21 @@ POCKET_LANGUAGES = {
     "nl": "dutch",
 }
 LANGUAGES = (*POCKET_LANGUAGES, "ja")
-CHIBI_VOICES = ("mio", "yamato")
+# Voice: median pitch in Hz, measured on one sentence, to tell low from high.
+POCKET_VOICES = {
+    "alba": 127, "anna": 193, "azelma": 214, "bill_boerst": 120, "caro_davy": 167,
+    "charles": 76, "cosette": 189, "daan": 95, "eponine": 157, "estelle": 224,
+    "eve": 186, "fantine": 198, "george": 117, "giovanni": 101, "jane": 212,
+    "javert": 78, "jean": 103, "juergen": 91, "lola": 207, "marius": 205,
+    "mary": 180, "michael": 92, "paul": 113, "peter_yearsley": 89, "rafael": 139,
+    "stuart_bell": 151, "vera": 174,
+}  # fmt: skip
+CHIBI_VOICES = {"mio": 273, "yamato": 173}
+MODELS: dict[str, tuple[tuple[str, ...], dict[str, int]]] = {
+    "kyutai-tts": (tuple(POCKET_LANGUAGES), POCKET_VOICES),
+    "chibi-tts": (("ja",), CHIBI_VOICES),
+    "pebble-tts": (LANGUAGES, POCKET_VOICES | CHIBI_VOICES),
+}
 CHIBI_TTS = ("simulacra-inc/chibi-tts", "f1d97065f3bd87586e2af41aef24e9acc8569c95")
 CHIBI_YOMI = ("simulacra-inc/chibi-yomi", "d76d99c3c193db5bdd3086cb1723e80fb70749fd")
 
@@ -71,7 +88,9 @@ class Engine(Protocol):
     def stream(self, text: str, voice: str) -> Iterator[np.ndarray]: ...
 
 
-def split_languages(text: str, language: str = "", default: str = "en") -> list[tuple[str, str]]:
+def split_languages(
+    text: str, language: str = "", default: str = "en", spoken: tuple[str, ...] = LANGUAGES
+) -> list[tuple[str, str]]:
     """``[(language, text)]`` for tagged, declared or untagged text."""
     parts = _TAG.split(text)
     declared = language.lower().split("-")[0]
@@ -82,7 +101,7 @@ def split_languages(text: str, language: str = "", default: str = "en") -> list[
             continue
         lang = parts[i - 1].lower() if i else declared
         lang = lang or ("ja" if _KANA.search(body) else default)
-        if lang not in LANGUAGES:
+        if lang not in spoken:
             raise UnsupportedLanguageError(lang)
         runs.append((lang, body))
     return runs
@@ -144,7 +163,7 @@ class ChibiEngine:
         from chibi_tts.infer import NothingToSay
         from chibi_tts.text import finished, sentences
 
-        name = voice if voice in CHIBI_VOICES else CHIBI_VOICES[0]
+        name = voice if voice in CHIBI_VOICES else "mio"
         for sentence in sentences(finished(text)):
             try:
                 wave, _ = self._speak(self._model, self._reader, sentence, name)
@@ -231,12 +250,16 @@ async def speech(request: Request) -> Response:
         return _error(f"response_format must be one of {', '.join(_MEDIA)}", "invalid_request")
     if len(text) > MAX_CHARS:
         return _error(f"input is over {MAX_CHARS} characters", "invalid_request")
+    # Clients of the single-model version may send any name.
+    spoken, _voices = MODELS.get(str(body.get("model") or ""), MODELS["pebble-tts"])
     default = os.environ.get("TTS_DEFAULT_LANGUAGE", "en")
+    if default not in spoken:
+        default = spoken[0]
     try:
-        runs = split_languages(text, str(body.get("language") or ""), default)
+        runs = split_languages(text, str(body.get("language") or ""), default, spoken)
     except UnsupportedLanguageError as exc:
         return _error(
-            f"no voice for language {str(exc)!r}; have {', '.join(LANGUAGES)}",
+            f"no voice for language {str(exc)!r}; have {', '.join(spoken)}",
             "unsupported_language",
         )
     if not runs:
@@ -273,8 +296,25 @@ def _close(chunks: Any) -> None:
         threading.Timer(0.2, _close, (chunks,)).start()
 
 
+def _describe(name: str) -> dict[str, Any]:
+    languages, voices = MODELS[name]
+    return {
+        "id": name,
+        "object": "model",
+        "languages": list(languages),
+        "voices": [{"id": voice, "pitch": pitch} for voice, pitch in voices.items()],
+    }
+
+
 async def models(_request: Request) -> JSONResponse:
-    return JSONResponse({"object": "list", "data": [{"id": "pebble-tts", "object": "model"}]})
+    return JSONResponse({"object": "list", "data": [_describe(name) for name in MODELS]})
+
+
+async def model(request: Request) -> JSONResponse:
+    name = request.path_params["model"]
+    if name not in MODELS:
+        return _error(f"no model {name!r}", "model_not_found", 404)
+    return JSONResponse(_describe(name))
 
 
 async def health(_request: Request) -> JSONResponse:
@@ -293,6 +333,7 @@ def create_app(engines: Engines | None = None) -> Starlette:
         routes=[
             Route("/v1/audio/speech", speech, methods=["POST"]),
             Route("/v1/models", models),
+            Route("/v1/models/{model}", model),
             Route("/health", health),
         ],
         lifespan=_lifespan if engines is None else None,

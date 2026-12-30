@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Speech engines as separate models.** The bundled speech server offers
+  `kyutai-tts` and `chibi-tts` beside the combined `pebble-tts`, and lists each
+  one's languages and voices at `/v1/models`.
+
 - **Phone layout.** The launcher modes are a menu bar at the bottom of the home
   screen, under a rounded message box whose round button is voice while the box
   is empty and send once it has text. The side menu opens by sliding the page

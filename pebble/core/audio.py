@@ -489,6 +489,9 @@ def transcribe_cached(
     return text
 
 
+_BUNDLED_TTS = frozenset({"pebble-tts", "kyutai-tts", "chibi-tts"})  # deploy/voice-tts
+
+
 def _speech_extra(cfg: Any, language: str) -> dict[str, Any]:
     """``language`` as an extra request field, for servers known to take it.
 
@@ -497,7 +500,7 @@ def _speech_extra(cfg: Any, language: str) -> dict[str, Any]:
     capability, gets it.  The rest detect the language from the text.
     """
     caps = getattr(cfg, "capabilities", None) or {}
-    if language and caps.get("speech_language", getattr(cfg, "model", "") == "pebble-tts"):
+    if language and caps.get("speech_language", getattr(cfg, "model", "") in _BUNDLED_TTS):
         return {"extra_body": {"language": language}}
     return {}
 

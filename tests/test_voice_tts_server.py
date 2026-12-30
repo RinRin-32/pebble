@@ -112,3 +112,37 @@ def test_abandoned_stream_releases_the_engine() -> None:
     assert lock.locked()
     tts._close(stream)
     assert not lock.locked()
+
+
+def test_each_engine_is_a_model_with_its_languages_and_voices(client: TestClient) -> None:
+    listed = {m["id"]: m for m in client.get("/v1/models").json()["data"]}
+    assert set(listed) == {"kyutai-tts", "chibi-tts", "pebble-tts"}
+    assert listed["chibi-tts"]["languages"] == ["ja"]
+    assert {v["id"] for v in listed["chibi-tts"]["voices"]} == {"mio", "yamato"}
+    assert "ja" not in listed["kyutai-tts"]["languages"]
+    assert client.get("/v1/models/chibi-tts").json() == listed["chibi-tts"]
+    assert client.get("/v1/models/nope").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("model", "text", "status"),
+    [
+        ("kyutai-tts", "[[lang:fr]]Bonjour", 200),
+        ("kyutai-tts", "こんにちは", 400),
+        ("chibi-tts", "[[lang:en]]Hello", 400),
+        ("chibi-tts", "東京", 200),  # no kana to guess from: the engine's own language
+        ("anything", "こんにちは", 200),
+    ],
+)
+def test_a_model_speaks_only_its_languages(
+    client: TestClient, model: str, text: str, status: int
+) -> None:
+    r = client.post(
+        "/v1/audio/speech", json={"model": model, "input": text, "response_format": "pcm"}
+    )
+    assert r.status_code == status, r.text[:200]
+
+
+def test_voice_catalogue_matches_the_languages() -> None:
+    assert set(tts.POCKET_VOICES).isdisjoint(tts.CHIBI_VOICES)
+    assert (*tts.POCKET_LANGUAGES, "ja") == tts.LANGUAGES
