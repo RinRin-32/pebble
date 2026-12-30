@@ -1040,6 +1040,7 @@ def required_scope(method: str, path: str) -> str:
             "title",
             "attachments",
             "speech-to-text",
+            "voice",
             "send",
             "cancel",
             "rewind",
@@ -1506,6 +1507,49 @@ class AuthMiddleware:
             scope["state"] = {}
         scope["state"]["auth_result"] = auth_result
         await self.app(scope, receive, send)
+
+
+def _same_origin(websocket: Any) -> bool:
+    """Whether a WebSocket handshake came from a page this server served.
+
+    Browsers attach cookies to cross-site WebSocket handshakes and apply no CORS
+    to them, so the page's origin has to be checked here.  Clients that are not
+    browsers send no ``Origin``.
+    """
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True
+    host = urllib.parse.urlsplit(origin).netloc.lower()
+    # A page cannot set X-Forwarded-Host on a handshake; only a proxy can.
+    ours = (websocket.headers.get("host"), websocket.headers.get("x-forwarded-host"))
+    return bool(host) and host in {h.strip().lower() for h in ours if h}
+
+
+def authenticate_websocket(websocket: Any, *, audience: str, cookie_name: str) -> bool:
+    """Log a WebSocket in, as :class:`AuthMiddleware` does for HTTP requests.
+
+    The middleware stack passes WebSockets through untouched, so EVERY WebSocket
+    route must call this before ``accept()``.  Scope is checked as a ``POST`` to
+    the same path.  On success ``websocket.state.auth_result`` is set.
+    """
+    if not _same_origin(websocket):
+        return False
+    state = websocket.app.state
+    allowed, _status, _msg, result = check_request(
+        "POST",
+        websocket.url.path,
+        websocket.headers.get("authorization"),
+        websocket.headers.get("cookie"),
+        jwt_secret=getattr(state, "jwt_secret", ""),
+        jwt_audience=audience,
+        jwt_version=jwt_version_slot(),
+        storage=getattr(state, "auth_storage", None),
+        cookie_name=cookie_name,
+    )
+    if not allowed or result is None:
+        return False
+    websocket.state.auth_result = result
+    return True
 
 
 # ---------------------------------------------------------------------------

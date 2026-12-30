@@ -1,0 +1,447 @@
+"""Voice mode: speech chunking, the speaker, and the WebSocket on node and console."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import queue
+import threading
+import time
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
+
+import pytest
+from starlette.applications import Starlette
+from starlette.routing import WebSocketRoute
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from pebble.core import audio
+from pebble.core.auth import (
+    AUTH_COOKIE_CONSOLE,
+    JWT_AUD_CONSOLE,
+    JWT_AUD_SERVER,
+    create_jwt,
+    validate_jwt,
+)
+from pebble.core.model_registry import ModelConfig, ModelRegistry
+from pebble.core.session_ui_base import _ListenerQueue
+from pebble.core.voice import (
+    SpeechChunker,
+    Utterance,
+    VoiceSpeaker,
+    speakable,
+    split_lang_tags,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_SECRET = "voice-mode-test-secret-0123456789abcdef"
+
+
+def _said(*deltas: str) -> list[tuple[str, str]]:
+    chunker = SpeechChunker()
+    out = [u for d in deltas for u in chunker.feed(d)] + chunker.flush()
+    return [(u.language, u.text) for u in out]
+
+
+# -- text to sentences --------------------------------------------------------
+
+
+def test_sentences_are_ready_before_the_reply_ends() -> None:
+    chunker = SpeechChunker()
+    assert chunker.feed("[[lang:en]]Hi there. How") == [Utterance("en", "Hi there.")]
+    assert chunker.feed(" are you?") == []
+    assert chunker.flush() == [Utterance("en", "How are you?")]
+
+
+@pytest.mark.parametrize("size", [1, 2, 3, 7])
+def test_result_does_not_depend_on_how_tokens_split(size: int) -> None:
+    text = (
+        "[[lang:en]]The word is [[lang:ja]]ねこ。[[lang:en]]Dr. Ito paid 3.50 for it!\n"
+        "```py\nprint('no. really.')\n```\nSee [the docs](https://x.y/z)."
+    )
+    assert _said(*[text[i : i + size] for i in range(0, len(text), size)]) == [
+        ("en", "The word is"),
+        ("ja", "ねこ。"),
+        ("en", "Dr. Ito paid 3.50 for it!"),
+        ("en", "See the docs."),
+    ]
+
+
+def test_long_unpunctuated_text_is_spoken_in_pieces() -> None:
+    said = _said("[[lang:en]]" + "word " * 200)
+    assert len(said) > 2
+    assert all(len(text) <= 281 for _, text in said)
+    assert " ".join(text for _, text in said).split() == ["word"] * 200
+
+
+@pytest.mark.parametrize(
+    ("markdown", "spoken"),
+    [
+        ("## **Big** news", "Big news"),
+        ("- buy `milk` 🥛", "buy milk"),
+        ("| a | b |", "a, b,"),
+        ("snake_case stays, _this_ does not", "snake_case stays, this does not"),
+        ("https://example.com", ""),
+    ],
+)
+def test_speakable(markdown: str, spoken: str) -> None:
+    assert speakable(markdown) == spoken
+
+
+def test_split_lang_tags() -> None:
+    assert split_lang_tags("plain") == [("", "plain")]
+    assert split_lang_tags("[[lang:EN-us]]a[[lang:ja]]b") == [("en", "a"), ("ja", "b")]
+
+
+# -- speaker ------------------------------------------------------------------
+
+
+class _UI:
+    def __init__(self) -> None:
+        self.listeners: list[_ListenerQueue] = []
+
+    def _register_listener(self) -> _ListenerQueue:
+        self.listeners.append(_ListenerQueue(maxsize=500))
+        return self.listeners[-1]
+
+    def _unregister_listener(self, q: Any) -> None:
+        with contextlib.suppress(ValueError):
+            self.listeners.remove(q)
+
+    def say(self, **event: Any) -> None:
+        for q in list(self.listeners):
+            q.put_nowait(event)
+
+
+class _Heard:
+    def __init__(self) -> None:
+        self.q: queue.Queue[Any] = queue.Queue()
+
+    def until(self, kind: str) -> list[Any]:
+        """Everything up to and including the first message of *kind*."""
+        got: list[Any] = []
+        while True:
+            got.append(self.q.get(timeout=5))
+            if isinstance(got[-1], dict) and got[-1]["type"] == kind:
+                return got
+
+
+@pytest.fixture
+def speaking() -> Iterator[tuple[_UI, _Heard, VoiceSpeaker, threading.Event]]:
+    ui, heard, gate = _UI(), _Heard(), threading.Event()
+    gate.set()
+
+    def synthesize(text: str, language: str) -> Iterator[bytes]:
+        if language == "th":
+            raise audio.UnsupportedSpeechLanguageError("th")
+        yield f"{language}:{text}".encode()
+        gate.wait(5)
+        yield b"tail"
+
+    speaker = VoiceSpeaker(ui, synthesize, heard.q.put)
+    yield ui, heard, speaker, gate
+    gate.set()
+    speaker.close()
+    speaker.join()
+    assert ui.listeners == []
+
+
+def test_speaker_captions_then_speaks_then_reports_state(speaking: Any) -> None:
+    ui, heard, _, _ = speaking
+    ui.say(type="content", text="[[lang:ja]]はい。")
+    ui.say(type="stream_end")
+    ui.say(type="state_change", state="idle")
+    assert heard.until("state") == [
+        {"type": "caption", "text": "はい。", "language": "ja"},
+        "ja:はい。".encode(),
+        b"tail",
+        {"type": "state", "state": "idle"},
+    ]
+
+
+def test_interrupt_drops_the_rest_of_the_reply_only(speaking: Any) -> None:
+    ui, heard, speaker, gate = speaking
+    gate.clear()
+    ui.say(type="content", text="[[lang:en]]One. Two. ")
+    assert heard.until("caption") and heard.q.get(timeout=5) == b"en:One."
+    speaker.interrupt()
+    gate.set()
+    assert heard.until("stopped") == [{"type": "stopped"}]
+    ui.say(type="content", text="Three. ")
+    ui.say(type="state_change", state="idle")
+    assert heard.until("state") == [{"type": "state", "state": "idle"}]
+    ui.say(type="content", text="[[lang:en]]Next. ")
+    assert heard.until("caption")[-1]["text"] == "Next."
+
+
+def test_language_without_a_voice_is_captioned_and_reported_once(speaking: Any) -> None:
+    ui, heard, _, _ = speaking
+    ui.say(type="content", text="[[lang:th]]สวัสดี\nลาก่อน\n")
+    ui.say(type="state_change", state="idle")
+    kinds = [m["type"] for m in heard.until("state")]
+    assert kinds == ["caption", "no_voice", "caption", "state"]
+
+
+def test_approval_is_announced(speaking: Any) -> None:
+    ui, heard, _, _ = speaking
+    ui.say(type="approve_request", items=[{"func_name": "bash"}])
+    assert heard.until("approval")[-1] == {"type": "approval", "pending": True, "tools": ["bash"]}
+    ui.say(type="approval_resolved")
+    assert heard.until("approval")[-1] == {"type": "approval", "pending": False}
+
+
+def test_interrupt_after_the_reply_does_not_silence_the_next_one(speaking: Any) -> None:
+    ui, heard, speaker, _ = speaking
+    ui.say(type="content", text="[[lang:en]]Done. ")
+    ui.say(type="state_change", state="idle")
+    heard.until("state")
+    speaker.interrupt()
+    ui.say(type="state_change", state="thinking")
+    ui.say(type="content", text="[[lang:en]]Next. ")
+    assert heard.until("caption")[-1]["text"] == "Next."
+
+
+# -- audio --------------------------------------------------------------------
+
+
+def _registry(model: str = "pebble-tts") -> tuple[ModelRegistry, MagicMock]:
+    caps = {"supports_transcription": True, "supports_speech_synthesis": True}
+    registry = ModelRegistry(
+        models={
+            "voice": ModelConfig(
+                "voice",
+                "http://localhost:9/v1",
+                "none",
+                model,
+                provider="openai-compatible",
+                capabilities=caps,
+            )
+        },
+        default="voice",
+    )
+    client = MagicMock()
+    client.audio.transcriptions.create.return_value = MagicMock(text="hello")
+    client.audio.speech.create.side_effect = lambda **kw: MagicMock(
+        read=lambda: kw["input"].encode()
+    )
+    streamed = client.audio.speech.with_streaming_response.create
+    streamed.return_value.__enter__.return_value.iter_bytes.side_effect = lambda: iter(
+        [b"abc", b"d", b"ef"]
+    )
+    streamed.return_value.__exit__.return_value = False
+    registry._clients["voice"] = client
+    return registry, client
+
+
+def test_play_aloud_never_reads_language_tags() -> None:
+    registry, client = _registry()
+    got = audio.synthesize(
+        registry=registry, alias="voice", text="[[lang:en]]a[[lang:ja]]b", voice=""
+    )
+    assert got.audio_bytes == b"ab"
+    sent = [c.kwargs["extra_body"] for c in client.audio.speech.create.call_args_list]
+    assert sent == [{"language": "en"}, {"language": "ja"}]
+
+
+@pytest.mark.parametrize(("model", "sent"), [("tts-1", False), ("pebble-tts", True)])
+def test_language_field_goes_only_to_servers_that_know_it(model: str, sent: bool) -> None:
+    registry, client = _registry(model)
+    chunks = list(
+        audio.synthesize_stream(registry=registry, alias="voice", text="x", voice="", language="fr")
+    )
+    assert chunks == [b"ab", b"cd", b"ef"]  # whole 16-bit samples
+    call = client.audio.speech.with_streaming_response.create.call_args
+    assert ("extra_body" in call.kwargs) is sent
+
+
+# -- prompt -------------------------------------------------------------------
+
+
+def test_voice_instructions_follow_the_connection(tmp_db: Any) -> None:
+    from tests._session_helpers import make_session
+
+    session = make_session()
+
+    def has_voice(messages: list[dict[str, Any]]) -> bool:
+        return any("# Voice mode" in str(m["content"]) for m in messages)
+
+    session._init_system_messages()
+    assert not has_voice(session.system_messages)
+    session.voice_connections = 1
+    session._init_system_messages()
+    assert has_voice(session.system_messages)
+    assert not has_voice(session._agent_system_messages)
+
+
+# -- node socket --------------------------------------------------------------
+
+
+@pytest.fixture
+def node(tmp_db: Any) -> Iterator[Any]:
+    import pebble.server as srv_mod
+
+    registry, client = _registry()
+    ui, session = _UI(), SimpleNamespace(voice_connections=0)
+    ws = SimpleNamespace(user_id="u1", project_id="", ui=ui, session=session)
+    mgr = MagicMock()
+    mgr.get.side_effect = lambda ws_id: ws if ws_id == "ws-A" else None
+    mgr.list_all.return_value = []
+    mgr.max_active = 10
+    settings = {"audio.stt_model_alias": "voice", "audio.tts_model_alias": "voice"}
+    app = srv_mod.create_app(
+        workstreams=mgr,
+        global_queue=queue.Queue(),
+        global_listeners=[],
+        global_listeners_lock=threading.Lock(),
+        skip_permissions=False,
+        jwt_secret=_SECRET,
+        registry=registry,
+        config_store=SimpleNamespace(get=settings.get),
+    )
+    yield SimpleNamespace(
+        http=TestClient(app), ui=ui, session=session, client=client, settings=settings
+    )
+
+
+def _bearer(scopes: tuple[str, ...] = ("read", "write"), aud: str = JWT_AUD_SERVER) -> str:
+    return create_jwt(
+        user_id="u1", scopes=frozenset(scopes), source="test", secret=_SECRET, audience=aud
+    )
+
+
+_PATH = "/v1/api/workstreams/ws-A/voice"
+
+
+def test_socket_transcribes_and_speaks(node: Any) -> None:
+    headers = {"Authorization": f"Bearer {_bearer()}"}
+    with node.http.websocket_connect(_PATH, headers=headers) as sock:
+        assert sock.receive_json() == {"type": "ready", "sample_rate": 24000}
+        assert node.session.voice_connections == 1
+        sock.send_bytes(b"RIFF")
+        assert sock.receive_json() == {"type": "transcript", "text": "hello"}
+        node.ui.say(type="content", text="[[lang:en]]Hi! ")
+        assert sock.receive_json() == {"type": "caption", "text": "Hi!", "language": "en"}
+        assert [sock.receive_bytes() for _ in range(3)] == [b"ab", b"cd", b"ef"]
+        sock.send_json({"type": "interrupt"})
+        assert sock.receive_json() == {"type": "stopped"}
+    deadline = time.monotonic() + 5
+    while node.session.voice_connections and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert node.session.voice_connections == 0
+    assert node.ui.listeners == []
+
+
+@pytest.mark.parametrize(
+    ("path", "headers"),
+    [
+        (_PATH, {}),
+        (_PATH, {"Authorization": "Bearer nope"}),
+        (_PATH, {"Authorization": f"Bearer {_bearer(('read',))}"}),
+        (_PATH, {"Authorization": f"Bearer {_bearer(aud=JWT_AUD_CONSOLE)}"}),
+        (_PATH, {"Authorization": f"Bearer {_bearer()}", "Origin": "https://evil.example"}),
+        (_PATH, {"Authorization": f"Bearer {_bearer()}", "Origin": "null"}),
+        (_PATH.replace("ws-A", "ws-B"), {"Authorization": f"Bearer {_bearer()}"}),
+    ],
+    ids=["anonymous", "bad-token", "read-only", "wrong-audience", "cross-site", "opaque", "gone"],
+)
+def test_socket_refuses(node: Any, path: str, headers: dict[str, str]) -> None:
+    with (
+        pytest.raises(WebSocketDisconnect),
+        node.http.websocket_connect(path, headers=headers),
+    ):
+        pass
+    assert node.session.voice_connections == 0
+
+
+def test_socket_explains_missing_roles(node: Any) -> None:
+    node.settings["audio.tts_model_alias"] = ""
+    with node.http.websocket_connect(
+        _PATH, headers={"Authorization": f"Bearer {_bearer()}"}
+    ) as sock:
+        message = sock.receive_json()
+    assert message["fatal"] is True
+    assert "Roles" in message["message"]
+
+
+# -- console relay ------------------------------------------------------------
+
+
+@pytest.fixture
+def upstream() -> Iterator[Any]:
+    """A node's voice socket on a real port: echoes, and records the handshake."""
+    from websockets.asyncio.server import serve
+
+    seen: dict[str, Any] = {}
+    started, loop = threading.Event(), asyncio.new_event_loop()
+
+    async def handler(sock: Any) -> None:
+        seen["path"] = sock.request.path
+        seen["headers"] = sock.request.headers
+        async for data in sock:
+            await sock.send(data)
+        seen["closed"] = True
+
+    async def run() -> None:
+        stop = asyncio.Event()
+        seen["stop"] = lambda: loop.call_soon_threadsafe(stop.set)
+        async with serve(handler, "127.0.0.1", 0) as server:
+            seen["port"] = next(iter(server.sockets)).getsockname()[1]
+            started.set()
+            await stop.wait()
+
+    thread = threading.Thread(target=lambda: loop.run_until_complete(run()), daemon=True)
+    thread.start()
+    assert started.wait(5)
+    yield seen
+    seen["stop"]()
+    thread.join(5)
+    loop.close()
+
+
+@pytest.fixture
+def console(upstream: Any) -> TestClient:
+    from pebble.console.server import proxy_voice
+
+    app = Starlette(
+        routes=[WebSocketRoute("/node/{node_id}/v1/api/workstreams/{ws_id}/voice", proxy_voice)]
+    )
+    app.state.jwt_secret = _SECRET
+    url = f"http://127.0.0.1:{upstream['port']}"
+    app.state.collector = SimpleNamespace(
+        get_node_detail=lambda node_id: {"server_url": url} if node_id == "n1" else None
+    )
+    return TestClient(app)
+
+
+def test_console_relays_both_ways_as_the_user(console: TestClient, upstream: Any) -> None:
+    cookie = f"{AUTH_COOKIE_CONSOLE}={_bearer(aud=JWT_AUD_CONSOLE)}"
+    headers = {"Cookie": cookie, "Origin": "http://testserver"}
+    with console.websocket_connect("/node/n1" + _PATH, headers=headers) as sock:
+        sock.send_bytes(b"\x00\x01")
+        assert sock.receive_bytes() == b"\x00\x01"
+        sock.send_text('{"type":"interrupt"}')
+        assert sock.receive_text() == '{"type":"interrupt"}'
+    assert upstream["path"] == _PATH
+    token = upstream["headers"]["Authorization"].removeprefix("Bearer ")
+    assert validate_jwt(token, _SECRET, audience=JWT_AUD_SERVER).user_id == "u1"
+    assert "Cookie" not in upstream["headers"]
+
+
+@pytest.mark.parametrize("case", ["anonymous", "cross-site", "unknown-node"])
+def test_console_refuses(console: TestClient, upstream: Any, case: str) -> None:
+    headers = {"Cookie": f"{AUTH_COOKIE_CONSOLE}={_bearer(aud=JWT_AUD_CONSOLE)}"}
+    if case == "anonymous":
+        headers = {}
+    if case == "cross-site":
+        headers["Origin"] = "https://evil.example"
+    node_id = "n2" if case == "unknown-node" else "n1"
+    with (
+        pytest.raises(WebSocketDisconnect),
+        console.websocket_connect(f"/node/{node_id}{_PATH}", headers=headers),
+    ):
+        pass
+    assert "path" not in upstream

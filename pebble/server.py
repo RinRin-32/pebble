@@ -33,14 +33,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Iterator
 
 from sse_starlette import EventSourceResponse
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from pebble import __version__
@@ -107,6 +107,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, MutableMapping
 
     from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.websockets import WebSocket
 
     from pebble.core.personas import PersonaSnapshot
 
@@ -1540,6 +1541,124 @@ async def text_to_speech(request: Request) -> Response:
         media_type=speech.media_type,
         headers={"X-Model-Alias": speech.model_alias},
     )
+
+
+async def voice_socket(websocket: WebSocket) -> None:
+    """WS /v1/api/workstreams/{ws_id}/voice — voice mode for a live session.
+
+    Browser to server: one binary message per recorded utterance, and
+    ``{"type": "interrupt"}``.  Server to browser: ``ready``, ``transcript``,
+    ``no_speech``, ``caption``, ``state``, ``approval``, ``no_voice``,
+    ``stopped`` and ``error`` messages, and binary 24 kHz mono s16le audio.
+    """
+    from starlette.websockets import WebSocketDisconnect
+
+    from pebble.core import audio, voice
+    from pebble.core.auth import authenticate_websocket
+
+    if not authenticate_websocket(
+        websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
+    ):
+        await websocket.close(1008)
+        return
+    ws_id = websocket.path_params["ws_id"]
+    state = websocket.app.state
+    mgr: SessionManager = state.workstreams
+    _owner, err = _require_ws_access(websocket, ws_id, mgr=mgr)  # type: ignore[arg-type]
+    if err:
+        await websocket.close(1008)
+        return
+    await websocket.accept()
+
+    registry = getattr(state, "registry", None)
+    config_store = getattr(state, "config_store", None)
+    stt = audio.resolve_role_alias(config_store=config_store, registry=registry, role="stt")
+    tts = audio.resolve_role_alias(config_store=config_store, registry=registry, role="tts")
+    ws, ui = _get_ws(mgr, ws_id)
+    session = ws.session if ws else None
+    problem = ""
+    if not stt or not tts or config_store is None:
+        problem = "Voice mode needs speech-to-text and text-to-speech roles (Models → Roles)."
+    elif ui is None or session is None:
+        problem = "This session is not open."
+    if problem:
+        await websocket.send_json({"type": "error", "message": problem, "fatal": True})
+        await websocket.close(1011)
+        return
+    assert stt and tts and config_store is not None and session is not None
+    stt_alias, tts_alias, store = stt, tts, config_store
+
+    loop = asyncio.get_running_loop()
+
+    async def _send(message: dict[str, Any] | bytes) -> None:
+        if isinstance(message, bytes):
+            await websocket.send_bytes(message)
+        else:
+            await websocket.send_json(message)
+
+    def _emit(message: dict[str, Any] | bytes) -> None:
+        asyncio.run_coroutine_threadsafe(_send(message), loop).result(timeout=30)
+
+    def _synthesize(text: str, language: str) -> Iterator[bytes]:
+        return audio.synthesize_stream(
+            registry=registry,
+            alias=tts_alias,
+            text=text,
+            voice=(store.get("audio.tts_voice") or "").strip(),
+            language=language,
+        )
+
+    one_at_a_time = asyncio.Lock()
+
+    async def _transcribe(data: bytes) -> None:
+        async with one_at_a_time:
+            try:
+                result = await asyncio.to_thread(
+                    audio.transcribe,
+                    registry=registry,
+                    alias=stt_alias,
+                    data=data,
+                    filename="speech.wav",
+                    prompt=(store.get("audio.stt_prompt") or "").strip(),
+                )
+            except (audio.AudioUnavailableError, audio.AudioBackendError):
+                log.warning("voice.transcription_failed", exc_info=True)
+                speaker.notify({"type": "error", "message": "Speech transcription failed"})
+                return
+            if result.transcript:
+                speaker.notify({"type": "transcript", "text": result.transcript})
+            else:
+                speaker.notify({"type": "no_speech"})
+
+    tasks: set[asyncio.Task[None]] = set()
+    session.voice_connections += 1
+    speaker = voice.VoiceSpeaker(ui, _synthesize, _emit)
+    try:
+        speaker.notify({"type": "ready", "sample_rate": voice.SAMPLE_RATE})
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            data = message.get("bytes")
+            if data:
+                if len(data) > voice.MAX_UTTERANCE_BYTES:
+                    speaker.notify({"type": "error", "message": "That was too long"})
+                    continue
+                task = asyncio.create_task(_transcribe(data))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+            elif message.get("text"):
+                with contextlib.suppress(ValueError, AttributeError):
+                    if json.loads(message["text"]).get("type") == "interrupt":
+                        speaker.interrupt()
+    except WebSocketDisconnect:
+        pass
+    finally:
+        session.voice_connections -= 1
+        for task in tasks:
+            task.cancel()
+        speaker.close()
+        await asyncio.to_thread(speaker.join)
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
@@ -4792,6 +4911,7 @@ def create_app(
         )
     )
     v1_routes.append(Route("/api/tts", text_to_speech, methods=["POST"]))
+    v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/voice", voice_socket))
     # Full access: arm/disarm/read on a live session.  The interactive pane
     # calls this through its transport base, so the console reaches it via
     # the /node/{id} proxy with the user's identity re-minted.  Authority
