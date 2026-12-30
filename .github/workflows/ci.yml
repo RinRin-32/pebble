@@ -5,7 +5,8 @@ on:
     branches: [main, "stable/*"]
     tags: ["v*"]
   pull_request:
-    branches: [main, "stable/*"]
+    # feat/** so each PR of a stack (based on the branch below it) is tested too.
+    branches: [main, "stable/*", "feat/**"]
 
 permissions:
   contents: read
