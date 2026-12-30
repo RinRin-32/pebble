@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Voice settings.** A Voice page for every user: which engine speaks each
+  language, and each engine's voice, with samples. Operators set the defaults
+  for everyone, and which engines each user may use (Users → access). Japanese
+  now defaults to the lower `yamato` voice, closer to the English one.
+  Migration 085.
 - **Speech engines as separate models.** The bundled speech server offers
   `kyutai-tts` and `chibi-tts` beside the combined `pebble-tts`, and lists each
   one's languages and voices at `/v1/models`.

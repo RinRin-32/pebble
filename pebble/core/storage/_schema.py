@@ -525,6 +525,27 @@ user_allowed_personas = sa.Table(
     sa.PrimaryKeyConstraint("user_id", "persona_id"),
 )
 
+# Which text-to-speech models a user may be spoken to by.  Same semantics, but a
+# list of its own: restricting someone's chat models must not silence them.
+user_allowed_tts = sa.Table(
+    "user_allowed_tts",
+    metadata,
+    sa.Column("user_id", sa.Text, nullable=False),
+    sa.Column("alias", sa.Text, nullable=False),
+    sa.Column("created", sa.Text, nullable=False),
+    sa.PrimaryKeyConstraint("user_id", "alias"),
+)
+
+# Speech choices as JSON (see core/speech.py).  user_id "" holds the defaults
+# for everyone.
+voice_settings = sa.Table(
+    "voice_settings",
+    metadata,
+    sa.Column("user_id", sa.Text, primary_key=True),
+    sa.Column("data", sa.Text, nullable=False),
+    sa.Column("updated", sa.Text, nullable=False),
+)
+
 # Sessions a user keeps at the top of their own history.  Rows for a deleted
 # workstream are harmless: readers join against ``workstreams``.
 workstream_pins = sa.Table(

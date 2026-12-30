@@ -512,7 +512,13 @@ def _speech_error(exc: Exception) -> AudioBackendError:
 
 
 def synthesize(
-    *, registry: Any, alias: str, text: str, voice: str, response_format: str = "mp3"
+    *,
+    registry: Any,
+    alias: str,
+    text: str,
+    voice: str,
+    response_format: str = "mp3",
+    language: str = "",
 ) -> SpeechResult:
     """Synthesize ``text`` to speech using the TTS role alias's audio backend.
 
@@ -531,13 +537,13 @@ def synthesize(
         response_format = "mp3"
     audio_bytes = b""
     try:
-        for language, run in runs:
+        for tagged, run in runs:
             resp = client.audio.speech.create(
                 model=model,
                 voice=voice or _DEFAULT_VOICE,
                 input=run,
                 response_format=response_format,
-                **_speech_extra(cfg, language),
+                **_speech_extra(cfg, tagged or language),
             )
             audio_bytes += (
                 resp.read() if hasattr(resp, "read") else bytes(getattr(resp, "content", b""))

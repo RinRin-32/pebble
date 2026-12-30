@@ -163,7 +163,9 @@ class ChibiEngine:
         from chibi_tts.infer import NothingToSay
         from chibi_tts.text import finished, sentences
 
-        name = voice if voice in CHIBI_VOICES else "mio"
+        # The lower voice, nearer to alba, so a reply that changes language does not
+        # seem to change speaker.
+        name = voice if voice in CHIBI_VOICES else "yamato"
         for sentence in sentences(finished(text)):
             try:
                 wave, _ = self._speak(self._model, self._reader, sentence, name)

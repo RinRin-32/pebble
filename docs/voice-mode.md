@@ -18,6 +18,16 @@ Browsers allow the microphone only over HTTPS or on `localhost`.
 - **Show chat** shrinks voice mode to a bar. This happens by itself when a tool needs your approval.
 - Escape or the X button ends it.
 
+## Engines and voices
+
+Every model with the speech synthesis capability is an engine, and engines can be swapped freely. **Voice**, in the side menu under System, is open to every user. It sets which engine speaks each language and which voice each engine uses, and **Listen** plays a sample. Operators can switch the page to "Defaults for everyone".
+
+For each sentence, pebble takes the first engine that speaks the language: the user's choice, the choice for everyone, the text-to-speech model under **Models → Roles**, then any engine that lists the language. Play-aloud and spoken Discord messages work the same way.
+
+To limit a user to certain engines, open their access settings under **Users** and tick them under **Speech engines (TTS)**. Nothing ticked means any engine. This list is separate from the chat models.
+
+The bundled server reports its engines' languages and voices. For another server, set the model's `speech_languages` and `speech_voices` capabilities (lists), or type the voice name on the Voice page. An engine whose languages are unknown is offered for all of them, but used only where someone chose it or it is the default.
+
 ## How it works
 
 One WebSocket, `/v1/api/workstreams/{ws_id}/voice` on the node, relayed by the console at `/node/{node_id}/v1/api/workstreams/{ws_id}/voice`.
@@ -37,6 +47,6 @@ The browser sends the transcript through the ordinary `/send` route.
 
 The session's system prompt gains a voice section while voice mode is open. It asks for short spoken replies that begin with a language tag, `[[lang:ja]]`, repeated where the language changes. The tag picks the voice and is hidden from the chat. Because the system prompt changes, the first reply after opening or closing voice mode re-reads the conversation.
 
-A server that accepts a `language` field in speech requests gets it when its model has the `speech_language` capability (implied for `pebble-tts`).
+A server that accepts a `language` field in speech requests gets it when its model has the `speech_language` capability (implied for the bundled engines).
 
 WebSockets skip the HTTP middleware, so the handler does its own login check, including the page's origin: a reverse proxy in front must pass `Host` or `X-Forwarded-Host` through unchanged.

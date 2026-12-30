@@ -640,6 +640,7 @@ WRITE_PATHS: frozenset[str] = frozenset(
         "/api/cluster/workstreams/new",
         "/api/memories",
         "/api/tts",
+        "/api/voice/preview",
     }
 )
 
@@ -1015,6 +1016,8 @@ def required_scope(method: str, path: str) -> str:
 
     # Write endpoints
     if method == "POST" and normalized in WRITE_PATHS:
+        return "write"
+    if method == "PUT" and normalized == "/api/voice/settings":
         return "write"
     # Watch cancel has a path parameter: /api/watches/{id}/cancel
     if (

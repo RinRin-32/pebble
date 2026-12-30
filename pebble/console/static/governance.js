@@ -877,6 +877,7 @@ function showUserAccessModal(userId) {
   const personasEl = document.getElementById("ua-personas");
   setSafeHtml(modelsEl, '<div class="dashboard-empty">Loading...</div>');
   setSafeHtml(personasEl, "");
+  setSafeHtml(document.getElementById("ua-tts"), "");
   window.TurnstoneHatch.openShelf(shelf);
   Promise.all([
     authFetch("/v1/api/admin/users/" + userId + "/models").then(function (r) {
@@ -891,12 +892,21 @@ function showUserAccessModal(userId) {
     authFetch("/v1/api/admin/users/" + userId + "/git").then(function (r) {
       return r.json();
     }),
+    authFetch("/v1/api/admin/users/" + userId + "/tts").then(function (r) {
+      return r.json();
+    }),
   ])
     .then(function (results) {
       const allowedModels = {};
       const am = results[0].aliases || [];
       for (let i = 0; i < am.length; i++) allowedModels[am[i]] = true;
-      const modelItems = (results[0].available || []).map(function (m) {
+      // Speech engines have a list of their own; one ticked here stays visible,
+      // since dropping the last entry would lift the restriction.
+      const speechOnly = results[4].available || [];
+      const chatModels = (results[0].available || []).filter(function (m) {
+        return allowedModels[m.alias] || speechOnly.indexOf(m.alias) < 0;
+      });
+      const modelItems = chatModels.map(function (m) {
         return {
           value: m.alias,
           label: m.alias,
@@ -905,6 +915,19 @@ function showUserAccessModal(userId) {
         };
       });
       setSafeHtml(modelsEl, _uaCheckboxList(modelItems, { name: "ua-model" }));
+
+      const allowedTts = results[4].aliases || [];
+      const ttsItems = (results[4].available || []).map(function (alias) {
+        return {
+          value: alias,
+          label: alias,
+          checked: allowedTts.indexOf(alias) >= 0,
+        };
+      });
+      setSafeHtml(
+        document.getElementById("ua-tts"),
+        _uaCheckboxList(ttsItems, { name: "ua-tts" }),
+      );
 
       const allowedPersonas = {};
       const ap = results[1].persona_ids || [];
@@ -1031,6 +1054,11 @@ function submitUserAccess() {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ persona_ids: personas }),
+    }),
+    authFetch("/v1/api/admin/users/" + userId + "/tts", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ aliases: _uaCollect("ua-tts") }),
     }),
     authFetch("/v1/api/admin/users/" + userId + "/capabilities", {
       method: "PUT",

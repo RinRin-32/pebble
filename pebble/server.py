@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable
 
 from sse_starlette import EventSourceResponse
 from starlette.applications import Starlette
@@ -110,6 +110,7 @@ if TYPE_CHECKING:
     from starlette.websockets import WebSocket
 
     from pebble.core.personas import PersonaSnapshot
+    from pebble.core.speech import Speech
 
 # ---------------------------------------------------------------------------
 # Static assets — loaded once at startup from pebble/ui/static/
@@ -1297,6 +1298,8 @@ async def list_available_models(request: Request) -> JSONResponse:
 
     stt_default_alias = resolve_role_alias(config_store=cs, registry=registry, role="stt") or ""
     tts_default_alias = resolve_role_alias(config_store=cs, registry=registry, role="tts") or ""
+    if tts_default_alias and not await asyncio.to_thread(_speech_for(request).available):
+        tts_default_alias = ""  # this user may use none of the voices
     return JSONResponse(
         {
             "models": models,
@@ -1486,13 +1489,26 @@ async def speech_to_text_stream(request: Request) -> Response:
     return StreamingResponse(_body(), media_type="text/plain; charset=utf-8")
 
 
+def _speech_for(connection: Request | WebSocket) -> Speech:
+    from pebble.core.speech import Speech
+    from pebble.core.storage import get_storage
+    from pebble.core.web_helpers import auth_user_id
+
+    state = connection.app.state
+    return Speech(
+        registry=getattr(state, "registry", None),
+        config_store=getattr(state, "config_store", None),
+        storage=get_storage(),
+        user_id=auth_user_id(connection),  # type: ignore[arg-type]
+    )
+
+
 async def text_to_speech(request: Request) -> Response:
     """POST /v1/api/tts — synthesize assistant text into playable audio."""
     from pebble.core.audio import (
         AudioBackendError,
         AudioUnavailableError,
-        resolve_role_alias,
-        synthesize,
+        UnsupportedSpeechLanguageError,
     )
     from pebble.core.web_helpers import read_json_or_400
 
@@ -1507,10 +1523,8 @@ async def text_to_speech(request: Request) -> Response:
             {"error": f"text too long (cap {_TTS_TEXT_CAP} chars)"}, status_code=400
         )
 
-    registry = getattr(request.app.state, "registry", None)
-    config_store = getattr(request.app.state, "config_store", None)
-    alias = resolve_role_alias(config_store=config_store, registry=registry, role="tts")
-    if not alias:
+    speech = _speech_for(request)
+    if not await asyncio.to_thread(speech.available):
         return JSONResponse(
             {
                 "error": (
@@ -1520,26 +1534,22 @@ async def text_to_speech(request: Request) -> Response:
             status_code=503,
         )
 
-    voice = str(body.get("voice") or "").strip()
-    if not voice and config_store is not None:
-        voice = (config_store.get("audio.tts_voice") or "").strip()
-
     try:
         # Blocking SDK round-trip — offload off the event loop.
-        speech = await asyncio.to_thread(
-            synthesize, registry=registry, alias=alias, text=text, voice=voice
-        )
+        clip = await asyncio.to_thread(speech.clip, text, str(body.get("voice") or "").strip())
     except AudioUnavailableError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
+    except UnsupportedSpeechLanguageError:
+        return JSONResponse({"error": "None of your voices speaks this language"}, status_code=422)
     except AudioBackendError as exc:
         # Static body to the caller; backend SDK detail stays in the log.
         log.warning("text_to_speech.backend_failed", error=str(exc), exc_info=True)
         return JSONResponse({"error": "Speech synthesis backend failed"}, status_code=502)
 
     return Response(
-        speech.audio_bytes,
-        media_type=speech.media_type,
-        headers={"X-Model-Alias": speech.model_alias},
+        clip.audio_bytes,
+        media_type=clip.media_type,
+        headers={"X-Model-Alias": clip.model_alias},
     )
 
 
@@ -1573,11 +1583,12 @@ async def voice_socket(websocket: WebSocket) -> None:
     registry = getattr(state, "registry", None)
     config_store = getattr(state, "config_store", None)
     stt = audio.resolve_role_alias(config_store=config_store, registry=registry, role="stt")
-    tts = audio.resolve_role_alias(config_store=config_store, registry=registry, role="tts")
+    speech = _speech_for(websocket)
+    can_speak = await asyncio.to_thread(speech.available)
     ws, ui = _get_ws(mgr, ws_id)
     session = ws.session if ws else None
     problem = ""
-    if not stt or not tts or config_store is None:
+    if not stt or not can_speak or config_store is None:
         problem = "Voice mode needs speech-to-text and text-to-speech roles (Models → Roles)."
     elif ui is None or session is None:
         problem = "This session is not open."
@@ -1585,8 +1596,8 @@ async def voice_socket(websocket: WebSocket) -> None:
         await websocket.send_json({"type": "error", "message": problem, "fatal": True})
         await websocket.close(1011)
         return
-    assert stt and tts and config_store is not None and session is not None
-    stt_alias, tts_alias, store = stt, tts, config_store
+    assert stt and config_store is not None and session is not None
+    stt_alias, store = stt, config_store
 
     loop = asyncio.get_running_loop()
 
@@ -1598,15 +1609,6 @@ async def voice_socket(websocket: WebSocket) -> None:
 
     def _emit(message: dict[str, Any] | bytes) -> None:
         asyncio.run_coroutine_threadsafe(_send(message), loop).result(timeout=30)
-
-    def _synthesize(text: str, language: str) -> Iterator[bytes]:
-        return audio.synthesize_stream(
-            registry=registry,
-            alias=tts_alias,
-            text=text,
-            voice=(store.get("audio.tts_voice") or "").strip(),
-            language=language,
-        )
 
     one_at_a_time = asyncio.Lock()
 
@@ -1632,7 +1634,7 @@ async def voice_socket(websocket: WebSocket) -> None:
 
     tasks: set[asyncio.Task[None]] = set()
     session.voice_connections += 1
-    speaker = voice.VoiceSpeaker(ui, _synthesize, _emit)
+    speaker = voice.VoiceSpeaker(ui, speech.stream, _emit)
     try:
         speaker.notify({"type": "ready", "sample_rate": voice.SAMPLE_RATE})
         while True:
