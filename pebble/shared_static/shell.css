@@ -51,7 +51,8 @@
 .brand-mark {
   width: 20px;
   height: 20px;
-  background: no-repeat center / contain url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%20shape-rendering='crispEdges'%3E%3Crect%20x='5'%20y='3'%20width='6'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='4'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='5'%20y='4'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='6'%20y='4'%20width='2'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='8'%20y='4'%20width='2'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='10'%20y='4'%20width='2'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='12'%20y='4'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='5'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='5'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='4'%20y='5'%20width='2'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='6'%20y='5'%20width='3'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='9'%20y='5'%20width='4'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='5'%20width='1'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='14'%20y='5'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='6'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='6'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='3'%20y='6'%20width='1'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='4'%20y='6'%20width='4'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='8'%20y='6'%20width='5'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='6'%20width='2'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='6'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='7'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='7'%20width='4'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='6'%20y='7'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='7'%20width='2'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='7'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='8'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='8'%20width='3'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='5'%20y='8'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='12'%20y='8'%20width='3'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='8'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='9'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='9'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='3'%20y='9'%20width='8'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='11'%20y='9'%20width='4'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='9'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='10'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='10'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='10'%20y='10'%20width='5'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='10'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='11'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='4'%20y='11'%20width='1'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='5'%20y='11'%20width='3'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='8'%20y='11'%20width='6'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='14'%20y='11'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='4'%20y='12'%20width='10'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='13'%20width='14'%20height='1'%20fill='%2300000033'/%3E%3C/svg%3E");
+  background: no-repeat center / contain
+    url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%20shape-rendering='crispEdges'%3E%3Crect%20x='5'%20y='3'%20width='6'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='4'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='5'%20y='4'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='6'%20y='4'%20width='2'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='8'%20y='4'%20width='2'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='10'%20y='4'%20width='2'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='12'%20y='4'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='5'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='5'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='4'%20y='5'%20width='2'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='6'%20y='5'%20width='3'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='9'%20y='5'%20width='4'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='5'%20width='1'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='14'%20y='5'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='6'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='6'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='3'%20y='6'%20width='1'%20height='1'%20fill='%23eef0f2'/%3E%3Crect%20x='4'%20y='6'%20width='4'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='8'%20y='6'%20width='5'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='6'%20width='2'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='6'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='7'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='7'%20width='4'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='6'%20y='7'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='13'%20y='7'%20width='2'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='7'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='8'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='8'%20width='3'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='5'%20y='8'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='12'%20y='8'%20width='3'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='8'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='1'%20y='9'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='9'%20width='1'%20height='1'%20fill='%23b9bcc4'/%3E%3Crect%20x='3'%20y='9'%20width='8'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='11'%20y='9'%20width='4'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='9'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='10'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='3'%20y='10'%20width='7'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='10'%20y='10'%20width='5'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='15'%20y='10'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='11'%20width='2'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='4'%20y='11'%20width='1'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='5'%20y='11'%20width='3'%20height='1'%20fill='%238d919b'/%3E%3Crect%20x='8'%20y='11'%20width='6'%20height='1'%20fill='%235f636e'/%3E%3Crect%20x='14'%20y='11'%20width='1'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='4'%20y='12'%20width='10'%20height='1'%20fill='%232b2b33'/%3E%3Crect%20x='2'%20y='13'%20width='14'%20height='1'%20fill='%2300000033'/%3E%3C/svg%3E");
   image-rendering: pixelated;
   flex: none;
 }
@@ -1550,8 +1551,10 @@
     width: 18px;
     height: 18px;
     background-color: currentColor;
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E") center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E") center / contain no-repeat;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='16' rx='3'/%3E%3Cpath d='M15 4v16'/%3E%3C/svg%3E")
+      center / contain no-repeat;
   }
   /* Toasts drop in under the tab bar; at the bottom they cover the composer. */
   #toast {
@@ -1596,6 +1599,368 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .rail {
+    transition: none;
+  }
+}
+
+/* ===== Side-menu history (history.js): pinned and recent sessions ===== */
+.rail-history[hidden],
+.hist-filter[hidden] {
+  display: none;
+}
+.hist-filter {
+  width: 100%;
+  margin: 8px 0 2px;
+  padding: 7px 10px;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-md);
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.hist-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 8px 6px;
+  border: 0;
+  background: none;
+  color: var(--ink-4);
+  font: 600 10px var(--font-ui);
+  letter-spacing: 0.13em;
+  text-align: left;
+  text-transform: uppercase;
+}
+button.hist-head {
+  cursor: pointer;
+}
+button.hist-head::after {
+  content: "▸";
+  font-size: 9px;
+}
+button.hist-head[aria-expanded="true"]::after {
+  content: "▾";
+}
+.hist-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hist-row {
+  display: flex;
+  align-items: center;
+  border-radius: var(--r-sm);
+}
+.hist-row:hover,
+.hist-row.open {
+  background: var(--panel-2);
+}
+.hist-open {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.hist-row.open .hist-open {
+  color: var(--ink);
+}
+.hist-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hist-chat,
+.hist-spin {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.hist-chat,
+.hist-pin::before,
+.hist-find::before,
+.rail-dock button::before {
+  background-color: currentColor;
+}
+.hist-chat {
+  opacity: 0.7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.hist-spin {
+  border: 2px solid var(--hair-2);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: hist-spin 0.9s linear infinite;
+}
+@keyframes hist-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.hist-pin,
+.hist-find {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-4);
+  cursor: pointer;
+}
+.hist-find {
+  margin: -8px -4px -8px auto;
+}
+.hist-pin::before,
+.hist-find::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+}
+.hist-pin::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4h6l-1 6 4 4H6l4-4zM12 14v6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4h6l-1 6 4 4H6l4-4zM12 14v6'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.hist-find::before {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.hist-pin[aria-pressed="true"] {
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .hist-row:not(:hover):not(:focus-within) .hist-pin {
+    opacity: 0;
+  }
+}
+.hist-more {
+  padding: 6px 8px;
+  border: 0;
+  background: none;
+  color: var(--ink-4);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.hist-none {
+  margin: 8px;
+  color: var(--ink-4);
+  font-size: 13px;
+}
+.hist-open:focus-visible,
+.hist-pin:focus-visible,
+.hist-find:focus-visible,
+.hist-more:focus-visible,
+button.hist-head:focus-visible,
+.rail-dock button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rail-dock {
+  display: none;
+}
+@media (min-width: 769px) {
+  /* Live sessions are in the Workspaces tree above. */
+  .hist-list:not(.is-pinned) .is-live,
+  .hist-lists:not(.is-all) .is-extra,
+  .app.rail-collapsed .rail-history {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hist-spin {
+    animation-duration: 4s;
+  }
+}
+
+/* ==========================================================================
+   Phone: the page slides aside as a card to show the menu under it, the menu
+   ends in a row of settings / search / new chat, and the tab strip becomes the
+   open session's title.
+   ========================================================================== */
+@media (max-width: 768px) {
+  .app {
+    --menu-w: min(320px, 84vw);
+    position: relative;
+    overflow: hidden;
+    background: var(--panel-2);
+  }
+  .rail {
+    z-index: 0;
+    width: var(--menu-w);
+    transform: none;
+    border-right: 0;
+    background: var(--panel-2);
+    transition: visibility 0s linear 0.25s;
+  }
+  .app.rail-open .rail {
+    box-shadow: none;
+    transition: none;
+  }
+  .content {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    background: var(--bg);
+    transition:
+      transform 0.25s ease,
+      border-radius 0.25s ease;
+  }
+  .app.rail-open .content {
+    transform: translateX(var(--menu-w));
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.16);
+  }
+  .rail-scrim {
+    left: var(--menu-w);
+    z-index: 2;
+    background: none;
+  }
+  .rail-brand {
+    border-bottom: 0;
+  }
+  .rail-brand .brand-name {
+    font-size: 22px;
+  }
+  .rail-brand .brand-sub {
+    display: none;
+  }
+  /* one view at a time: history, or (gear) cluster + admin.  Without history
+     (a standalone node, or nothing in it yet) the live list stands in. */
+  .rail:not(:has(.rail-history[hidden])) .rail-live,
+  .rail--settings .rail-live,
+  .rail:has(.rail-history[hidden]) .rail-dock-search,
+  .rail:not(.rail--settings) .rail-settings,
+  .rail:not(.rail--settings) .rail-foot,
+  .rail--settings .rail-history {
+    display: none;
+  }
+  .hist-head {
+    padding-top: 18px;
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  .hist-find {
+    display: none;
+  }
+  .hist-open {
+    gap: 14px;
+    min-height: 46px;
+    color: var(--ink);
+    font-size: 16px;
+  }
+  .hist-chat,
+  .hist-spin {
+    width: 20px;
+    height: 20px;
+  }
+  .hist-pin {
+    width: 44px;
+    height: 44px;
+  }
+  .hist-more {
+    display: none;
+  }
+  .rail-dock {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px 12px;
+  }
+  .rail-dock button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: 1px solid var(--hair-2);
+    border-radius: 24px;
+    background: var(--panel);
+    color: var(--ink);
+    font: 500 15px var(--font-ui);
+    cursor: pointer;
+  }
+  .rail-dock button::before {
+    content: "";
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  .rail-dock .rail-dock-search {
+    flex: 1;
+  }
+  .rail-dock .rail-dock-new {
+    margin-left: auto;
+  }
+  .rail-dock .rail-dock-new,
+  .rail-dock .rail-dock-settings[aria-pressed="true"] {
+    border-color: transparent;
+    background: var(--fg-bright);
+    color: var(--bg);
+  }
+  .rail-dock-settings::before {
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h2M10 17h10'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='8' cy='17' r='2'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7h10M18 7h2M4 17h2M10 17h10'/%3E%3Ccircle cx='16' cy='7' r='2'/%3E%3Ccircle cx='8' cy='17' r='2'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .rail-dock-search::before {
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.5-3.5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .rail-dock-new::before {
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  /* The menu lists every session, so the bar names only the open one. */
+  .tabstrip .tab:not(.active),
+  .app[data-pane="dashboard"] .tabstrip .tab,
+  .app[data-pane="dashboard"] .tb-side {
+    display: none;
+  }
+  .tabstrip .tab {
+    max-width: 100%;
+    border-color: transparent;
+    background: none;
+    font-size: 16px;
+    font-weight: 600;
+  }
+  .app[data-pane="dashboard"] .tabbar {
+    border-bottom-color: transparent;
+  }
+}
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  .content {
     transition: none;
   }
 }

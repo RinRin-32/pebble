@@ -32,7 +32,9 @@ import { authFetch } from "./auth.js";
 // imported LAZILY in mountShell, gated on the orchestration capability: a
 // standalone pebble-server has no /static/coordinator/* and a static import
 // would 404 and abort the whole shell module.
-import { createInteractivePane } from "./interactive.js";
+import { createInteractivePane, getVoiceRoles } from "./interactive.js";
+import { mountHistory } from "./history.js";
+import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
 import { RightPanel, attachRailResize } from "./frame.js";
 
@@ -79,19 +81,38 @@ function buildShell(caps) {
   // IA sections — each a label + a render target.  Cluster is capability-gated
   // (hidden on a single-node standalone deployment); rail.js fills Cluster +
   // Workspaces from Tier-1 and the Manage groups from the admin IA (step 3).
-  function section(title) {
-    scroll.append(make("div", "sec-label", title));
-    const body = make("div", "rail-section");
+  // On a phone the menu shows either history or the settings sections
+  // (shell.css): `group` says which a section belongs to.
+  function section(title, group) {
+    scroll.append(make("div", "sec-label rail-" + group, title));
+    const body = make("div", "rail-section rail-" + group);
     scroll.append(body);
     return body;
   }
-  const clusterSec = caps.cluster ? section("Cluster") : null;
-  const workspacesSec = section("Workspaces");
-  const manageSec = section("Manage");
+  const clusterSec = caps.cluster ? section("Cluster", "settings") : null;
+  const workspacesSec = section("Workspaces", "live");
+  const historySec = make("div", "rail-section rail-history");
+  scroll.append(historySec);
+  const manageSec = section("Manage", "settings");
   rail.append(scroll);
 
   const foot = make("div", "rail-foot");
   rail.append(foot);
+
+  // Phone only: the menu's bottom row.
+  const dock = make("div", "rail-dock");
+  const dockBtn = (className, label, text) => {
+    const btn = make("button", className, text);
+    btn.type = "button";
+    btn.setAttribute("aria-label", label);
+    dock.append(btn);
+    return btn;
+  };
+  const dockSettings = dockBtn("rail-dock-settings", "Settings");
+  dockSettings.setAttribute("aria-pressed", "false");
+  const dockSearch = dockBtn("rail-dock-search", "Search sessions", "Search");
+  const dockNew = dockBtn("rail-dock-new", "New chat");
+  rail.append(dock);
 
   // ----- Content (the — of the L): tab bar + pane host -----
   const content = make("main", "content");
@@ -134,6 +155,10 @@ function buildShell(caps) {
     scroll,
     connSlot,
     foot,
+    dockSettings,
+    dockSearch,
+    dockNew,
+    historySec,
     tabbar,
     tabstrip,
     tail,
@@ -590,6 +615,23 @@ async function mountShell() {
     }
   });
   pm.onActiveChange(() => setDrawer(false));
+  // `data-pane` lets the phone layout drop the tab strip on the home screen.
+  pm.onActiveChange(() => {
+    const active = pm.getActive();
+    shell.app.dataset.pane = active ? active.type : "";
+  });
+  const showSettings = (on) => {
+    shell.rail.classList.toggle("rail--settings", on);
+    shell.dockSettings.setAttribute("aria-pressed", String(on));
+  };
+  shell.dockSettings.addEventListener("click", () =>
+    showSettings(!shell.rail.classList.contains("rail--settings")),
+  );
+  shell.dockNew.addEventListener("click", () => {
+    if (window.TS_APP && window.TS_APP.newChat) window.TS_APP.newChat();
+    else if (typeof window.showHome === "function") window.showHome();
+    setDrawer(false);
+  });
 
   // ----- Phone viewport lock -----
   // Below the drawer breakpoint shell.css sizes the app from --pb-app-h, kept
@@ -600,12 +642,23 @@ async function mountShell() {
   // the visual viewport — skip while zoomed so zooming never resizes the app.
   const vv = window.visualViewport;
   if (vv) {
+    // `keyboard-open` when the visible height drops well below the tallest seen
+    // at this width (a rotation starts over).  Focus would be the wrong signal:
+    // it changes mid-tap, and a layout that follows it moves the tapped button.
+    let width = 0;
+    let tallest = 0;
     const syncViewport = () => {
       if (Math.abs(vv.scale - 1) > 0.01) return;
       document.documentElement.style.setProperty(
         "--pb-app-h",
         Math.round(vv.height) + "px",
       );
+      if (vv.width !== width) {
+        width = vv.width;
+        tallest = 0;
+      }
+      tallest = Math.max(tallest, vv.height);
+      shell.app.classList.toggle("keyboard-open", vv.height < tallest * 0.75);
       if (window.scrollY) window.scrollTo(0, 0);
     };
     vv.addEventListener("resize", syncViewport);
@@ -1153,8 +1206,31 @@ async function mountShell() {
   // in ui/static/app.js) stamp a count chip on a Manage row without importing the
   // ESM rail module — the shell is its module bridge.  Generic: the rail owns the
   // chip mechanism, the caller owns what the count means.
+  // Voice mode on a session that does not exist yet.  `created` resolves to
+  // { wsId, nodeId }.  Call it inside the click.
+  const startVoiceChat = (created) => {
+    let chat = null;
+    const session = created.then(async ({ wsId, nodeId }) => {
+      const pane = pm.openPane("interactive", wsId, { nodeId });
+      for (let i = 0; i < 100 && pane && !pane._ctl; i++)
+        await new Promise((done) => setTimeout(done, 100));
+      if (!pane || !pane._ctl) throw new Error("The session did not open.");
+      chat = pane._ctl.pane;
+      chat._voiceMode = voice;
+      return chat.voiceSession();
+    });
+    const voice = openVoiceMode({
+      session,
+      onClose: () => {
+        if (chat) chat._voiceMode = null;
+      },
+    });
+  };
+
   window.TS_SHELL = {
     panes: pm,
+    startVoiceChat,
+    getVoiceRoles,
     caps,
     notifySessionClosed,
     setRowBadge,
@@ -1206,6 +1282,13 @@ async function mountShell() {
     },
     caps,
   );
+
+  const history = mountHistory(shell.historySec, pm);
+  shell.dockSearch.addEventListener("click", () => {
+    showSettings(false);
+    history.search();
+  });
+  shell.burger.addEventListener("click", () => history.refresh());
 
   // Manage section — the admin IA as collapsible discovery groups; a row click
   // routes through the TS_ADMIN seam (opens/focuses the singleton Admin pane).

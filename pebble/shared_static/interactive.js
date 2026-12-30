@@ -91,7 +91,7 @@ const _AGENT_ORPHAN_CAP = 256;
 // The ordering race the buffer targets resolves within a frame, far inside it.
 const _AGENT_ORPHAN_GRACE_MS = 500;
 
-function getVoiceRoles(base) {
+export function getVoiceRoles(base) {
   base = base || "";
   if (!_voiceRolesPromises[base]) {
     _voiceRolesPromises[base] = authFetch(base + "/v1/api/models")
@@ -1285,8 +1285,7 @@ class Pane {
     getVoiceRoles(this._base).then((roles) => {
       this._voiceRoles = roles;
       if (this._micBtn) this._micBtn.style.display = roles.stt ? "" : "none";
-      if (this._voiceBtn)
-        this._voiceBtn.hidden = !(roles.stt && roles.tts);
+      if (this._voiceBtn) this._voiceBtn.hidden = !(roles.stt && roles.tts);
       // Right-align the mic next to send (instead of stranded by the model
       // chip) only when STT is actually available; .has-mic drives the CSS.
       if (this.composer && this.composer.actionsRowEl)
@@ -2469,6 +2468,17 @@ class Pane {
     this._stopRecording(true);
     this._stopTTS();
     this._voiceMode = openVoiceMode({
+      session: this.voiceSession(),
+      onClose: () => {
+        this._voiceMode = null;
+        this._voiceBtn.focus();
+      },
+    });
+  }
+
+  // What voice mode needs from this chat (voice.js).
+  voiceSession() {
+    return {
       url:
         this._base +
         "/v1/api/workstreams/" +
@@ -2482,11 +2492,7 @@ class Pane {
         this.inputEl.value = draft;
       },
       onInterrupt: () => this.cancelGeneration(),
-      onClose: () => {
-        this._voiceMode = null;
-        this._voiceBtn.focus();
-      },
-    });
+    };
   }
 
   _syncMicButton() {
@@ -5207,6 +5213,7 @@ function createInteractivePane(root, wsId, opts) {
         recoverTimer = null;
       }
       pane.disconnectSSE();
+      if (pane._voiceMode) pane._voiceMode.close();
       pane._stopFullAccessPoll();
       // The document-level visibilitychange listener holds a strong ref
       // to the pane — leaving it registered would both leak the pane and

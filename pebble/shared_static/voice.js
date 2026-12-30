@@ -244,7 +244,9 @@ function micError(err) {
   return "The microphone could not be opened.";
 }
 
-// opts: url (path of the socket), onSay(text), onInterrupt(), onClose()
+// opts.session: { url, onSay(text), onInterrupt() }, or a promise of one when
+// the session is still being created (sound has to start inside the click).
+// opts.onClose()
 export function openVoiceMode(opts) {
   const view = buildView();
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -255,6 +257,7 @@ export function openVoiceMode(opts) {
   const detector = new SpeechDetector();
   const player = new Player(playCtx, refresh);
 
+  let session = null;
   let socket = null;
   let stream = null;
   let wakeLock = null;
@@ -416,7 +419,7 @@ export function openVoiceMode(opts) {
     player.stop();
     discarding = true;
     socket.send(JSON.stringify({ type: "interrupt" }));
-    opts.onInterrupt();
+    session.onInterrupt();
   }
 
   // -- socket ----------------------------------------------------------------
@@ -434,7 +437,7 @@ export function openVoiceMode(opts) {
       view.heard.textContent = msg.text;
       view.caption.textContent = "";
       sessionState = "thinking";
-      opts.onSay(msg.text);
+      session.onSay(msg.text);
     } else if (msg.type === "no_speech") {
       transcribing = Math.max(0, transcribing - 1);
       playCtx.resume();
@@ -470,7 +473,7 @@ export function openVoiceMode(opts) {
   }
 
   function connect() {
-    const url = new URL(opts.url, location.href);
+    const url = new URL(session.url, location.href);
     url.protocol = url.protocol.replace("http", "ws");
     socket = new WebSocket(url);
     socket.binaryType = "arraybuffer";
@@ -561,9 +564,14 @@ export function openVoiceMode(opts) {
   playCtx.resume();
   animate();
   keepAwake();
-  startMic().then(
+  Promise.all([
+    Promise.resolve(opts.session).then((got) => (session = got)),
+    startMic().catch((err) => {
+      throw new Error(micError(err));
+    }),
+  ]).then(
     () => !closed && connect(),
-    (err) => !closed && fail(micError(err)),
+    (err) => !closed && fail(err.message),
   );
   return { close };
 }

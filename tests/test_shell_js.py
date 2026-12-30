@@ -49,6 +49,7 @@ _ESM_BUNDLES = [
     _SHARED / "composer_queue.js",
     _SHARED / "interactive.js",
     _SHARED / "voice.js",
+    _SHARED / "history.js",
     _SHARED / "conversation.js",
     _SHARED / "preview.js",
     _SHARED / "redact_credentials.js",
@@ -71,6 +72,7 @@ _ESM_NO_VAR_BUNDLES = [
     _SHARED / "auth.js",
     _SHARED / "interactive.js",
     _SHARED / "voice.js",
+    _SHARED / "history.js",
     _SHARED / "conversation.js",
     _SHARED / "preview.js",
     _SHARED / "redact_credentials.js",
@@ -534,7 +536,7 @@ def test_step5_interactive_pane_registered_and_wired() -> None:
     node so a reload restores the pane onto the same node.  The rail opens it
     passing the owning node; the console loads the shared interactive stylesheet."""
     shell = _SHELL_JS.read_text(encoding="utf-8")
-    assert 'import { createInteractivePane } from "./interactive.js"' in shell, (
+    assert 'import { createInteractivePane, getVoiceRoles } from "./interactive.js"' in shell, (
         "interactive is ESM — the shell imports it (as it now does the coordinator)"
     )
     assert 'registerType("interactive"' in shell, "shell must register the interactive pane type"

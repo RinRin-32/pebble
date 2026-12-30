@@ -85,6 +85,7 @@ from pebble.core.storage._schema import (
     workstream_attachments,
     workstream_config,
     workstream_overrides,
+    workstream_pins,
     workstreams,
 )
 from pebble.core.storage._schema import (
@@ -1719,6 +1720,34 @@ class PostgreSQLBackend:
                 conn.execute(
                     sa.insert(user_allowed_personas),
                     [{"user_id": user_id, "persona_id": p, "created": now} for p in clean],
+                )
+            conn.commit()
+
+    def list_workstream_pins(self, user_id: str) -> list[str]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                sa.select(workstream_pins.c.ws_id)
+                .where(workstream_pins.c.user_id == user_id)
+                .order_by(workstream_pins.c.created, workstream_pins.c.ws_id)
+            ).fetchall()
+            return [r[0] for r in rows]
+
+    def set_workstream_pinned(self, user_id: str, ws_id: str, pinned: bool) -> None:
+        from sqlalchemy.dialects.postgresql import insert
+
+        with self._conn() as conn:
+            if pinned:
+                now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+                conn.execute(
+                    insert(workstream_pins)
+                    .values(user_id=user_id, ws_id=ws_id, created=now)
+                    .on_conflict_do_nothing()
+                )
+            else:
+                conn.execute(
+                    sa.delete(workstream_pins).where(
+                        workstream_pins.c.user_id == user_id, workstream_pins.c.ws_id == ws_id
+                    )
                 )
             conn.commit()
 

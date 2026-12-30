@@ -1307,6 +1307,10 @@ function _createInteractive(opts) {
         return;
       }
       onSuccess(res);
+      if (opts.open) {
+        opts.open(wsId, node || null);
+        return;
+      }
       // Open the new session as an L-shell PANE (interactive sessions are
       // node-proxied; the pane resolves + opens on its node before streaming).
       // Full-page nav stays as the shell-absent fallback.
@@ -1760,6 +1764,7 @@ function _mountHomeCoordComposer() {
       submitHomeCoord(text);
     },
   });
+  _initHomeVoice();
 }
 
 function _populateHomeSkillDropdown() {
@@ -1941,6 +1946,77 @@ function submitHomeCoord(textFromComposer) {
   }
 }
 
+// The launcher's voice button: a new session opened straight into voice mode.
+// Shown once a node has both speech roles (they are the same on every node).
+function _initHomeVoice() {
+  const row = _homeCoordComposer && _homeCoordComposer.actionsRowEl;
+  if (!row) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "composer-voice-btn";
+  btn.title = "Voice mode";
+  btn.setAttribute("aria-label", "Start a voice chat");
+  btn.hidden = true;
+  const wave = document.createElement("span");
+  wave.className = "icon-voice";
+  wave.setAttribute("aria-hidden", "true");
+  btn.appendChild(wave);
+  btn.addEventListener("click", _startHomeVoice);
+  row.insertBefore(btn, _homeCoordComposer.sendBtn);
+  let asked = false;
+  window.TS_APP.onRender(function () {
+    if (asked || !window.TS_SHELL || !_hasInteractivePermission()) return;
+    const node = Object.keys((clusterState && clusterState.nodes) || {}).find(
+      function (id) {
+        return id !== "console" && clusterState.nodes[id].reachable !== false;
+      },
+    );
+    if (!node) return;
+    asked = true;
+    window.TS_SHELL.getVoiceRoles("/node/" + encodeURIComponent(node)).then(
+      function (roles) {
+        btn.hidden = !(roles.stt && roles.tts);
+      },
+    );
+  });
+}
+
+function _startHomeVoice() {
+  // A coordinator is not something to chat with.
+  if (_launcherKind === "coordinator") _newChatMode();
+  const opts = _homeCoordComposer.getOptionValues();
+  const created = new Promise(function (resolve, reject) {
+    _createInteractive({
+      name: opts.name,
+      skill: opts.skill,
+      persona: _PERSONA_MODES[_launcherMode] || opts.persona,
+      model: opts.model,
+      judge_model: opts.judge_model,
+      project_id: opts.project !== _PROJECT_NEW ? opts.project : "",
+      node_strategy: opts.node_strategy,
+      node_id: opts.node_id,
+      // Voice mode covers the page, so it shows the error itself.
+      errEl: {
+        set textContent(message) {
+          if (message) reject(new Error(message));
+        },
+      },
+      open: function (wsId, nodeId) {
+        resolve({ wsId: wsId, nodeId: nodeId });
+      },
+    });
+  });
+  window.TS_SHELL.startVoiceChat(created);
+}
+
+// Chat where this user has it, else a plain interactive session.
+function _newChatMode() {
+  const chat = document.getElementById("kind-chat");
+  const has = chat && !chat.hidden && chat.style.display !== "none";
+  if (has) _setLauncherKind("chat");
+  else if (_hasInteractivePermission()) _setLauncherKind("interactive");
+}
+
 // Ctrl/Cmd+Enter anywhere on the home page submits the coordinator
 // composer — consistent with the modal's keyboard-shortcut convention.
 // The Composer's own Enter handler already fires submitHomeCoord when
@@ -2072,6 +2148,69 @@ function loadSavedCoordinators() {
 // navigating so capacity limits surface as a toast, not a broken page.
 let _coordTable = null;
 
+// Resume a persisted session (saved table and side-menu history): a row needs
+// `ws_id`, `kind` and `node_id`.
+function _openSavedSession(s, rowEl) {
+  // Open the session as an L-shell PANE (the renovation: rail + saved-list
+  // clicks open tabs, not full-page nav).  Fall back to full-page nav only if
+  // the shell isn't present.
+  const pm = window.TS_SHELL && window.TS_SHELL.panes;
+  // Interactive sessions live on a compute node and, unlike coordinators,
+  // have no warm pool: a dormant one must be routed to a live node and
+  // rehydrated there before its pane can stream.  The interactive pane does
+  // exactly that on first activate (resolveInteractiveNode: origin-first
+  // POST /open with a rendezvous fallback), so the saved-row click just opens
+  // the pane with the origin node as the hint.  Shell-absent falls back to a
+  // best-effort full-page nav to the origin node, whose detail page
+  // rehydrates lazily.
+  if (s.kind !== "coordinator") {
+    if (pm) {
+      pm.openPane("interactive", s.ws_id, { nodeId: s.node_id || null });
+    } else if (s.node_id) {
+      window.location.href =
+        "/node/" +
+        encodeURIComponent(s.node_id) +
+        "/?ws_id=" +
+        encodeURIComponent(s.ws_id);
+    } else {
+      showToast("Session node unknown");
+    }
+    return;
+  }
+  // POST /open BEFORE navigating so capacity issues surface as a toast
+  // instead of a broken-looking detail page.
+  if (rowEl) rowEl.classList.add("is-busy");
+  authFetch("/v1/api/workstreams/" + encodeURIComponent(s.ws_id) + "/open", {
+    method: "POST",
+  })
+    .then(function (r) {
+      if (r.ok) {
+        if (rowEl) rowEl.classList.remove("is-busy");
+        if (pm) pm.openPane("coordinator", s.ws_id);
+        else
+          window.location.href = "/coordinator/" + encodeURIComponent(s.ws_id);
+        return;
+      }
+      if (rowEl) rowEl.classList.remove("is-busy");
+      if (r.status === 429) {
+        showToast(
+          "All coordinator slots are active — close one first to restore this session",
+        );
+      } else if (r.status === 404) {
+        showToast("Coordinator no longer available");
+        loadSavedCoordinators();
+      } else if (r.status === 503) {
+        showToast("Coordinator subsystem not configured");
+      } else {
+        showToast("Failed to restore coordinator (" + r.status + ")");
+      }
+    })
+    .catch(function () {
+      if (rowEl) rowEl.classList.remove("is-busy");
+      showToast("Failed to restore coordinator");
+    });
+}
+
 // Built at boot, not parse: the saved-table substrate (/shared/cards.js) is a
 // deferred ES module now, so its bridged globals (SavedColumns,
 // createSavedTable) don't exist yet while this classic file parses.
@@ -2118,70 +2257,7 @@ function _initSavedCoordTable() {
         (s.alias || s.title || s.name || s.ws_id)
       );
     },
-    onActivate: function (s, rowEl) {
-      // Open the session as an L-shell PANE (the renovation: rail + saved-list
-      // clicks open tabs, not full-page nav).  Fall back to full-page nav only if
-      // the shell isn't present.
-      const pm = window.TS_SHELL && window.TS_SHELL.panes;
-      // Interactive sessions live on a compute node and, unlike coordinators,
-      // have no warm pool: a dormant one must be routed to a live node and
-      // rehydrated there before its pane can stream.  The interactive pane does
-      // exactly that on first activate (resolveInteractiveNode: origin-first
-      // POST /open with a rendezvous fallback), so the saved-row click just opens
-      // the pane with the origin node as the hint.  Shell-absent falls back to a
-      // best-effort full-page nav to the origin node, whose detail page
-      // rehydrates lazily.
-      if (s.kind !== "coordinator") {
-        if (pm) {
-          pm.openPane("interactive", s.ws_id, { nodeId: s.node_id || null });
-        } else if (s.node_id) {
-          window.location.href =
-            "/node/" +
-            encodeURIComponent(s.node_id) +
-            "/?ws_id=" +
-            encodeURIComponent(s.ws_id);
-        } else {
-          showToast("Session node unknown");
-        }
-        return;
-      }
-      // POST /open BEFORE navigating so capacity issues surface as a toast
-      // instead of a broken-looking detail page.
-      if (rowEl) rowEl.classList.add("is-busy");
-      authFetch(
-        "/v1/api/workstreams/" + encodeURIComponent(s.ws_id) + "/open",
-        {
-          method: "POST",
-        },
-      )
-        .then(function (r) {
-          if (r.ok) {
-            if (rowEl) rowEl.classList.remove("is-busy");
-            if (pm) pm.openPane("coordinator", s.ws_id);
-            else
-              window.location.href =
-                "/coordinator/" + encodeURIComponent(s.ws_id);
-            return;
-          }
-          if (rowEl) rowEl.classList.remove("is-busy");
-          if (r.status === 429) {
-            showToast(
-              "All coordinator slots are active — close one first to restore this session",
-            );
-          } else if (r.status === 404) {
-            showToast("Coordinator no longer available");
-            loadSavedCoordinators();
-          } else if (r.status === 503) {
-            showToast("Coordinator subsystem not configured");
-          } else {
-            showToast("Failed to restore coordinator (" + r.status + ")");
-          }
-        })
-        .catch(function () {
-          if (rowEl) rowEl.classList.remove("is-busy");
-          showToast("Failed to restore coordinator");
-        });
-    },
+    onActivate: _openSavedSession,
     delete: {
       idPrefix: "coord-delete",
       buttonId: "coord-delete-btn",
@@ -2268,6 +2344,16 @@ window.TS_APP.getClusterState = function () {
 };
 window.TS_APP.onRender = function (cb) {
   window.TS_APP._renderSubs.push(cb);
+};
+window.TS_APP.openSavedSession = function (s) {
+  _openSavedSession(s);
+};
+window.TS_APP.newChat = function () {
+  showHome();
+  _newChatMode();
+  // On a phone that would raise the keyboard over the voice button.
+  if (_homeCoordComposer && !window.matchMedia("(max-width: 768px)").matches)
+    _homeCoordComposer.focus();
 };
 window.TS_APP.drillDownByState = function (s) {
   drillDownByState(s);
