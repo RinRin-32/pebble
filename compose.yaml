@@ -75,6 +75,7 @@ volumes:
   caddy-data:
   caddy-config:
   searxng-cache:
+  voice-tts-cache:
 
 # -- Shared values (scalar anchors) -------------------------------------------
 # Defined once here, referenced (*alias) by every service so the dev defaults
@@ -321,6 +322,39 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    restart: unless-stopped
+
+  # -------------------------------------------------------------------
+  # voice-tts — CPU speech for voice mode and "play aloud" (Kyutai Pocket TTS
+  # + chibi-tts for Japanese).  Opt-in, because the first start downloads
+  # models from Hugging Face:
+  #     docker compose --profile voice up -d --build voice-tts
+  # then add it as a model — see pebble/deploy/voice-tts/README.md.
+  # Not published: it has no auth, and only the nodes and console need it.
+  # -------------------------------------------------------------------
+  voice-tts:
+    profiles: ["voice"]
+    image: pebble-tts:local
+    build:
+      context: ./pebble/deploy/voice-tts
+    environment:
+      TTS_PRELOAD: "${TTS_PRELOAD:-en,ja}"
+      TTS_DEFAULT_LANGUAGE: "${TTS_DEFAULT_LANGUAGE:-en}"
+      TTS_MAX_LOADED: "${TTS_MAX_LOADED:-3}"
+    volumes:
+      - voice-tts-cache:/home/tts/.cache
+    networks:
+      - turnstone-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 300s # first start downloads the models
+    deploy:
+      resources:
+        limits:
+          memory: 4G
     restart: unless-stopped
 
   # ===================================================================
