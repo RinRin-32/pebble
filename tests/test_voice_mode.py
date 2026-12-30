@@ -379,6 +379,7 @@ def upstream() -> Iterator[Any]:
     started, loop = threading.Event(), asyncio.new_event_loop()
 
     async def handler(sock: Any) -> None:
+        seen["sock"] = sock
         seen["path"] = sock.request.path
         seen["headers"] = sock.request.headers
         async for data in sock:
@@ -388,12 +389,14 @@ def upstream() -> Iterator[Any]:
     async def run() -> None:
         stop = asyncio.Event()
         seen["stop"] = lambda: loop.call_soon_threadsafe(stop.set)
-        # TestClient cancels the relay on exit, sometimes before its closing
-        # handshake: do not wait the default 10 s for one when stopping.
-        async with serve(handler, "127.0.0.1", 0, close_timeout=0.5) as server:
+        async with serve(handler, "127.0.0.1", 0) as server:
             seen["port"] = next(iter(server.sockets)).getsockname()[1]
             started.set()
             await stop.wait()
+            # TestClient cancels the relay on exit, sometimes part-way through its
+            # closing handshake; the server would wait for the rest of it.
+            if "sock" in seen:
+                seen["sock"].transport.abort()
 
     thread = threading.Thread(target=lambda: loop.run_until_complete(run()), daemon=True)
     thread.start()
