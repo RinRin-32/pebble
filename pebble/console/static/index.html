@@ -1252,6 +1252,24 @@
               </div>
             </div>
 
+            <!-- Voice Tab (every user) -->
+            <div id="admin-voice" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">VOICE</span>
+                <select
+                  id="voice-settings-scope"
+                  aria-label="Whose voice settings"
+                  hidden
+                >
+                  <option value="mine">My settings</option>
+                  <option value="everyone">Defaults for everyone</option>
+                </select>
+              </div>
+              <div id="admin-voice-content">
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
             <!-- TLS Tab -->
             <div id="admin-tls" class="admin-panel" style="display: none">
               <div class="admin-toolbar">
@@ -2857,6 +2875,8 @@
               </p>
               <h3 class="sh-subhead">Models</h3>
               <div id="ua-models"></div>
+              <h3 class="sh-subhead">Speech engines (TTS)</h3>
+              <div id="ua-tts"></div>
               <h3 class="sh-subhead">Personas</h3>
               <div id="ua-personas"></div>
               <h3 class="sh-subhead">Capabilities</h3>
@@ -4366,6 +4386,7 @@
 
     <script src="/static/admin.js"></script>
     <script src="/static/governance.js"></script>
+    <script src="/static/voice_settings.js"></script>
     <script src="/static/app.js"></script>
     <!-- L-shell (ES module) — deferred, so it runs after the classic scripts
          above and drives window.TS_APP.boot().  It imports the coordinator +

@@ -1064,6 +1064,22 @@ class StorageBackend(Protocol):
         """Replace the user's allowed-persona set (empty list clears = unrestricted)."""
         ...
 
+    def list_user_allowed_tts(self, user_id: str) -> list[str]:
+        """Text-to-speech aliases the user may use; empty means unrestricted."""
+        ...
+
+    def set_user_allowed_tts(self, user_id: str, aliases: list[str]) -> None:
+        """Replace that list (empty clears the restriction)."""
+        ...
+
+    def get_voice_settings(self, user_id: str) -> str:
+        """The user's speech choices as JSON, or ``""``.  user_id ``""``: everyone's."""
+        ...
+
+    def set_voice_settings(self, user_id: str, data: str) -> None:
+        """Store them."""
+        ...
+
     def list_workstream_pins(self, user_id: str) -> list[str]:
         """Ws_ids the user pinned, oldest pin first."""
         ...

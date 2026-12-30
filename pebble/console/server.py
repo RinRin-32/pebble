@@ -40,6 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
+from pebble.console import voice_settings
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
@@ -15386,6 +15387,18 @@ def create_app(
                         admin_set_user_models,
                         methods=["PUT"],
                     ),
+                    Route("/api/admin/users/{user_id}/tts", voice_settings.get_user_tts),
+                    Route(
+                        "/api/admin/users/{user_id}/tts",
+                        voice_settings.set_user_tts,
+                        methods=["PUT"],
+                    ),
+                    Route(
+                        "/api/admin/voice/settings", voice_settings.set_everyone, methods=["PUT"]
+                    ),
+                    Route("/api/voice/settings", voice_settings.get_settings),
+                    Route("/api/voice/settings", voice_settings.set_settings, methods=["PUT"]),
+                    Route("/api/voice/preview", voice_settings.preview, methods=["POST"]),
                     Route("/api/admin/users/{user_id}/personas", admin_get_user_personas),
                     Route(
                         "/api/admin/users/{user_id}/personas",

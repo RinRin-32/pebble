@@ -533,7 +533,8 @@ def _build_registry() -> dict[str, SettingDef]:
             "alloy",
             "Voice identifier for text-to-speech",
             "audio",
-            help="Voice passed to the TTS backend. OpenAI voices include alloy, echo, fable, "
+            help="Used by the default model when neither the user nor the Voice page names one. "
+            "Voice passed to the TTS backend. OpenAI voices include alloy, echo, fable, "
             "onyx, nova, shimmer; local backends (vLLM-Omni, Kokoro) define their own — set "
             "this to a voice your configured TTS model backend supports.",
         ),

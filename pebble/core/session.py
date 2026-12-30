@@ -17268,28 +17268,23 @@ class ChatSession:
         self._check_cancelled()
         call_id = item["call_id"]
         text = item["text"]
-        voice = item.get("voice") or ""
-        if not voice:
-            cs = getattr(self, "_config_store", None)
-            voice = (cs.get("audio.tts_voice") if cs else None) or "alloy"
 
         try:
-            from pebble.core.audio import resolve_role_alias, synthesize
+            from pebble.core.speech import Speech
+            from pebble.core.storage._registry import get_storage
 
-            alias = resolve_role_alias(
-                config_store=self._config_store, registry=self._registry, role="tts"
+            speech = Speech(
+                registry=self._registry,
+                config_store=self._config_store,
+                storage=get_storage(),
+                user_id=self._user_id,
             )
-            if not alias:
+            if not speech.available():
                 msg = "Error: TTS backend not configured (set audio.tts_model_alias in Settings)"
                 self._report_tool_result(call_id, "tts", msg, is_error=True)
                 return call_id, msg
 
-            result = synthesize(
-                registry=self._registry,
-                alias=alias,
-                text=text,
-                voice=voice,
-            )
+            result = speech.clip(text, item.get("voice") or "")
         except Exception as exc:
             msg = f"Error: TTS failed: {exc}"
             self._report_tool_result(call_id, "tts", msg, is_error=True)

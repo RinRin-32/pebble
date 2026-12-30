@@ -77,10 +77,12 @@ from pebble.core.storage._schema import (
     usage_events,
     user_allowed_models,
     user_allowed_personas,
+    user_allowed_tts,
     user_capabilities,
     user_git_credentials,
     user_roles,
     users,
+    voice_settings,
     watches,
     workstream_attachments,
     workstream_config,
@@ -1686,6 +1688,8 @@ class SQLiteBackend:
             )
             conn.execute(sa.delete(mcp_user_tokens).where(mcp_user_tokens.c.user_id == user_id))
             conn.execute(sa.delete(mcp_oauth_pending).where(mcp_oauth_pending.c.user_id == user_id))
+            conn.execute(sa.delete(user_allowed_tts).where(user_allowed_tts.c.user_id == user_id))
+            conn.execute(sa.delete(voice_settings).where(voice_settings.c.user_id == user_id))
             result = conn.execute(sa.delete(users).where(users.c.user_id == user_id))
             conn.commit()
             return result.rowcount > 0
@@ -1869,6 +1873,43 @@ class SQLiteBackend:
                     sa.insert(user_allowed_personas),
                     [{"user_id": user_id, "persona_id": p, "created": now} for p in clean],
                 )
+            conn.commit()
+
+    def list_user_allowed_tts(self, user_id: str) -> list[str]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                sa.select(user_allowed_tts.c.alias)
+                .where(user_allowed_tts.c.user_id == user_id)
+                .order_by(user_allowed_tts.c.alias)
+            ).fetchall()
+            return [r[0] for r in rows]
+
+    def set_user_allowed_tts(self, user_id: str, aliases: list[str]) -> None:
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        rows = [{"user_id": user_id, "alias": a, "created": now} for a in sorted(set(aliases))]
+        with self._conn() as conn:
+            conn.execute(sa.delete(user_allowed_tts).where(user_allowed_tts.c.user_id == user_id))
+            if rows:
+                conn.execute(sa.insert(user_allowed_tts), rows)
+            conn.commit()
+
+    def get_voice_settings(self, user_id: str) -> str:
+        with self._conn() as conn:
+            row = conn.execute(
+                sa.select(voice_settings.c.data).where(voice_settings.c.user_id == user_id)
+            ).fetchone()
+            return str(row[0]) if row else ""
+
+    def set_voice_settings(self, user_id: str, data: str) -> None:
+        from sqlalchemy.dialects.sqlite import insert
+
+        values = {"data": data, "updated": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")}
+        with self._conn() as conn:
+            conn.execute(
+                insert(voice_settings)
+                .values(user_id=user_id, **values)
+                .on_conflict_do_update(index_elements=["user_id"], set_=values)
+            )
             conn.commit()
 
     def list_workstream_pins(self, user_id: str) -> list[str]:
@@ -6123,6 +6164,9 @@ class SQLiteBackend:
                     sa.delete(user_allowed_models).where(
                         user_allowed_models.c.alias == alias_row[0]
                     )
+                )
+                conn.execute(
+                    sa.delete(user_allowed_tts).where(user_allowed_tts.c.alias == alias_row[0])
                 )
             conn.commit()
             return result.rowcount > 0
