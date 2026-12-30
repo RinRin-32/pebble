@@ -245,6 +245,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Resizing the window.** A conversation keeps its place, at the bottom or at
+  the message being read. The side panel comes back when the window is wide
+  enough again, a wide table scrolls by itself, names no longer vanish
+  from the saved sessions and admin tables, and a short desktop window is no longer
+  mistaken for a phone with its keyboard open.
 - **A pinned (home-screen) app no longer breaks after an upgrade.** UI files are
   now revalidated on every load instead of being cached for as long as the
   browser guesses, and a UI that fails to start fetches its files afresh once.

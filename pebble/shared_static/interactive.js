@@ -289,6 +289,11 @@ class Pane {
     this._toolRowIndex = new Map();
     this._streamElIndex = new Map();
     this._resizeObs = null;
+    this._seenWidth = 0; // the scroller's size at the last _keepPlace
+    this._seenHeight = 0;
+    this._place = null;
+    this._placeTimer = 0;
+    this._keptTop = null;
     // Set when replay_truncated arrives mid-stream (refetching then would
     // detach the live bubble); consumed on the next idle edge.
     this._pendingTruncatedResync = false;
@@ -930,6 +935,56 @@ class Pane {
       this.composer.setProject(this.projectName || "");
   }
 
+  _onScroll() {
+    const m = this.messagesEl;
+    // Scrolls made by a resize (clamping, scroll anchoring) or by _keepPlace
+    // say nothing about where the user wants to be.
+    if (
+      m.clientWidth !== this._seenWidth ||
+      m.clientHeight !== this._seenHeight
+    )
+      return;
+    if (m.scrollTop === this._keptTop) return;
+    this._keptTop = null;
+    this._nearBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+    this._place = null;
+    clearTimeout(this._placeTimer);
+    if (!this._nearBottom)
+      this._placeTimer = setTimeout(() => this._rememberPlace(), 120);
+  }
+
+  // The message at the top edge, and how far through it the edge is.
+  _rememberPlace() {
+    const top = this.messagesEl.getBoundingClientRect().top;
+    for (const el of this.messagesEl.children) {
+      const r = el.getBoundingClientRect();
+      if (r.height && r.bottom > top) {
+        this._place = { el, part: (top - r.top) / r.height };
+        return;
+      }
+    }
+  }
+
+  // After a resize: stay at the bottom, or at the message being read.
+  _keepPlace() {
+    const m = this.messagesEl;
+    if (!m.clientHeight) return; // hidden, such as a background tab
+    this._seenWidth = m.clientWidth;
+    this._seenHeight = m.clientHeight;
+    const place = this._place;
+    if (this._nearBottom) {
+      m.scrollTop = m.scrollHeight;
+    } else if (place && place.el.parentNode === m) {
+      const r = place.el.getBoundingClientRect();
+      m.scrollTop +=
+        r.top + place.part * r.height - m.getBoundingClientRect().top;
+    } else {
+      this._nearBottom = m.scrollHeight - m.scrollTop - m.clientHeight < 80;
+      return;
+    }
+    this._keptTop = m.scrollTop;
+  }
+
   isNearBottom() {
     // Cached from the passive scroll listener (_createDOM) instead of read
     // from geometry: the old scrollHeight/scrollTop/clientHeight triplet
@@ -1094,30 +1149,12 @@ class Pane {
     // Track "pinned to bottom" from actual scrolls (user or programmatic)
     // instead of reading scroller geometry per event — see isNearBottom().
     // Passive: never blocks the compositor thread.
-    this.messagesEl.addEventListener(
-      "scroll",
-      () => {
-        this._nearBottom =
-          this.messagesEl.scrollHeight -
-            this.messagesEl.scrollTop -
-            this.messagesEl.clientHeight <
-          80;
-      },
-      { passive: true },
-    );
-    // Layout changes that move the bottom WITHOUT a scroll event (window
-    // resize, split-drag, orientation change) would leave the cached flag
-    // stale — a user visually back at the bottom after growing the pane
-    // stayed disengaged until they nudged the scroller.  Resizes are rare,
-    // so the geometry read here is off the hot path by construction.
+    this.messagesEl.addEventListener("scroll", () => this._onScroll(), {
+      passive: true,
+    });
+    // A resize rewraps the transcript, which moves everything in it.
     if (typeof ResizeObserver === "function") {
-      this._resizeObs = new ResizeObserver(() => {
-        this._nearBottom =
-          this.messagesEl.scrollHeight -
-            this.messagesEl.scrollTop -
-            this.messagesEl.clientHeight <
-          80;
-      });
+      this._resizeObs = new ResizeObserver(() => this._keepPlace());
       this._resizeObs.observe(this.messagesEl);
     }
     // Chat | Trajectory view tabs (DeepSeek Harness's centre header).  The
@@ -5226,6 +5263,7 @@ function createInteractivePane(root, wsId, opts) {
       pane._clearAgentTracking();
       pane._replayQueue = null;
       if (pane._resizeObs) {
+        clearTimeout(pane._placeTimer);
         pane._resizeObs.disconnect();
         pane._resizeObs = null;
       }
