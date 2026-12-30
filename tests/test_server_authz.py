@@ -1588,7 +1588,8 @@ class TestCompactCommandDispatch:
 
         runner = threading.Thread(target=_cmd, daemon=True)
         runner.start()
-        wait_until(lambda: ws._worker_running, timeout=8.0)
+        # The slot is claimed before the thread starts; joining needs it started.
+        wait_until(lambda: ws._worker_running and ws.worker_thread.is_alive(), timeout=8.0)
         worker = ws.worker_thread
         # The cancel handler's force path shape: abandon the worker.
         with ws._lock:
