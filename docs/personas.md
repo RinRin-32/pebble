@@ -58,6 +58,7 @@ personas existed:
 | Persona | Kind | Base prompt | Tools | MCP | Memory |
 |---|---|---|---|---|---|
 | `engineer` *(default)* | interactive | stock | unrestricted | on | on |
+| `chat` | interactive | everyday assistant, conversational voice | unrestricted | on | on |
 | `orchestrator` *(default)* | coordinator | stock | unrestricted | on | on |
 | `scribe` | interactive | custom (faithful structuring of given material) | none | off | off |
 | `researcher` | interactive | custom (evidence-first) | `read_file`, `search`, `web_fetch`, `web_search`, `recall`, `memory`, `tool_search` (soft) | off | on |

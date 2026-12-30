@@ -1087,7 +1087,8 @@ let _launcherKind = "coordinator";
 // cannot edit files itself. Keeping the two apart means the create path stays
 // exactly the interactive one; only the preselected persona differs.
 let _launcherMode = "coordinator";
-const _DISPATCHER_PERSONA = "dispatcher";
+// Launcher modes that are an interactive session pinned to one persona.
+const _PERSONA_MODES = { chat: "chat", dispatcher: "dispatcher" };
 
 // Sentinel value for the project picker's "+ New project…" row — selecting it
 // prompts for a name, creates, then re-selects the new project (see
@@ -1095,9 +1096,15 @@ const _DISPATCHER_PERSONA = "dispatcher";
 const _PROJECT_NEW = "__new__";
 
 function _setLauncherKind(mode, focus) {
+  // A pinned mode's persona must not follow the user into the next mode: it is
+  // still a valid interactive pick, so the populate below would keep it.
+  if (_PERSONA_MODES[_launcherMode] && mode !== _launcherMode) {
+    if (_homeCoordComposer) _homeCoordComposer.setOptionValue("persona", "");
+  }
   _launcherMode = mode;
-  _launcherKind = mode === "dispatcher" ? "interactive" : mode;
+  _launcherKind = _PERSONA_MODES[mode] ? "interactive" : mode;
   const map = {
+    "kind-chat": "chat",
     "kind-coordinator": "coordinator",
     "kind-interactive": "interactive",
     "kind-dispatcher": "dispatcher",
@@ -1127,9 +1134,11 @@ function _applyLauncherFields() {
   _homeCoordComposer.setPlaceholder(
     _launcherMode === "dispatcher"
       ? "What should be built? The dispatcher binds a repo and delegates to a coding agent."
-      : interactive
-        ? "What do you want to work on?"
-        : "What should this coordinator orchestrate?",
+      : _launcherMode === "chat"
+        ? "Ask anything"
+        : interactive
+          ? "What do you want to work on?"
+          : "What should this coordinator orchestrate?",
   );
   _homeCoordComposer.setOptionFieldVisible("node_strategy", interactive);
   const specific =
@@ -1197,6 +1206,12 @@ function _wireLauncherToggle() {
       _setLauncherKind("dispatcher");
     });
   }
+  const chatBtn = document.getElementById("kind-chat");
+  if (chatBtn) {
+    chatBtn.addEventListener("click", function () {
+      _setLauncherKind("chat");
+    });
+  }
   if (group) {
     // WAI-ARIA radiogroup contract: arrow keys move the selection (+ focus).
     group.addEventListener("keydown", function (e) {
@@ -1209,6 +1224,7 @@ function _wireLauncherToggle() {
       e.preventDefault();
       const back = e.key === "ArrowLeft" || e.key === "ArrowUp";
       const order = [
+        ["kind-chat", "chat"],
         ["kind-coordinator", "coordinator"],
         ["kind-interactive", "interactive"],
         ["kind-dispatcher", "dispatcher"],
@@ -1534,15 +1550,23 @@ function _populateHomePersonaDropdown() {
     choices.some(function (c) {
       return c.value === previous;
     });
-  const dispatcherAvailable = choices.some(function (c) {
-    return c.value === _DISPATCHER_PERSONA;
-  });
-  // Only offer the mode when the persona actually exists for this user —
+  // Only offer a persona-pinned mode when that persona exists for this user —
   // a button that silently starts an ordinary session would be a lie.
-  const dispBtn = document.getElementById("kind-dispatcher");
-  if (dispBtn) dispBtn.hidden = !dispatcherAvailable;
-  if (_launcherMode === "dispatcher" && dispatcherAvailable) {
-    _homeCoordComposer.setOptionValue("persona", _DISPATCHER_PERSONA);
+  Object.keys(_PERSONA_MODES).forEach(function (mode) {
+    const btn = document.getElementById("kind-" + mode);
+    if (!btn) return;
+    btn.hidden = !choices.some(function (c) {
+      return c.value === _PERSONA_MODES[mode];
+    });
+  });
+  const pinned = _PERSONA_MODES[_launcherMode];
+  if (
+    pinned &&
+    choices.some(function (c) {
+      return c.value === pinned;
+    })
+  ) {
+    _homeCoordComposer.setOptionValue("persona", pinned);
     return;
   }
   if (stillValid) {
@@ -1831,13 +1855,16 @@ function _refreshHomeComposerVisibility() {
   const intBtn = document.getElementById("kind-interactive");
   if (coordBtn) coordBtn.style.display = canCoord ? "" : "none";
   if (intBtn) intBtn.style.display = canInt ? "" : "none";
-  // Dispatcher creates an interactive workstream, so it rides the same
-  // permission; persona availability is handled in the persona populate.
-  const dispToggle = document.getElementById("kind-dispatcher");
-  if (dispToggle) dispToggle.style.display = canInt ? "" : "none";
-  // Hide the toggle when only one kind is available.
+  // Persona-pinned modes create an interactive workstream, so they ride the
+  // same permission; persona availability is handled in the persona populate.
+  Object.keys(_PERSONA_MODES).forEach(function (mode) {
+    const btn = document.getElementById("kind-" + mode);
+    if (btn) btn.style.display = canInt ? "" : "none";
+  });
+  // Hide the toggle when only one kind is available.  Interactive access
+  // alone still has a choice to make: Chat, Interactive or Dispatcher.
   const kinds = document.getElementById("launcher-kinds");
-  if (kinds) kinds.style.display = canCoord && canInt ? "" : "none";
+  if (kinds) kinds.style.display = canInt ? "" : "none";
   // Default to a kind the user can actually create.
   if (_launcherKind === "coordinator" && !canCoord && canInt) {
     _setLauncherKind("interactive");
