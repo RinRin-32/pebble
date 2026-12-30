@@ -37,7 +37,6 @@ from starlette.background import BackgroundTask
 from starlette.middleware import Middleware
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
-from starlette.staticfiles import StaticFiles
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
@@ -94,6 +93,7 @@ from pebble.core.skill_field_validation import SKILL_RUNTIME_CONFIG_FIELDS
 from pebble.core.skill_kind import SkillKind
 from pebble.core.skill_parser import MAX_SKILL_DESCRIPTION_LEN
 from pebble.core.web_helpers import (
+    UIFiles,
     read_json_or_400,
     require_storage_or_503,
 )
@@ -15775,8 +15775,8 @@ def create_app(
             # agents use.  AuthMiddleware already covers this path, so a caller
             # is whoever their pebble API token says they are.
             Mount("/mcp", app=_kb_mcp_app(), name="kb-mcp"),
-            Mount("/static", app=StaticFiles(directory=str(_STATIC_DIR)), name="static"),
-            Mount("/shared", app=StaticFiles(directory=str(_SHARED_DIR)), name="shared"),
+            Mount("/static", app=UIFiles(directory=str(_STATIC_DIR)), name="static"),
+            Mount("/shared", app=UIFiles(directory=str(_SHARED_DIR)), name="shared"),
             # Coordinator one-pane UI — the route serves a single
             # index.html template with the ws_id injected via data-ws-id
             # so coordinator.js can pull it without an extra round-trip.

@@ -8,12 +8,28 @@ import os
 import re
 from typing import TYPE_CHECKING, Any
 
+from starlette.staticfiles import StaticFiles
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from starlette.middleware import Middleware
     from starlette.requests import Request
-    from starlette.responses import JSONResponse
+    from starlette.responses import JSONResponse, Response
+
+
+class UIFiles(StaticFiles):
+    """The web UI's files, revalidated on every load.
+
+    Without ``Cache-Control`` a browser guesses how long a file stays fresh, per
+    file.  After an upgrade it then mixes old and new modules, and one missing
+    export stops the whole UI from starting.  Unchanged files cost a 304.
+    """
+
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def latin1_safe_filename(name: str, *, fallback: str = "attachment") -> str:

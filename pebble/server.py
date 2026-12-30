@@ -41,7 +41,6 @@ from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
-from starlette.staticfiles import StaticFiles
 
 from pebble import __version__
 from pebble.api.docs import make_docs_handler, make_openapi_handler
@@ -95,6 +94,7 @@ from pebble.core.session_ui_base import (
 )
 from pebble.core.tools import TOOLS  # noqa: F401 — available for introspection
 from pebble.core.trajectory import turn_to_dict
+from pebble.core.web_helpers import UIFiles
 from pebble.core.web_helpers import version_html as _version_html
 from pebble.core.workstream import (
     Workstream,
@@ -5036,8 +5036,8 @@ def create_app(
             Route("/metrics", metrics_endpoint),
             Route("/openapi.json", _openapi_handler),
             Route("/docs", _docs_handler),
-            Mount("/static", app=StaticFiles(directory=str(_STATIC_DIR)), name="static"),
-            Mount("/shared", app=StaticFiles(directory=str(_SHARED_DIR)), name="shared"),
+            Mount("/static", app=UIFiles(directory=str(_STATIC_DIR)), name="static"),
+            Mount("/shared", app=UIFiles(directory=str(_SHARED_DIR)), name="shared"),
         ],
         middleware=_build_middleware(cors_origins),
         lifespan=_lifespan,

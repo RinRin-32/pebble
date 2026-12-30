@@ -206,5 +206,6 @@ export function mountHistory(root, paneManager) {
       } else render();
     });
   paneManager.onActiveChange(render);
+  if (window.TS_LOGIN) window.TS_LOGIN.subscribe(refresh);
   return { refresh, search: () => toggleSearch(true) };
 }

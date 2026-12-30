@@ -1083,6 +1083,10 @@
     background 0.12s,
     color 0.12s;
 }
+/* The class display would otherwise outweigh the UA [hidden] rule. */
+.kind-btn[hidden] {
+  display: none;
+}
 .kind-btn:hover {
   color: var(--ink);
 }

@@ -9,8 +9,13 @@ window.onLoginSuccess = function () {
   // landed.  The initial page-load pass runs before login completes,
   // so /v1/api/skills 401s; without this re-run the dropdown stays
   // empty.
+  // The other pickers have the same problem, and an empty persona picker
+  // would start Chat as an ordinary session.
   if (typeof _populateHomeSkillDropdown === "function") {
     _populateHomeSkillDropdown();
+    _populateHomeModelDropdowns();
+    _refreshAndPopulateProjects();
+    _refreshAndPopulatePersonas();
   }
   // Active-coordinators list is SSE-driven via the console pseudo-node
   // (#9) — no poller to restart after login.  The home-view renderer
@@ -1556,10 +1561,12 @@ function _populateHomePersonaDropdown() {
     });
   // Only offer a persona-pinned mode when that persona exists for this user —
   // a button that silently starts an ordinary session would be a lie.
+  // These modes start interactive sessions, whichever kind is selected now.
+  const pinnable = TP.personaChoices("interactive");
   Object.keys(_PERSONA_MODES).forEach(function (mode) {
     const btn = document.getElementById("kind-" + mode);
     if (!btn) return;
-    btn.hidden = !choices.some(function (c) {
+    btn.hidden = !pinnable.some(function (c) {
       return c.value === _PERSONA_MODES[mode];
     });
   });

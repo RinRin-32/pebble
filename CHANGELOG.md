@@ -236,6 +236,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **A pinned (home-screen) app no longer breaks after an upgrade.** UI files are
+  now revalidated on every load instead of being cached for as long as the
+  browser guesses, and a UI that fails to start fetches its files afresh once.
+- After logging in, the launcher's persona, model and project pickers fill in
+  without a page reload; until then Chat started an ordinary session. Modes the
+  user may not use are really hidden.
+
 - **A failed worker-thread spawn no longer wedges the workstream — at
   either spawn site — and never masquerades as success.** If
   `Thread.start()` itself raised (thread exhaustion, out-of-memory), the
