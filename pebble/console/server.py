@@ -44,6 +44,7 @@ from pebble.api.docs import make_docs_handler, make_openapi_handler
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
+from pebble.console.history import list_history, set_pin
 from pebble.console.metrics import ConsoleMetrics
 from pebble.console.router import ConsoleRouter
 from pebble.core.audit import record_audit
@@ -15468,6 +15469,8 @@ def create_app(
                     ),
                     # Governance: Projects (resource containers — server handlers
                     # served verbatim; see the local import in create_app).
+                    Route("/api/history", list_history),
+                    Route("/api/history/pins/{ws_id}", set_pin, methods=["PUT", "DELETE"]),
                     Route("/api/projects", list_projects),
                     Route("/api/projects", create_project, methods=["POST"]),
                     Route("/api/projects/{project_id}", get_project_endpoint),

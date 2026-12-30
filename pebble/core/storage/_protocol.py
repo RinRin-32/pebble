@@ -1064,6 +1064,14 @@ class StorageBackend(Protocol):
         """Replace the user's allowed-persona set (empty list clears = unrestricted)."""
         ...
 
+    def list_workstream_pins(self, user_id: str) -> list[str]:
+        """Ws_ids the user pinned, oldest pin first."""
+        ...
+
+    def set_workstream_pinned(self, user_id: str, ws_id: str, pinned: bool) -> None:
+        """Pin or unpin a workstream for one user.  Idempotent."""
+        ...
+
     def get_guild_persona(self, guild_id: str) -> str | None:
         """Persona name a server chose via /set-persona, or None."""
         ...

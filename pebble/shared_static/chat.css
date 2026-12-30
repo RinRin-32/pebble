@@ -2039,3 +2039,37 @@
     margin: 0 0 0 -6px;
   }
 }
+
+/* Phone: one round button at the end of the message box.  Voice while it is
+   empty, send once there is something to send. */
+@media (max-width: 768px) {
+  .composer--chat {
+    border-radius: 26px;
+  }
+  .composer:has(.composer-voice-btn:not([hidden])):has(
+      .composer-input:placeholder-shown
+    )
+    .composer-send,
+  .composer:not(:has(.composer-input:placeholder-shown)) .composer-voice-btn {
+    display: none;
+  }
+  .composer--chat .composer-send {
+    border-radius: 50%;
+  }
+  .composer .composer-voice-btn,
+  .composer--stacked .composer-voice-btn:not([hidden]) ~ .composer-send {
+    margin-left: auto;
+  }
+  .composer-row.has-mic .composer-voice-btn {
+    margin-left: 0;
+  }
+}
+/* Same place on wider screens, beside the launcher's Start button. */
+@media (min-width: 769px) {
+  .composer--stacked .composer-voice-btn {
+    margin-left: auto;
+  }
+  .composer--stacked .composer-voice-btn:not([hidden]) ~ .composer-send {
+    margin-left: 0;
+  }
+}

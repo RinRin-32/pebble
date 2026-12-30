@@ -525,6 +525,17 @@ user_allowed_personas = sa.Table(
     sa.PrimaryKeyConstraint("user_id", "persona_id"),
 )
 
+# Sessions a user keeps at the top of their own history.  Rows for a deleted
+# workstream are harmless: readers join against ``workstreams``.
+workstream_pins = sa.Table(
+    "workstream_pins",
+    metadata,
+    sa.Column("user_id", sa.Text, nullable=False),
+    sa.Column("ws_id", sa.Text, nullable=False),
+    sa.Column("created", sa.Text, nullable=False),
+    sa.PrimaryKeyConstraint("user_id", "ws_id"),
+)
+
 # Git repositories a workstream can be bound to.  The mirror lives on the shared
 # /workspace volume at repos/<repo_id>.git; each workstream gets a worktree under
 # ws/<ws_id> (see turnstone/core/workspace.py).  The binding itself is stored as

@@ -18,6 +18,18 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Phone layout.** The launcher modes are a menu bar at the bottom of the home
+  screen, under a rounded message box whose round button is voice while the box
+  is empty and send once it has text. The side menu opens by sliding the page
+  aside, and ends in settings, search and new chat. The home screen's voice
+  button starts a new session straight in voice mode.
+
+- **History in the side menu.** Your own pinned and recent sessions, with live
+  state and search, on phone and desktop. Pins are per user
+  (`GET /v1/api/history`, `PUT`/`DELETE /v1/api/history/pins/{ws_id}`,
+  migration 084). On phones this replaces the home screen's saved-sessions
+  table.
+
 - **Voice mode.** A full-screen spoken conversation with an interactive session,
   over one WebSocket: replies are read aloud sentence by sentence as they are
   written, in the language the model tags them with, and can be talked over.
