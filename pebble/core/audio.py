@@ -81,11 +81,9 @@ _DEFAULT_VOICE = "alloy"
 # Steers the model to emit only the transcript; an operator can override it
 # per-deployment with the ``audio.stt_prompt`` setting.
 _OMNI_STT_PROMPT = (
-    "Transcribe the following speech segment in its original language. Follow these "
-    "specific instructions for formatting the answer:\n"
-    "* Only output the transcription, with no newlines.\n"
-    "* When transcribing numbers, write the digits, i.e. write 1.7 and not one point "
-    "seven, and write 3 instead of three"
+    "Write down exactly the words spoken in this audio, in the language and script they "
+    "are spoken in (Japanese speech in Japanese script). Do not translate and do not "
+    "answer. Write numbers as digits. Output only the transcript, with no newlines."
 )
 
 # Bound the omni STT decode.  Gemma caps audio at 30 s and a 30 s transcript is
@@ -126,6 +124,10 @@ class AudioUnavailableError(RuntimeError):
 
 class AudioBackendError(RuntimeError):
     """A configured audio backend failed during execution (maps to 502)."""
+
+
+class UnsupportedSpeechLanguageError(AudioBackendError):
+    """The speech backend has no voice for the requested language."""
 
 
 def _infer_audio_capability(model: str, role: str) -> bool:
@@ -487,27 +489,91 @@ def transcribe_cached(
     return text
 
 
+def _speech_extra(cfg: Any, language: str) -> dict[str, Any]:
+    """``language`` as an extra request field, for servers known to take it.
+
+    It is not part of the OpenAI protocol, so others may reject it: only the
+    bundled server (deploy/voice-tts), or a model with the ``speech_language``
+    capability, gets it.  The rest detect the language from the text.
+    """
+    caps = getattr(cfg, "capabilities", None) or {}
+    if language and caps.get("speech_language", getattr(cfg, "model", "") == "pebble-tts"):
+        return {"extra_body": {"language": language}}
+    return {}
+
+
+def _speech_error(exc: Exception) -> AudioBackendError:
+    if getattr(exc, "code", None) == "unsupported_language":
+        return UnsupportedSpeechLanguageError(str(exc))
+    return AudioBackendError(f"TTS backend failed: {exc}")
+
+
 def synthesize(
     *, registry: Any, alias: str, text: str, voice: str, response_format: str = "mp3"
 ) -> SpeechResult:
-    """Synthesize ``text`` to speech using the TTS role alias's audio backend."""
+    """Synthesize ``text`` to speech using the TTS role alias's audio backend.
+
+    ``[[lang:xx]]`` tags left by voice mode are not read out: each run is
+    synthesized in its own language and the clips are joined (MP3 frames and PCM
+    can be, so text that switches language is always one of those).
+    """
+    from pebble.core.voice import split_lang_tags
+
     try:
-        client, model, _cfg = registry.resolve(alias)
+        client, model, cfg = registry.resolve(alias)
     except Exception as exc:
         raise AudioUnavailableError(f"TTS model alias {alias!r} is not available") from exc
+    runs = split_lang_tags(text)
+    if len(runs) > 1 and response_format not in ("mp3", "pcm"):
+        response_format = "mp3"
+    audio_bytes = b""
     try:
-        resp = client.audio.speech.create(
-            model=model,
-            voice=voice or _DEFAULT_VOICE,
-            input=text,
-            response_format=response_format,
-        )
-        audio_bytes = resp.read() if hasattr(resp, "read") else bytes(getattr(resp, "content", b""))
+        for language, run in runs:
+            resp = client.audio.speech.create(
+                model=model,
+                voice=voice or _DEFAULT_VOICE,
+                input=run,
+                response_format=response_format,
+                **_speech_extra(cfg, language),
+            )
+            audio_bytes += (
+                resp.read() if hasattr(resp, "read") else bytes(getattr(resp, "content", b""))
+            )
     except Exception as exc:
-        raise AudioBackendError(f"TTS backend failed: {exc}") from exc
+        raise _speech_error(exc) from exc
     return SpeechResult(
         audio_bytes=audio_bytes,
         media_type=_MEDIA_TYPES.get(response_format, "audio/mpeg"),
         model_alias=alias,
         model=model,
     )
+
+
+def synthesize_stream(
+    *, registry: Any, alias: str, text: str, voice: str, language: str = ""
+) -> Iterator[bytes]:
+    """Stream ``text`` as 24 kHz mono s16le PCM, in whole samples.
+
+    Closing the generator drops the connection, which stops the backend.
+    """
+    try:
+        client, model, cfg = registry.resolve(alias)
+    except Exception as exc:
+        raise AudioUnavailableError(f"TTS model alias {alias!r} is not available") from exc
+    odd = b""
+    try:
+        with client.audio.speech.with_streaming_response.create(
+            model=model,
+            voice=voice or _DEFAULT_VOICE,
+            input=text,
+            response_format="pcm",
+            **_speech_extra(cfg, language),
+        ) as resp:
+            for chunk in resp.iter_bytes():
+                chunk = odd + chunk
+                even = len(chunk) - len(chunk) % 2
+                odd = chunk[even:]
+                if even:
+                    yield chunk[:even]
+    except Exception as exc:
+        raise _speech_error(exc) from exc

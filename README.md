@@ -223,6 +223,7 @@ UML diagrams in [`docs/diagrams/`](docs/diagrams/):
 | Auto-approval reasons, and arming a session for full access | [docs/auto-approve.md](docs/auto-approve.md) |
 | Governance & RBAC | [docs/governance.md](docs/governance.md) |
 | Personas | [docs/personas.md](docs/personas.md) |
+| Voice mode | [docs/voice-mode.md](docs/voice-mode.md) |
 | OIDC SSO | [docs/oidc.md](docs/oidc.md) |
 | TLS / mTLS | [docs/tls.md](docs/tls.md) |
 | Channel integrations | [docs/channels.md](docs/channels.md) |

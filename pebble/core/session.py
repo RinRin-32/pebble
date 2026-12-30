@@ -1506,6 +1506,10 @@ def _tool_turn_meta(
 
 
 class ChatSession:
+    # Open voice-mode connections (server.py), and whether the system prompt was
+    # built for voice; ``send`` rebuilds it when the two disagree.
+    voice_connections: int = 0
+    _voice_prompted: bool = False
     # The mid-turn interjection queue's cap — an ALIAS of the shared
     # per-workstream backpressure bound (see workstream.PENDING_SENDS_MAX):
     # the deferred-send list refuses at the same size, so busy-window and
@@ -4245,11 +4249,18 @@ class ChatSession:
                     "Use memory(action='search') or memory(action='list') for more."
                 )
         new_system_messages.append({"role": "system", "content": "\n".join(dev_parts)})
+        self._voice_prompted = self.voice_connections > 0
         # Agent prefix: the identity system block only (snapshotted BEFORE the
         # skill block below) — a task_agent supplies its own persona identity
         # and any skill as capability (see _exec_task), so the parent's applied
         # skill no longer leaks into the sub-agent base.
         self._agent_system_messages = list(new_system_messages)
+        # After that snapshot: a sub-agent's report is read by the parent, not spoken.
+        if self._voice_prompted:
+            from pebble.core.voice import VOICE_MODE_PROMPT
+
+            dev_parts += ["", VOICE_MODE_PROMPT]
+            new_system_messages[-1] = {"role": "system", "content": "\n".join(dev_parts)}
         # Applied-skill body rides its own capability message, off the cached
         # identity prefix (see skill_context above).  PRE-MERGE GATE: the
         # model-adherence eval this-vs-main (design §7 Q1) is not run in-tree.
@@ -6187,6 +6198,8 @@ class ChatSession:
         if acting_user_id is not None:
             self.bind_acting_user(acting_user_id)
         self._refresh_model_from_registry()
+        if self._voice_prompted != (self.voice_connections > 0):
+            self._init_system_messages()
         # Token budget approval gate
         if self._budget_exhausted:
             approved, _ = self.ui.approve_tools(

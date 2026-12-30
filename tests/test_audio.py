@@ -217,7 +217,7 @@ class TestTranscribe:
         assert audio_part["input_audio"]["format"] == "wav"
         # A blank prompt falls back to the omni STT default instruction.
         text_part = next(p for p in parts if p["type"] == "text")
-        assert "Only output the transcription" in text_part["text"]
+        assert "Output only the transcript" in text_part["text"]
 
     def test_omni_prompt_override_used(self, monkeypatch):
         monkeypatch.setattr(audio, "_to_wav_16k_mono", lambda data: data)

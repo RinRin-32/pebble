@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Voice mode.** A full-screen spoken conversation with an interactive session,
+  over one WebSocket: replies are read aloud sentence by sentence as they are
+  written, in the language the model tags them with, and can be talked over.
+  Appears when both speech roles are set. See `docs/voice-mode.md`.
+
 - **Bundled speech server.** `docker compose --profile voice up voice-tts` runs
   a CPU text-to-speech service on the OpenAI `/v1/audio/speech` protocol:
   Kyutai Pocket TTS for English, French, German, Spanish, Italian, Portuguese
@@ -139,6 +144,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   guarantee below is unchanged.
 
 ### Changed
+
+- Transcription through a chat model that accepts audio now insists on the
+  spoken language and script; some models translated instead.
 
 - **Chat-app redesign of the web UI, phone and desktop.**
   - Chats: your messages are right-aligned bubbles, the assistant's replies

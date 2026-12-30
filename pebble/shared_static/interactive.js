@@ -58,6 +58,7 @@ import { TimelineView } from "./timeline_view.js";
 import { spanFromEvent } from "./timeline_model.js";
 import { streamingRender, streamingRenderFinalize } from "./renderer.js";
 import { setMarkdown, operatorSourceLabel } from "./utils.js";
+import { openVoiceMode } from "./voice.js";
 import {
   OVERFLOW_TRIP_COUNT,
   OVERFLOW_TRIP_WINDOW_MS,
@@ -353,6 +354,7 @@ class Pane {
     this.attachments.clearChips();
     this._stopRecording(true);
     this._stopTTS();
+    if (this._voiceMode) this._voiceMode.close();
   }
 
   disconnectSSE() {
@@ -1283,6 +1285,8 @@ class Pane {
     getVoiceRoles(this._base).then((roles) => {
       this._voiceRoles = roles;
       if (this._micBtn) this._micBtn.style.display = roles.stt ? "" : "none";
+      if (this._voiceBtn)
+        this._voiceBtn.hidden = !(roles.stt && roles.tts);
       // Right-align the mic next to send (instead of stranded by the model
       // chip) only when STT is actually available; .has-mic drives the CSS.
       if (this.composer && this.composer.actionsRowEl)
@@ -2442,6 +2446,47 @@ class Pane {
     btn.addEventListener("click", () => this._toggleRecording());
     this.composer.actionsRowEl.insertBefore(btn, this.sendBtn || null);
     this._micBtn = btn;
+
+    // Voice mode: a spoken conversation, so it needs both audio roles.
+    const voice = document.createElement("button");
+    voice.type = "button";
+    voice.className = "composer-voice-btn";
+    voice.hidden = true;
+    voice.title = "Voice mode";
+    voice.setAttribute("aria-label", "Start voice mode");
+    const wave = document.createElement("span");
+    wave.className = "icon-voice";
+    wave.setAttribute("aria-hidden", "true");
+    voice.appendChild(wave);
+    voice.addEventListener("click", () => this.startVoiceMode());
+    this.composer.actionsRowEl.insertBefore(voice, this.sendBtn || null);
+    this._voiceBtn = voice;
+  }
+
+  // Must run inside a click: browsers only allow sound to start from one.
+  startVoiceMode() {
+    if (this._voiceMode || !this.wsId) return;
+    this._stopRecording(true);
+    this._stopTTS();
+    this._voiceMode = openVoiceMode({
+      url:
+        this._base +
+        "/v1/api/workstreams/" +
+        encodeURIComponent(this.wsId) +
+        "/voice",
+      onSay: (text) => {
+        // The ordinary send path, without losing a half-typed message.
+        const draft = this.inputEl.value;
+        this.inputEl.value = text;
+        this.sendMessage();
+        this.inputEl.value = draft;
+      },
+      onInterrupt: () => this.cancelGeneration(),
+      onClose: () => {
+        this._voiceMode = null;
+        this._voiceBtn.focus();
+      },
+    });
   }
 
   _syncMicButton() {
@@ -3338,7 +3383,8 @@ class Pane {
       (o.turn_id || "") === (sp.turn_id || "");
     if (this._spans.some(same)) return;
     this._spans.push(sp);
-    if (this._timeline && !this._timelineHost.hidden) this._timeline.setSpans(this._spans);
+    if (this._timeline && !this._timelineHost.hidden)
+      this._timeline.setSpans(this._spans);
   }
 
   // Timing spans for the rendered history: durations on tool rows and turn
@@ -3350,13 +3396,17 @@ class Pane {
     let spans = null;
     try {
       const r = await authFetch(
-        this._base + "/v1/api/workstreams/" + encodeURIComponent(wsId) + "/spans",
+        this._base +
+          "/v1/api/workstreams/" +
+          encodeURIComponent(wsId) +
+          "/spans",
       );
       if (r && r.ok) spans = (await r.json()).spans || [];
     } catch (_) {
       spans = null;
     }
-    if (!spans || wsId !== this.wsId || token !== this._historyLoadToken) return;
+    if (!spans || wsId !== this.wsId || token !== this._historyLoadToken)
+      return;
     this._spans = spans;
     this._proc.applySpans(spans);
     if (this._timeline) this._timeline.setSpans(spans);

@@ -36,7 +36,7 @@ from starlette.applications import Starlette
 from starlette.background import BackgroundTask
 from starlette.middleware import Middleware
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 
 from pebble.api.console_spec import build_console_spec
@@ -102,6 +102,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable, Iterable
 
     from starlette.requests import Request
+    from starlette.websockets import WebSocket
 
     from pebble.core.session import ChatSession
     from pebble.core.session_manager import SessionManager
@@ -3228,6 +3229,81 @@ _PROXY_PASS_HEADERS = (
     "content-disposition",
     "cache-control",
 )
+
+
+async def proxy_voice(websocket: WebSocket) -> None:
+    """Relay a voice-mode WebSocket to the node that owns the session.
+
+    The browser's login is checked here and re-minted for the node, which
+    applies the per-session access rules.
+    """
+    from starlette.websockets import WebSocketDisconnect
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import ConnectionClosed, WebSocketException
+
+    from pebble.core.auth import authenticate_websocket
+    from pebble.core.voice import MAX_UTTERANCE_BYTES
+
+    if not authenticate_websocket(
+        websocket, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE
+    ):
+        await websocket.close(1008)
+        return
+    server_url = _get_server_url(websocket, websocket.path_params["node_id"])  # type: ignore[arg-type]
+    if not server_url:
+        await websocket.close(1008)
+        return
+    ws_id = urllib.parse.quote(websocket.path_params["ws_id"], safe="")
+    target = "ws" + server_url.removeprefix("http") + f"/v1/api/workstreams/{ws_id}/voice"
+    tls: dict[str, Any] = {}
+    tls_mgr = getattr(websocket.app.state, "tls_manager", None)
+    if server_url.startswith("https") and tls_mgr is not None and tls_mgr.ca_initialized:
+        tls["ssl"] = tls_mgr.get_client_ssl_context()
+
+    try:
+        upstream = await connect(
+            target,
+            additional_headers=_proxy_auth_headers(websocket),  # type: ignore[arg-type]
+            max_size=MAX_UTTERANCE_BYTES,
+            open_timeout=10,
+            proxy=None,
+            **tls,
+        )
+    except (OSError, TimeoutError, WebSocketException):
+        log.warning("console.voice_proxy_failed", exc_info=True)
+        await websocket.close(1011)
+        return
+
+    async def _up() -> None:
+        while True:
+            message = await websocket.receive()
+            if message["type"] == "websocket.disconnect":
+                return
+            data = message.get("bytes")
+            await upstream.send(data if data is not None else message.get("text") or "")
+
+    async def _down() -> None:
+        async for data in upstream:
+            if isinstance(data, bytes):
+                await websocket.send_bytes(data)
+            else:
+                await websocket.send_text(data)
+
+    try:
+        await websocket.accept()
+        pumps = [asyncio.create_task(_up()), asyncio.create_task(_down())]
+        _done, pending = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        for outcome in await asyncio.gather(*pumps, return_exceptions=True):
+            if isinstance(outcome, Exception) and not isinstance(
+                outcome, (ConnectionClosed, WebSocketDisconnect, RuntimeError)
+            ):
+                log.warning("console.voice_proxy_error: %s", outcome)
+    finally:
+        await upstream.close()
+        with contextlib.suppress(RuntimeError):
+            await websocket.close()
 
 
 def _proxy_pass_headers(resp: httpx.Response) -> dict[str, str]:
@@ -15706,6 +15782,7 @@ def create_app(
             Route("/node/{node_id}/", proxy_index),
             Route("/node/{node_id}/static/{path:path}", proxy_static),
             Route("/node/{node_id}/shared/{path:path}", proxy_shared_static),
+            WebSocketRoute("/node/{node_id}/v1/api/workstreams/{ws_id}/voice", proxy_voice),
             Route(
                 "/node/{node_id}/v1/api/{path:path}",
                 proxy_api,

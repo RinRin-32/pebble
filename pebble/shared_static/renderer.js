@@ -277,6 +277,11 @@ var _MD_MAX_DEPTH = 100;
 // raw byte in this toolchain), matching the file's \x00 sentinel convention.
 var _NUL_STRIP_RE = /\x00/g;
 
+// Voice mode's language tags ([[lang:ja]], see core/voice.py) choose the speech
+// voice and are never shown — nor is one that is still arriving.
+const _LANG_TAG_RE =
+  /\[\[lang:[\w-]+\]\]|\[\[(?:l(?:a(?:n(?:g(?::[\w-]*\]?)?)?)?)?)?$/g;
+
 export function renderMarkdown(text) {
   if (_fnDepth >= _MD_MAX_DEPTH) {
     return "<p>" + escapeHtml(String(text == null ? "" : text)) + "</p>";
@@ -297,7 +302,9 @@ export function renderMarkdown(text) {
   // footnote bodies) legitimately carry generated sentinels and an
   // unconditional strip would shred them.  NUL is never valid content.
   if (_fnDepth === 0) {
-    text = String(text == null ? "" : text).replace(_NUL_STRIP_RE, "");
+    text = String(text == null ? "" : text)
+      .replace(_NUL_STRIP_RE, "")
+      .replace(_LANG_TAG_RE, "");
     _fnScopeId++;
   }
   _fnDepth++;
