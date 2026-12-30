@@ -56,7 +56,7 @@ Repository = "https://github.com/RinRin-32/pebble"
 Issues = "https://github.com/RinRin-32/pebble/issues"
 
 [project.optional-dependencies]
-test = ["pytest>=9.0", "pytest-cov>=6.0", "slack-bolt>=1.18", "aiohttp>=3.9"]
+test = ["pytest>=9.0", "pytest-cov>=6.0", "slack-bolt>=1.18", "aiohttp>=3.9", "numpy>=2"]
 dev = ["ruff>=0.9", "mypy>=1.14"]
 discord = ["discord.py>=2.4"]
 slack = ["slack-bolt>=1.18", "aiohttp>=3.9"]
@@ -108,6 +108,7 @@ include = [
   "pebble/deploy/*.yaml",
   "pebble/deploy/Caddyfile",
   "pebble/deploy/searxng/settings.yml",
+  "pebble/deploy/voice-tts/*",
 ]
 
 [tool.pytest.ini_options]
@@ -138,6 +139,8 @@ ignore = ["E501"]
 quote-style = "double"
 
 [tool.mypy]
+# Runs in its own image with its own dependencies, not in pebble's environment.
+exclude = ["pebble/deploy/voice-tts/"]
 python_version = "3.11"
 strict = true
 warn_return_any = true

@@ -18,6 +18,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Bundled speech server.** `docker compose --profile voice up voice-tts` runs
+  a CPU text-to-speech service on the OpenAI `/v1/audio/speech` protocol:
+  Kyutai Pocket TTS for English, French, German, Spanish, Italian, Portuguese
+  and Dutch, chibi-tts for Japanese. `[[lang:xx]]` tags in the text pick the
+  voice, and may switch part-way. See `pebble/deploy/voice-tts/README.md`.
+
 - **Chat mode.** The launcher has a Chat button next to Coordinator and
   Interactive: an ordinary interactive session pinned to a new built-in `chat`
   persona, written for everyday conversation and carrying the regular tools,
