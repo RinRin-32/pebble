@@ -46,7 +46,7 @@ _ROLE_CAPABILITY: dict[str, str] = {
 # anthropic-compatible (e.g. a vLLM Messages-API endpoint) use a different SDK
 # whose protocol has NO audio content block, so they can't serve audio in ANY
 # role — gated out here.  Mirrors the OpenAI-lane split in
-# pebble.core.providers and the JS ``_providerCarriesAudio`` in admin.js.
+# pebble.core.providers and ``canTake`` in model_settings.js.
 _AUDIO_SDK_PROVIDERS: frozenset[str] = frozenset({"openai", "openai-compatible", "google", "xai"})
 
 # Known-model-name hints for capability inference. The explicit
@@ -55,11 +55,10 @@ _AUDIO_SDK_PROVIDERS: frozenset[str] = frozenset({"openai", "openai-compatible",
 # operator hand-ticking a box. A substring match against the lowercased model
 # name marks eligibility.
 #
-# IMPORTANT: these lists are mirrored verbatim in the admin UI
-# (``_audioModelEligible`` / ``AUDIO_*_MODEL_HINTS`` in
-# ``turnstone/console/static/admin.js``) so the Models -> Roles dropdown offers
-# exactly the aliases the endpoints will accept. Keep the two in sync;
-# ``tests/test_audio.py`` pins these values so a change here is deliberate.
+# IMPORTANT: these lists are mirrored in the settings, Models (``ROLES`` in
+# ``pebble/console/static/model_settings.js``) so that page offers exactly the
+# aliases the endpoints will accept. ``tests/test_model_settings_js.py``
+# compares the two.
 _AUDIO_MODEL_HINTS: dict[str, tuple[str, ...]] = {
     "stt": ("transcribe", "whisper", "-asr"),
     "tts": ("tts-", "-tts"),
@@ -138,7 +137,7 @@ def _infer_audio_capability(model: str, role: str) -> bool:
     this only fills the gap so a stock ``gpt-4o-mini-transcribe`` /
     ``gpt-4o-mini-tts`` / ``whisper-1`` alias works without an operator
     hand-ticking a capability box. Rules live in :data:`_AUDIO_MODEL_HINTS`
-    (mirrored in admin.js).
+    (mirrored in model_settings.js).
     """
     name = (model or "").strip().lower()
     if not name:
@@ -168,7 +167,7 @@ def model_supports_role(cfg: Any, role: str) -> bool:
     caps = getattr(cfg, "capabilities", None) or {}
     # An omni model (accepts audio in chat) can serve STT via the chat
     # transcription path even without the dedicated /audio/transcriptions
-    # endpoint — see :func:`transcribe`.  Mirrored in admin.js _audioModelEligible.
+    # endpoint — see :func:`transcribe`.  Mirrored in model_settings.js.
     if role == "stt" and caps.get("supports_audio_input"):
         return True
     if flag in caps:

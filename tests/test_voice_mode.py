@@ -417,7 +417,7 @@ def test_socket_explains_missing_roles(node: Any) -> None:
     ) as sock:
         message = sock.receive_json()
     assert message["fatal"] is True
-    assert "Roles" in message["message"]
+    assert "Reading aloud" in message["message"]
 
 
 @pytest.fixture(scope="module")

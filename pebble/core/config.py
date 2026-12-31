@@ -267,7 +267,7 @@ def get_browser_headers() -> dict[str, str]:
 
 
 # -- Rerank query instruction (cached) ----------------------------------------
-# The reranker endpoint itself is a per-model definition (admin Models tab ->
+# The reranker endpoint itself is a per-model definition (settings, Models ->
 # Reranker role); only the query instruction is a global knob.
 
 _rerank_instruction: str | None = None
@@ -371,11 +371,11 @@ def warn_migrated_settings() -> None:
             )
 
     # Warn about removed settings whose config.toml keys are now ignored.
-    # model.name → use model definitions (Models tab); model.context_window
-    # → set per-model in the Models tab (context_window column).
+    # model.name → use model definitions (settings, Models); model.context_window
+    # → set per model in the settings, Models (context_window column).
     removed_settings: dict[str, str] = {
-        "model.name": "Use model definitions in the Models tab instead.",
-        "model.context_window": "Set per-model in the Models tab instead.",
+        "model.name": "Use model definitions in the settings, under Models, instead.",
+        "model.context_window": "Set per model in the settings, under Models, instead.",
     }
     for key, guidance in removed_settings.items():
         section, config_key = key.split(".", 1)

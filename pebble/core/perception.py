@@ -93,7 +93,7 @@ def describe(
     pins, and the temperature ladder (per-model → global
     ``model.temperature`` → server default; house rule: no code pins) all
     reach the wire, so an operator can actually remediate a degraded,
-    memoized description from the Models tab.  Raises
+    memoized description from the settings, Models.  Raises
     :class:`PerceptionBackendError` if the backend call fails.  Never
     caches — see :func:`describe_cached`.
     """

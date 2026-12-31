@@ -1101,7 +1101,7 @@ class IntentJudge:
             if config.model:
                 log.warning(
                     "judge.model=%r is not a registered alias — falling back to "
-                    "session model %r.  Register the model in the Models tab and "
+                    "session model %r.  Add the model in the settings, under Models, and "
                     "set judge.model to its alias.",
                     config.model,
                     session_model,

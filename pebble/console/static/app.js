@@ -411,13 +411,7 @@ function handleClusterEvent(data) {
       // launch-config form.
       _sklcScheduleEffortLadder();
     }
-    if (
-      typeof _adminTab !== "undefined" &&
-      _adminTab === "models" &&
-      typeof loadAdminModels === "function"
-    ) {
-      loadAdminModels();
-    }
+    if (typeof window.modelsChanged === "function") window.modelsChanged();
   }
 }
 

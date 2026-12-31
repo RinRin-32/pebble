@@ -20,7 +20,7 @@ docker compose --profile voice up -d --build voice-tts
 The first start downloads the models. Then, in the console:
 
 1. **Models → add model**, once for `kyutai-tts` and once for `chibi-tts`. Provider `openai-compatible`, base URL `http://voice-tts:8000/v1`, any API key, and tick the speech synthesis capability.
-2. **Models → Roles → text-to-speech.** Pick the one to use by default.
+2. **Settings → Models → Reading aloud.** Pick the one to use by default.
 3. Optional: choose engines and voices on the **Voice** page. A voice name the engine doesn't know falls back to the language's default.
 
 ## API

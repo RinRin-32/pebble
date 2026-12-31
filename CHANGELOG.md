@@ -26,8 +26,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   A one-time schedule that is refused is used up and needs a new time. An administrator
   can switch this off: `tools.auto_approve_requires_full_access`. Switching on
   `tools.skip_permissions` in the settings now needs the full administration.
-- **Removing a person also ends what runs in their name.** Their schedules are switched off,
-  and their extra rights and stored GitHub token are deleted. Schedules of people who were
+- **Removing a person also ends what runs in their name.** Their schedules and the
+  watches in their chats are switched off, and their extra rights and stored GitHub token are
+  deleted. Schedules of people who were
   removed earlier are switched off when they are due, with the reason in the run history.
 - **Watches on a node are only for the chat's owner** and for people with `admin.watches`.
   Before, everybody who may write could list them and cancel any of them.
@@ -113,6 +114,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Models in the settings.** The list, a page for each model and what each is used for are
+  in the settings now, in plain words, also on a phone; the old page is gone. New: xAI can be
+  chosen as the provider, the page names the nodes that did not take a change, and values the
+  page does not know are kept when you save.
 - **Users and roles in the settings.** Each person has a page with everything an admin can
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;
