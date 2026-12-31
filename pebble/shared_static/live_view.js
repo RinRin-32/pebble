@@ -17,6 +17,8 @@ const MIN_HEIGHT = 200;
 const MIN_AREA = 560; // narrower chats get the small one
 const STEP = 20; // arrow keys
 const LOOK_MS = 100; // how often an open card's place is checked
+const HALF_MIN = 160; // less shows no more than the small one
+const HALF_SPARE = 40; // around a card's buttons
 const DEFAULTS = { form: "float", x: 1, y: 0, w: 400, h: 320 };
 
 function make(tag, className, text) {
@@ -113,8 +115,14 @@ class LiveChat {
     this.kinds = new Set(); // "browser", "computer"
     this.kind = "browser";
     this.computer = new ComputerFeed(ctx);
+    this.latest = "browser"; // what the agent used last
+    this.missed = false; // a new picture of the Mac that nobody looked at
     this.views = new Set();
     this.window = null;
+  }
+
+  watched() {
+    return [...this.views].some((view) => view.visible);
   }
 
   show(kind) {
@@ -162,7 +170,19 @@ export class LiveView {
       );
     this.docked = !!onUndock;
     this.root.append(this.bar, this.browser.root, this.computer.root);
+    this.visible = false;
+    new IntersectionObserver((entries) => {
+      this.visible = entries[entries.length - 1].isIntersecting;
+      this.catchUp();
+    }).observe(this.root);
     this.render();
+  }
+
+  /** On screen again: get the picture that was not fetched meanwhile. */
+  catchUp() {
+    const { chat } = this;
+    if (this.visible && chat && chat.missed && chat.window)
+      chat.window.fetchComputer();
   }
 
   show(ctx, name) {
@@ -174,6 +194,7 @@ export class LiveView {
     }
     this.browser.show(ctx, name);
     this.render();
+    this.catchUp();
   }
 
   clear() {
@@ -346,7 +367,7 @@ export class LiveWindow {
   /** The chat used this at some time; nothing opens. */
   used(kind) {
     this.chat.kinds.add(kind);
-    this.chat.kind = kind;
+    this.chat.kind = this.chat.latest = kind;
     this.chat.render();
   }
 
@@ -354,6 +375,7 @@ export class LiveWindow {
   use(kind) {
     const { chat } = this;
     chat.kinds.add(kind);
+    chat.latest = kind;
     const feed = this.view.browser.feed;
     // Not away from a page the person is typing into.
     if (!(chat.kind === "browser" && feed && feed.owner && feed.held.on))
@@ -363,10 +385,25 @@ export class LiveWindow {
     if (!open && this.closedIn !== this.turn) this.open(true);
   }
 
+  /** There is a new picture of the Mac.  A closed window does not ask for it. */
   async computerMoved() {
-    const { computer, kinds } = this.chat;
-    if (await computer.refresh()) this.use("computer");
-    else if (computer.denied && kinds.delete("computer")) {
+    const { chat } = this;
+    chat.latest = "computer";
+    chat.missed = this.form === "closed" && !chat.watched();
+    if (!chat.missed) await this.fetchComputer();
+  }
+
+  async fetchComputer() {
+    const { chat } = this;
+    const { computer, kinds } = chat;
+    chat.missed = false;
+    if (await computer.refresh()) {
+      if (chat.latest === "computer") this.use("computer");
+      else {
+        kinds.add("computer");
+        chat.render();
+      }
+    } else if (computer.denied && kinds.delete("computer")) {
       this.chat.show("browser");
       if (!kinds.size) this.setForm("none");
     }
@@ -376,6 +413,7 @@ export class LiveWindow {
   forget() {
     const { chat } = this;
     chat.computer.forget();
+    chat.missed = false;
     this.view.browser.feed.forget();
     chat.kinds.clear();
     chat.show("browser");
@@ -458,8 +496,24 @@ export class LiveWindow {
     const [card] = this.seenCards;
     if (!card) return this.enterFull();
     this.setForm("half");
-    const buttons = card.querySelector(".conv-actions") || card;
-    buttons.scrollIntoView({ block: "nearest" });
+    this.layoutHalf();
+    // Once the chat has kept its place after the resize, or that would win.
+    const show = () => this.buttonsOf(card).scrollIntoView({ block: "nearest" });
+    requestAnimationFrame(() => requestAnimationFrame(show));
+  }
+
+  buttonsOf(card) {
+    return card.querySelector(".conv-actions") || card;
+  }
+
+  /** Leaves room for all buttons of the card; on a very low screen, small. */
+  layoutHalf() {
+    const [card] = this.seenCards;
+    if (!card) return;
+    const buttons = this.buttonsOf(card).getBoundingClientRect().height;
+    const most = this.area().height - buttons - HALF_SPARE;
+    if (most < HALF_MIN) this.setForm("small");
+    else this.root.style.height = `min(45dvh, ${Math.floor(most)}px)`;
   }
 
   // ---- place ----
@@ -500,6 +554,7 @@ export class LiveWindow {
   }
 
   layout() {
+    if (this.form === "half") this.layoutHalf();
     if (this.form !== "float" && this.form !== "small") return;
     const small = this.choice.form === "small" || this.tucked;
     const at = small ? null : this.placed();

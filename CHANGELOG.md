@@ -28,6 +28,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   a password went into its feedback field, and Enter approved it. The focus now stays in
   the browser, in a message you are writing and in any other field, and a card takes no
   key in its first half second.
+- **Signing out forgets every live picture of a browser**, also of chats closed before. The
+  next person in the same tab could see the last one.
 - **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
   copy of a chat gave them to anybody who may read the chat. Others now get a short text
   in their place.
