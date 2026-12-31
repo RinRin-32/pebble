@@ -256,6 +256,16 @@ def get_browser_url() -> str:
     return cfg or os.environ.get("PEBBLE_BROWSER_URL", "").strip()
 
 
+def get_browser_headers() -> dict[str, str]:
+    """What proves to the browser container that a call comes from pebble.
+
+    Precedence: config.toml [tools] browser_token -> $PEBBLE_BROWSER_TOKEN.
+    """
+    cfg = str(load_config("tools").get("browser_token", "") or "").strip()
+    token = cfg or os.environ.get("PEBBLE_BROWSER_TOKEN", "").strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 # -- Rerank query instruction (cached) ----------------------------------------
 # The reranker endpoint itself is a per-model definition (admin Models tab ->
 # Reranker role); only the query instruction is a global knob.
