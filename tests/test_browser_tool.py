@@ -432,6 +432,10 @@ def test_addresses_do_not_push_elements_out() -> None:
     # Whole lines only: no address is ever half there.
     assert set(shown[:-1]) <= {*lines, *bare}
     assert any("url=" in line for line in shown) and len("\n".join(shown)) < 16_200
+    assert shown[0] == lines[0]  # what comes first keeps its address
+    buttons = [f'- button "Page {i}" [ref=e{i}]' for i in range(1000, 1200)]
+    shown = browser._fit("\n".join([*lines, *buttons])).splitlines()
+    assert set(buttons) <= set(shown)  # before any address
     assert browser._fit("\n".join(lines[:100])) == "\n".join(lines[:100])
 
 
