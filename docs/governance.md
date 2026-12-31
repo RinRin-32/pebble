@@ -248,8 +248,8 @@ Governance-related tabs within the 18-tab admin panel:
 
 - **Roles** — in the settings: a page per role with a switch for every right; a
   person's roles are on their page under Users
-- **Policies** — CRUD tool policies with colored action badges (green/red/amber)
-- **Prompts** — Prompt-policy editor (heuristics for admin guardrails)
+- **Tool and prompt rules** — in the settings: two lists and a page per rule. The page of a
+  tool rule says between which others its order puts it. Prompt rules need names of their own
 - **Skills** — in the settings: a page per skill with its text, how it runs, its
   files and its safety check; "Find one" adds skills from skills.sh or GitHub
 - **Judge** — Intent validation configuration and verdict history

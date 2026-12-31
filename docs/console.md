@@ -397,12 +397,10 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 
 Reached through your icon → Settings → Administration, which lists what you
 have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back. Provides user, API token, and channel link
-management with tabs that include Users, API Tokens, Channels,
-Schedules, Watches, Roles, Policies, Prompts, Judge,
-Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
-[Governance](governance.md) for the Roles, Policies, Skills, Usage, and
-Audit tabs, and [Settings](settings.md) for the database-backed
+older screen, with "‹ Settings" to go back: the safety check, usage, the
+activity log and memories.  See also
+[Governance](governance.md) for roles, tool and prompt rules, skills, usage and
+the activity log, and [Settings](settings.md) for the database-backed
 configuration editor.
 
 The **Nodes** tab edits per-node
