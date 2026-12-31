@@ -49,6 +49,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pebble.core.env import command_env, scrubbed_env
 from pebble.core.log import get_logger
 from pebble.core.workspace import workspace_root
 
@@ -154,6 +155,7 @@ def _git(*args: str, cwd: Path, timeout: int = 60) -> subprocess.CompletedProces
         errors="replace",
         timeout=timeout,
         check=False,
+        env=scrubbed_env(),
     )
 
 
@@ -372,6 +374,7 @@ def provision(env: Env, *, timeout: int = _PROVISION_TIMEOUT) -> None:
             errors="replace",
             timeout=timeout,
             check=False,
+            env=command_env(),
         )
     except subprocess.TimeoutExpired as exc:
         raise NixEnvError(f"nix develop timed out after {timeout}s") from exc

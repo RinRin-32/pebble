@@ -811,7 +811,7 @@ class WatchRunner:
 
     def _run_command(self, command: str) -> tuple[str, int]:
         """Run a shell command and return (stdout, exit_code)."""
-        from pebble.core.env import scrubbed_env
+        from pebble.core.env import command_env
 
         try:
             proc = subprocess.run(
@@ -821,7 +821,7 @@ class WatchRunner:
                 text=True,
                 timeout=self._tool_timeout,
                 start_new_session=True,
-                env=scrubbed_env(),
+                env=command_env(),
             )
             output = proc.stdout
             if proc.stderr:

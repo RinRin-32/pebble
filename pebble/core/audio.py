@@ -20,6 +20,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.env import scrubbed_env
 from pebble.core.log import get_logger
 from pebble.core.server_compat import merge_server_compat
 
@@ -277,6 +278,7 @@ def _to_wav_16k_mono(data: bytes) -> bytes:
             input=data,
             capture_output=True,
             timeout=_FFMPEG_TIMEOUT_S,
+            env=scrubbed_env(),
         )
     except FileNotFoundError as exc:
         raise AudioBackendError("ffmpeg is not installed; cannot transcode audio") from exc

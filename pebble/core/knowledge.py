@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, TypedDict
 
+from pebble.core.env import command_env, scrubbed_env
 from pebble.core.log import get_logger
 from pebble.core.workspace import workspace_root
 
@@ -96,6 +97,7 @@ def _git_vault(*args: str, timeout: int = 60) -> subprocess.CompletedProcess[str
         errors="replace",
         timeout=timeout,
         check=False,
+        env=scrubbed_env(),
     )
 
 
@@ -298,6 +300,7 @@ def commit_of(worktree: str | Path) -> str:
             text=True,
             timeout=30,
             check=False,
+            env=scrubbed_env(),
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -359,6 +362,7 @@ def run_experiment(
                 stdout=buf,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env=command_env(),
             )
         except OSError as exc:
             code, out = 127, f"failed to run: {exc}"

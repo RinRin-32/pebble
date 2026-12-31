@@ -15899,6 +15899,9 @@ def _build_console_middleware(cors_origins: list[str] | None = None) -> list[Mid
 
 
 def main() -> None:
+    from pebble.core.protect import protect_process
+
+    protect_process()
     parser = argparse.ArgumentParser(
         description="turnstone console — cluster dashboard service.",
         formatter_class=argparse.RawDescriptionHelpFormatter,

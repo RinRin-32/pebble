@@ -75,7 +75,11 @@ RUN chown turnstone:turnstone /data
 # unavailable and dispatch falls back to the base image's runtimes.
 RUN mkdir -p /etc/nix \
     && printf 'experimental-features = nix-command flakes\nsandbox = false\nbuild-users-group =\n' > /etc/nix/nix.conf
-ENV PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+# Commands can write to /nix, so it comes LAST for the server, which would
+# otherwise run whatever a command puts there under the name of git or python.
+# Commands get it first (pebble/core/env.py, command_env).
+ENV PATH="${PATH}:/nix/var/nix/profiles/default/bin" \
+    PEBBLE_COMMAND_PATH="/nix/var/nix/profiles/default/bin"
 
 # Pre-create the agent credential directories, owned by the runtime user.
 # Docker creates a missing bind-mount PARENT as root, which leaves the CLI

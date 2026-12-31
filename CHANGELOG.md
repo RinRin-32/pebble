@@ -16,6 +16,24 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ## [Unreleased]
 
+### Security
+
+- **Agents no longer get the server's secrets handed to them.** Experiments, coding
+  agents, and git in an agent's repository were started with the server's whole
+  environment. They now get one without secrets; coding agents keep their login
+  variables (`PEBBLE_AGENT_ENV` adds more) and the git token of the person who asked.
+- **A coding agent uses the git token of the person who asked, or none.** Before, git
+  inside it used the instance's token, also for people without the `code_push`
+  permission.
+- On Linux, commands can no longer read the server's environment and memory through
+  `/proc`. They still run as the same user as the server.
+- `compose.yaml` no longer puts the API key on the server's command line, where every
+  process in the node could read it. **If you have your own compose file, remove
+  `--api-key` and start the server with `exec pebble-server`.**
+- **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
+  agents a folder of their own (`docs/coding-dispatch.md`, "Authentication").
+  `pebble-doctor` and the preflight warn about it.
+
 ### Added
 
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed

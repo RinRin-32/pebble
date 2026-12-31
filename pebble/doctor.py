@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import getpass
 import json
 import os
@@ -51,6 +52,7 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 from pebble import __version__
+from pebble.core import login_mounts
 from pebble.core.env import _is_secret
 from pebble.ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 from pebble.ui.markdown import MarkdownRenderer
@@ -602,6 +604,16 @@ def render_profile_report(profile: InstallProfile) -> str:
     if profile.compose_ps:
         lines.append("- `docker compose ps`:")
         lines += [f"    {ln}" for ln in profile.compose_ps.splitlines()]
+    own: list[str] = []
+    for f in login_mounts.compose_files_with_overrides(profile.compose_files):
+        with contextlib.suppress(OSError):
+            own += login_mounts.in_compose(f.read_text(encoding="utf-8", errors="replace"))
+    if own:
+        lines.append(
+            f"- WARNING: {', '.join(dict.fromkeys(own))} is mounted writable into the nodes. "
+            "A command of an agent can add a hook there that runs on this machine as you. "
+            + login_mounts.FIX
+        )
     if profile.systemd_units:
         lines.append(f"- systemd units: {', '.join(profile.systemd_units)}")
 

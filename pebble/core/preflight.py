@@ -149,10 +149,28 @@ def _check_claude_auth() -> Check:
         "claude auth",
         False,
         "no API key and no mounted login",
-        "Set ANTHROPIC_API_KEY in .env, or bind-mount ~/.claude "
+        "Set ANTHROPIC_API_KEY in .env, or log in with a folder for the agents "
         "(see compose.override.yaml.example)",
         severity=SEVERITY_OPTIONAL,
     )
+
+
+def _check_login_mounts() -> Check:
+    from pebble.core import login_mounts
+
+    try:
+        found = login_mounts.in_mountinfo(Path("/proc/self/mountinfo").read_text())
+    except OSError:  # not Linux
+        found = []
+    if found:
+        return Check(
+            "login mounts",
+            False,
+            f"{', '.join(found)}: your own folder from the host, writable. "
+            "A command here can add a hook that runs on the host as you",
+            login_mounts.FIX,
+        )
+    return Check("login mounts", True, "no CLI folder of the host is writable here")
 
 
 def _check_opencode_auth() -> Check:
@@ -295,6 +313,7 @@ def run_all() -> list[Check]:
         _check_agents(),
         _check_claude_auth(),
         _check_opencode_auth(),
+        _check_login_mounts(),
         _check_nix(),
         _check_codegraph(),
         _check_path(),
