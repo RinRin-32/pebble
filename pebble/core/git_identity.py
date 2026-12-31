@@ -279,7 +279,8 @@ def identify_token(
     except urllib.error.HTTPError as exc:
         return {"login": "", "scopes": "", "error": f"{exc.code} from {host}"}
     except Exception as exc:  # network down, DNS, timeout
-        return {"login": "", "scopes": "", "error": str(exc)[:120]}
+        # Not its text: that can quote the header, and with it the token.
+        return {"login": "", "scopes": "", "error": f"{type(exc).__name__} from {host}"}
 
 
 #: Classic-PAT scopes that reach far past "push this branch".  Surfaced in the

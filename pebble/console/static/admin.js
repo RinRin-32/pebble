@@ -89,8 +89,8 @@ const INHERIT_EMPTY_LABEL_KEYS = [
 // Admin information architecture — the single source of truth for the rail's
 // Manage groups (rail.js builds from this) AND in-pane tab activation.  Each
 // tab carries the permission scope that gates it, so the rail can filter
-// without reaching into admin internals.  `perm: null` = ungated (always
-// shown — mirrors the legacy gate, which left node-metadata uncovered).
+// without reaching into admin internals.  A person's own settings are not
+// here but in settings_pages.js.
 // ---------------------------------------------------------------------------
 const ADMIN_IA = [
   {
@@ -150,11 +150,7 @@ const ADMIN_IA = [
     group: "System",
     tabs: [
       { tab: "models", label: "Models", perm: "admin.models" },
-      { tab: "approvals", label: "Approvals", perm: null },
-      { tab: "voice", label: "Voice", perm: null },
-      { tab: "devices", label: "Devices", perm: null },
-      { tab: "browser-logins", label: "Browser logins", perm: null },
-      { tab: "node-metadata", label: "Nodes", perm: null },
+      { tab: "node-metadata", label: "Nodes", perm: "admin.nodes" },
       { tab: "settings", label: "Settings", perm: "admin.settings" },
       { tab: "tls", label: "TLS", perm: "admin.settings" },
     ],
@@ -168,16 +164,12 @@ function _adminTabMeta(tab) {
   return null;
 }
 
-// Mirror the legacy showAdmin gate exactly: only gate when a permission string
-// is present (unknown perms → show everything); ungated tabs (perm: null) and
-// tabs whose scope the user holds are allowed.
+// Rights not known yet (before the first whoami) allow nothing, or everybody
+// would see the whole menu for a moment.
 function adminTabAllowed(tab) {
-  const raw = sessionStorage.getItem("turnstone_permissions");
-  if (!raw) return true;
+  const raw = sessionStorage.getItem("turnstone_permissions") || "";
   const meta = _adminTabMeta(tab);
-  const needed = meta && meta.perm;
-  if (!needed) return true;
-  return raw.split(",").indexOf(needed) >= 0;
+  return Boolean(meta) && raw.split(",").indexOf(meta.perm) >= 0;
 }
 
 function _firstAllowedAdminTab() {
@@ -185,23 +177,6 @@ function _firstAllowedAdminTab() {
     for (const t of grp.tabs) if (adminTabAllowed(t.tab)) return t.tab;
   }
   return null;
-}
-
-// No-permissions empty state in the admin content host (ported from the legacy
-// sidebar gate — still reachable when a user holds no admin scope at all).
-function _showAdminNoPermissions() {
-  const panels = document.querySelectorAll(".admin-panel");
-  for (let j = 0; j < panels.length; j++) panels[j].style.display = "none";
-  let empty = document.getElementById("admin-no-permissions");
-  if (!empty) {
-    empty = document.createElement("div");
-    empty.id = "admin-no-permissions";
-    empty.className = "dashboard-empty";
-    empty.textContent = "You do not have permissions to view any admin tabs.";
-    const content = document.getElementById("admin-content");
-    if (content) content.appendChild(empty);
-  }
-  empty.style.display = "";
 }
 
 // The rail's Manage groups subscribe here to mirror the active admin tab.
@@ -221,6 +196,7 @@ function _notifyAdminTab(tab) {
 // point (a row click opens/focuses the Admin pane on that tab).
 window.TS_ADMIN = window.TS_ADMIN || {};
 window.TS_ADMIN.ia = ADMIN_IA;
+window.TS_ADMIN.meta = _adminTabMeta;
 window.TS_ADMIN.isTabAllowed = adminTabAllowed;
 window.TS_ADMIN.onTabChange = function (cb) {
   if (typeof cb === "function") _adminTabSubs.push(cb);
@@ -237,6 +213,12 @@ window.TS_ADMIN.openTab = function (tab) {
 // ---------------------------------------------------------------------------
 
 function showAdmin(tab) {
+  // Tabs of old that are a person's own settings now.
+  if (tab && window.TS_SETTINGS.isPersonal(tab)) {
+    window.TS_SHELL.settings.open(tab);
+    return;
+  }
+  if (tab ? !adminTabAllowed(tab) : !_firstAllowedAdminTab()) return;
   // The admin surface is a singleton pane now — the L-shell PaneManager owns
   // show/hide and the rail's Manage groups are its navigation.  Open/focus the
   // pane (its onMount adopts #view-admin), then activate a tab the user may see.
@@ -248,16 +230,12 @@ function showAdmin(tab) {
     (_adminTab && adminTabAllowed(_adminTab)
       ? _adminTab
       : _firstAllowedAdminTab());
-  if (target) switchAdminTab(target);
-  else _showAdminNoPermissions();
+  switchAdminTab(target);
 }
 
 function switchAdminTab(tab) {
   const tabChanged = tab !== _adminTab;
   _adminTab = tab;
-  // Hide no-permissions empty state if it was showing
-  const noPerms = document.getElementById("admin-no-permissions");
-  if (noPerms) noPerms.style.display = "none";
   const panels = [
     "users",
     "tokens",
@@ -275,10 +253,6 @@ function switchAdminTab(tab) {
     "audit",
     "memories",
     "models",
-    "approvals",
-    "voice",
-    "devices",
-    "browser-logins",
     "skills-graph",
     "node-metadata",
     "settings",
@@ -321,10 +295,6 @@ function switchAdminTab(tab) {
   }
   if (tab === "memories") loadAdminMemories();
   if (tab === "models") loadAdminModels();
-  if (tab === "approvals") loadApprovalSettings();
-  if (tab === "voice") loadVoiceSettings();
-  if (tab === "devices") loadDevices();
-  if (tab === "browser-logins") loadBrowserLogins();
   if (tab === "node-metadata") loadAdminNodeMetadata();
   if (tab === "settings") loadSettings();
   if (tab === "tls") loadTlsCerts();

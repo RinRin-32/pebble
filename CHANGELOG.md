@@ -77,6 +77,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
+  devices, GitHub and account in one place. Admins find the administration there too;
+  for everybody else it is not shown. Voice, Approvals and Devices moved there from the
+  admin menu. Your look (light, dark or as your device) is yours alone now: an admin's
+  choice no longer changes the server's setting.
+- **Link your own GitHub token** in the settings. Until now an admin had to do it for you.
 - **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
   to close it. The page follows your finger. Wide code and tables, text fields and the live
   view keep their own swipes. In Safari the outermost edge still goes back.
@@ -120,8 +126,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Take the browser over.** In your own chats you can use the page yourself,
   with mouse, keyboard or touch, while the agent waits. What you type is not
   logged and is removed from what the agent reads.
-- **Stay logged in in the browser.** Off until you switch it on in the new
-  Browser logins tab, which lists your saved sites with Forget. Logins are
+- **Stay logged in in the browser.** Off until you switch it on in the
+  settings under Browser logins, which lists your saved sites with Forget. Logins are
   encrypted, yours alone and not used in shared chats, watches or schedules. On a
   saved site you are asked before every click and all typing, whatever is set to
   approve by itself.

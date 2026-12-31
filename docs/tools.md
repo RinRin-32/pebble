@@ -398,7 +398,7 @@ the keyboard out of the page. What you type is not logged and not shown to the
 agent.
 
 The browser forgets everything when it closes. To stay logged in, switch on
-**System → Browser logins**: sites you type on with **Take over** are then kept,
+**Settings → Browser logins**: sites you type on with **Take over** are then kept,
 and you are asked about others that look signed in. They are for you alone: only
 in chats you do not share, and not for watches or schedules. On those sites you
 are asked before every click and all typing, whatever is set to approve by itself.

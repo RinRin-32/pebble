@@ -135,13 +135,6 @@ window.onThemeChange = function (next) {
     );
   }
   reRenderAllMermaid();
-  // Persist theme to server settings so it propagates to other clients
-  const themeValue = next === "light" ? "light" : "dark";
-  authFetch("/v1/api/admin/settings/interface.theme", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value: themeValue }),
-  }).catch(function () {});
 };
 (function () {
   const btn = document.getElementById("theme-toggle");
@@ -2362,36 +2355,17 @@ function loadInterfaceSettings() {
       const settings = data.settings || [];
       for (let i = 0; i < settings.length; i++) {
         const s = settings[i];
+        // Light or dark is each person's own choice (theme.js).
+        if (s.key === "interface.theme") continue;
         if (s.key && s.key.indexOf("interface.") === 0) {
           const lsKey = "turnstone_" + s.key;
           try {
-            // Only write server value if no local value exists — this
-            // preserves the user's theme choice when switching between
-            // nodes via the console proxy (each node may return a
-            // different default).
+            // Only write server value if no local value exists: each node
+            // may return a different default.
             if (!localStorage.getItem(lsKey) && s.source === "storage") {
               localStorage.setItem(lsKey, s.value);
             }
           } catch (_) {}
-        }
-      }
-      // Apply theme from localStorage (set by theme.js initTheme or
-      // a previous toggle) — don't let a node's default override it.
-      const theme = localStorage.getItem("turnstone_interface.theme");
-      const currentTheme = document.documentElement.dataset.theme;
-      if (theme) {
-        const effectiveTheme = theme === "light" ? "light" : "";
-        if (effectiveTheme !== currentTheme) {
-          document.documentElement.dataset.theme = effectiveTheme;
-          const btn = document.getElementById("theme-toggle");
-          if (btn) {
-            btn.textContent = theme === "light" ? "\u2600" : "\u263E";
-            btn.title =
-              theme === "light"
-                ? "Switch to dark theme"
-                : "Switch to light theme";
-          }
-          reRenderAllMermaid();
         }
       }
     })

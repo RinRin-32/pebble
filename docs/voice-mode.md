@@ -23,7 +23,7 @@ Browsers allow the microphone only over HTTPS or on `localhost`.
 
 ## Engines and voices
 
-Every model with the speech synthesis capability is an engine, and engines can be swapped freely. **Voice**, in the side menu under System, is open to every user. It sets which engine speaks each language and which voice each engine uses, and **Listen** plays a sample. Operators can switch the page to "Defaults for everyone".
+Every model with the speech synthesis capability is an engine, and engines can be swapped freely. **Voice**, in the settings behind your icon, is open to every user. It sets which engine speaks each language and which voice each engine uses, and **Listen** plays a sample. Admins find the voices for everyone under **Nodes and server settings**.
 
 For each sentence, pebble takes the first engine that speaks the language: the user's choice, the choice for everyone, the text-to-speech model under **Models → Roles**, then any engine that lists the language. Play-aloud and spoken Discord messages work the same way.
 

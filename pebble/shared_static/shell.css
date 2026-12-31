@@ -129,6 +129,9 @@
   align-items: center;
   gap: 6px;
 }
+.sec-label[hidden] {
+  display: none;
+}
 .sec-label .count {
   margin-left: auto;
   color: var(--ink-4);
@@ -1875,6 +1878,13 @@ button.hist-head:focus-visible,
   .rail:not(.rail--settings) .rail-foot,
   .rail--settings .rail-history {
     display: none;
+  }
+  .rail-scroll {
+    display: flex;
+    flex-direction: column;
+  }
+  .rail-cluster {
+    order: 1;
   }
   .hist-head {
     padding-top: 18px;

@@ -180,3 +180,8 @@ class TestTokenIdentification:
         monkeypatch.setattr("urllib.request.urlopen", boom)
         out = gi.identify_token("ghp_whatever")
         assert out["login"] == "" and out["error"]
+
+    def test_the_error_never_quotes_the_token(self) -> None:
+        # http.client refuses this header and puts the whole of it into its text.
+        out = gi.identify_token("ghp_what\never")
+        assert out["error"] == "ValueError from github.com"

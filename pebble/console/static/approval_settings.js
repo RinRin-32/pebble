@@ -1,70 +1,59 @@
 "use strict";
-/* Approvals tab: how the user's own new chats ask for approval. */
+/* Settings, Approvals: how the user's own new chats ask for approval. */
 (function () {
+  const { el, card, row, radios, note, ask } = window.SettingsUI;
+  const URL = "/v1/api/approval-default";
   const CHOICES = {
-    ask: "Ask: every tool call that needs approval asks you",
-    auto: "Auto: routine calls run when the judge finds them safe",
+    ask: ["Ask", "Every step that needs approval waits for you."],
+    auto: [
+      "Auto",
+      "Routine steps run when the safety check finds them harmless. Everything else asks you.",
+    ],
   };
 
-  function el(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
-
-  function render(state) {
-    const row = el("div", "settings-row");
-    const left = el("div", "settings-label-col");
-    left.append(el("div", "settings-label", "New chats"));
-    const select = el("select");
-    select.setAttribute("aria-label", "How new chats ask for approval");
-    for (const [mode, label] of Object.entries(CHOICES)) {
-      const option = el("option", "", label);
-      option.value = mode;
-      select.append(option);
-    }
-    select.value = state.mode;
-    select.addEventListener("change", () => {
-      select.disabled = true;
-      authFetch("/v1/api/approval-default", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: select.value }),
-      })
-        .then((res) => {
-          if (!res.ok) throw new Error("failed");
-          showToast("Saved for new chats");
-        })
-        .catch(() => showToast("Could not save this", "error"))
-        .finally(loadApprovalSettings);
+  function render(root, state) {
+    const choices = Object.entries(CHOICES).map(([mode, [label, text]]) => {
+      const box = el("span", "set-text");
+      box.append(el("b", "", label), el("small", "", text));
+      return [mode, box];
     });
-    const input = el("div", "settings-input");
-    input.append(select);
-    row.append(left, input);
-    let help =
-      "Only for chats you start yourself. You can switch each chat at its message box at any time.";
+    const picks = radios("set-approval", choices, state.mode, (mode) => {
+      ask(URL, "PUT", { mode })
+        .then(() => showToast("Saved for new chats"))
+        .catch(() => showToast("Could not save this", "error"))
+        .finally(() => loadApprovalSettings(root));
+    });
+    for (const pick of picks) pick.className = "set-pick";
+    const group = card(...picks);
+    group.setAttribute("role", "radiogroup");
+    group.setAttribute("aria-label", "Your new chats");
+    let help = "You can change this in each chat, next to the message box.";
     if (state.from_server)
       help += " This is the server's setting until you choose.";
     if (!state.judge)
-      help += " The judge is off on this server, so Auto asks you every time.";
-    document
-      .getElementById("admin-approvals-content")
-      .replaceChildren(row, el("p", "sh-hint", help));
+      help +=
+        " The safety check is off on this server, so Auto asks you every time.";
+    // Keep the keyboard where it was when the same choices are drawn again.
+    const had = root.contains(document.activeElement);
+    root.replaceChildren(
+      el("h3", "", "Your new chats"),
+      group,
+      note(help),
+      el("h3", "", "Full access"),
+      card(
+        row(
+          "Only for one chat at a time",
+          "Nothing asks you. You switch it on in the chat itself, never here for all chats.",
+        ),
+      ),
+    );
+    if (had) group.querySelector("input:checked").focus();
   }
 
-  function loadApprovalSettings() {
-    authFetch("/v1/api/approval-default")
-      .then((res) => {
-        if (!res.ok) throw new Error("load failed");
-        return res.json();
-      })
-      .then(render)
-      .catch(() => {
-        document
-          .getElementById("admin-approvals-content")
-          .replaceChildren(el("div", "dashboard-empty", "Could not load this"));
-      });
+  function loadApprovalSettings(root) {
+    ask(URL)
+      .then((state) => render(root, state))
+      .catch(() => root.replaceChildren(note("Could not load this")));
   }
 
   window.loadApprovalSettings = loadApprovalSettings;

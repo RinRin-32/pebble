@@ -38,39 +38,6 @@ window.onLogout = function () {
     _refreshHomeComposerVisibility();
   }
 };
-window.onThemeChange = function (next) {
-  const btn = document.getElementById("theme-toggle");
-  if (btn) {
-    const isLight = next === "light";
-    btn.textContent = isLight ? "\u2600" : "\u263E";
-    btn.title = isLight ? "Switch to dark theme" : "Switch to light theme";
-    btn.setAttribute(
-      "aria-label",
-      isLight ? "Switch to dark theme" : "Switch to light theme",
-    );
-  }
-  // Persist to server so admin settings and node UIs see the change
-  const themeValue = next === "light" ? "light" : "dark";
-  authFetch("/v1/api/admin/settings/interface.theme", {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ value: themeValue }),
-  }).catch(function () {});
-};
-// Set initial theme button text and aria
-(function () {
-  const btn = document.getElementById("theme-toggle");
-  if (btn) {
-    const isLight = document.documentElement.dataset.theme === "light";
-    btn.textContent = isLight ? "\u2600" : "\u263E";
-    btn.title = isLight ? "Switch to dark theme" : "Switch to light theme";
-    btn.setAttribute(
-      "aria-label",
-      isLight ? "Switch to dark theme" : "Switch to light theme",
-    );
-  }
-})();
-
 // --- State ---
 let currentView = "home"; // "home" | "overview" | "filtered" | "admin"
 let currentFilter = { state: null, node: null, page: 1, per_page: 50 };
@@ -958,6 +925,8 @@ function _renderWsRow(ws, opts, container) {
 window.addEventListener("popstate", function (e) {
   const overlay = document.getElementById("login-overlay");
   if (overlay && overlay.style.display !== "none") return;
+  const settings = window.TS_SHELL && window.TS_SHELL.settings;
+  if (settings && settings.onPopState(e.state)) return;
   _navigatingFromPopstate = true;
   try {
     if (!e.state) {

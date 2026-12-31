@@ -8,18 +8,28 @@ function toggleTheme() {
   if (typeof window.onThemeChange === "function") window.onThemeChange(next);
 }
 
-(function initTheme() {
+/* "light", "dark", or "" for the same as the device */
+function themeChoice() {
   // Check both keys for backwards compatibility (old key: "turnstone-theme")
   var stored =
     localStorage.getItem("turnstone_interface.theme") ||
     localStorage.getItem("turnstone-theme");
-  if (stored === "light") {
-    document.documentElement.dataset.theme = "light";
-  } else if (
-    !stored &&
-    window.matchMedia &&
-    window.matchMedia("(prefers-color-scheme: light)").matches
-  ) {
-    document.documentElement.dataset.theme = "light";
-  }
-})();
+  return stored === "light" ? "light" : stored ? "dark" : "";
+}
+
+function setThemeChoice(choice) {
+  localStorage.removeItem("turnstone-theme");
+  if (choice) localStorage.setItem("turnstone_interface.theme", choice);
+  else localStorage.removeItem("turnstone_interface.theme");
+  applyTheme();
+}
+
+function applyTheme() {
+  var choice = themeChoice();
+  var light = choice ? choice === "light" : deviceIsLight.matches;
+  document.documentElement.dataset.theme = light ? "light" : "";
+}
+
+var deviceIsLight = window.matchMedia("(prefers-color-scheme: light)");
+deviceIsLight.addEventListener("change", applyTheme);
+applyTheme();

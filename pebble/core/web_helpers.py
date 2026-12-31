@@ -445,6 +445,18 @@ def person_id(request: Request) -> str:
     return auth_user_id(request)
 
 
+def signed_in_person(request: Request) -> str:
+    """The user's id when they signed in as themselves, else ``""``.
+
+    Stricter than :func:`person_id`: an API token carries its owner's id too,
+    but whoever holds it may be a script.
+    """
+    auth = getattr(getattr(request, "state", None), "auth_result", None)
+    if getattr(auth, "token_source", "") not in ("password", "oidc"):
+        return ""
+    return person_id(request)
+
+
 def owns_workstream(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
     """Whether the caller is the chat's recorded owner, in person.
 

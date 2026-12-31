@@ -1,0 +1,507 @@
+"use strict";
+/* What is on the settings page (shared/settings_frame.js), and who gets it.
+   Everybody has the first group.  The second is built only from entries the
+   person has the right for; the server checks each of them again.
+   SettingsUI holds the parts the pages are built from. */
+(function () {
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function card(...rows) {
+    const c = el("div", "set-card");
+    c.append(...rows);
+    return c;
+  }
+
+  /** Label and note at the left, controls at the right.  With `stack` a phone
+      puts the controls below. */
+  function row(label, note, controls = [], stack = false) {
+    const r = el("div", "set-row" + (stack ? " set-row--stack" : ""));
+    const text = el("div", "set-text");
+    text.append(el("b", "", label));
+    if (note) text.append(el("small", "", note));
+    r.append(text);
+    if (controls.length) {
+      const box = el("div", "set-control");
+      box.append(...controls);
+      r.append(box);
+    }
+    return r;
+  }
+
+  /** `name` completes the label for screen readers: "Disconnect: my phone". */
+  function button(label, onClick, { kind = "", name = "" } = {}) {
+    const b = el("button", "set-btn" + (kind ? " set-btn--" + kind : ""), label);
+    b.type = "button";
+    if (name) b.setAttribute("aria-label", label + ": " + name);
+    b.addEventListener("click", () => onClick(b));
+    return b;
+  }
+
+  function radios(name, choices, chosen, onChange) {
+    return choices.map(([value, ...content]) => {
+      const label = el("label");
+      const input = el("input");
+      input.type = "radio";
+      input.name = name;
+      input.value = value;
+      input.checked = value === chosen;
+      input.addEventListener("change", () => onChange(value));
+      label.append(input, ...content);
+      return label;
+    });
+  }
+
+  function note(text) {
+    return el("p", "set-note", text);
+  }
+
+  /** JSON from the server; an error carries the answer as `data`. */
+  async function ask(url, method = "GET", body = null) {
+    const options = { method };
+    if (body) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    const res = await authFetch(url, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok)
+      throw Object.assign(new Error(data.error || "failed"), { data });
+    return data;
+  }
+
+  window.SettingsUI = { el, card, row, button, radios, note, ask, holds };
+
+  // ----- General -----
+  const LOOKS = [
+    ["", "System"],
+    ["light", "Light"],
+    ["dark", "Dark"],
+  ];
+
+  function renderGeneral(root) {
+    const look = el("div", "set-seg");
+    look.setAttribute("role", "radiogroup");
+    look.setAttribute("aria-label", "Appearance");
+    look.append(...radios("set-look", LOOKS, themeChoice(), setThemeChoice));
+    const menu = el("input", "set-switch");
+    menu.type = "checkbox";
+    menu.setAttribute("role", "switch");
+    menu.setAttribute("aria-label", "Side menu");
+    menu.checked = window.TS_SHELL.sideMenuOpen();
+    menu.addEventListener("change", () =>
+      window.TS_SHELL.setSideMenu(menu.checked),
+    );
+    root.append(
+      card(
+        row(
+          "Appearance",
+          "Dark, light, or the same as your device.",
+          [look],
+          true,
+        ),
+        row("Side menu", "Keep the list of chats open on a large screen.", [
+          menu,
+        ]),
+      ),
+      note("For this browser only."),
+    );
+  }
+
+  // ----- GitHub -----
+  const GITHUB = "/v1/api/github";
+
+  function githubLinked(root, state) {
+    const since = new Date(state.updated + "Z");
+    const when = isNaN(since) ? "" : ", linked on " + since.toLocaleDateString();
+    const tag = el("span", "set-tag", "Linked");
+    const unlink = button(
+      "Unlink",
+      (b) => {
+        if (!window.confirm("Unlink GitHub? Agents can then no longer push in your name."))
+          return;
+        b.disabled = true;
+        ask(GITHUB, "DELETE")
+          .then(() => showToast("GitHub is unlinked"))
+          .catch(() => showToast("Could not unlink GitHub", "error"))
+          .finally(() => renderGithub(root));
+      },
+      { kind: "bad" },
+    );
+    const rows = [
+      row(
+        state.login || "An account GitHub did not name",
+        "Token ending in " + state.hint + when,
+        [tag],
+      ),
+    ];
+    if (holds("write"))
+      rows.push(
+        row("Stop using GitHub", "Agents can no longer push in your name.", [
+          unlink,
+        ]),
+      );
+    return card(...rows);
+  }
+
+  function githubForm(root, state) {
+    const form = el("form", "set-form");
+    const input = el("input", "set-input");
+    input.type = "password";
+    input.placeholder = "github_pat_…";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.required = true;
+    input.setAttribute("aria-label", "GitHub token");
+    const problem = el("p", "set-note");
+    problem.setAttribute("role", "alert");
+    const save = el("button", "set-btn set-btn--main", "Check and save");
+    let acceptWide = false;
+    const create = el("a", "set-btn", "Create a token on GitHub ↗");
+    create.href =
+      "https://" +
+      state.host +
+      (state.host === "github.com"
+        ? "/settings/personal-access-tokens/new"
+        : "/settings/tokens");
+    create.target = "_blank";
+    create.rel = "noopener noreferrer";
+    const buttons = el("div", "set-buttons");
+    buttons.append(save, create);
+    input.addEventListener("input", () => {
+      acceptWide = false;
+      save.textContent = "Check and save";
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      save.disabled = true;
+      problem.textContent = "";
+      ask(GITHUB, "PUT", {
+        token: input.value.trim(),
+        accept_wide_scopes: acceptWide,
+      })
+        .then((saved) => {
+          showToast(
+            saved.identified
+              ? "Linked to " + saved.login
+              : "Saved, but GitHub could not be asked whose token it is",
+          );
+          return renderGithub(root);
+        })
+        .catch((err) => {
+          save.disabled = false;
+          const wide = err.data && err.data.wide_scopes;
+          if (wide) {
+            // The next press is the answer to this, and only for this token.
+            acceptWide = true;
+            save.textContent = "Save it anyway";
+            problem.textContent =
+              "This token may do more than pebble needs (" +
+              wide.join(", ") +
+              "). Better make one only for the repositories pebble may use.";
+          } else
+            problem.textContent = err.data
+              ? err.message
+              : "Could not save the token";
+        });
+    });
+    form.append(
+      input,
+      note(
+        "Needs read and write for Contents and Pull requests, only for the repositories pebble may use. It is stored encrypted and never shown again.",
+      ),
+      problem,
+      buttons,
+    );
+    const box = el("div", "set-row");
+    form.classList.add("set-text");
+    box.append(form);
+    return card(box);
+  }
+
+  function renderGithub(root) {
+    return ask(GITHUB)
+      .then((state) => {
+        const parts = state.linked ? [githubLinked(root, state)] : [];
+        if (!holds("write")) {
+          root.replaceChildren(
+            ...parts,
+            note("Your account may only read, so you cannot change this."),
+          );
+          return;
+        }
+        parts.push(
+          el("h3", "", state.linked ? "Replace the token" : "Link your account"),
+          state.storage_ready
+            ? githubForm(root, state)
+            : note("This server cannot store tokens yet. An admin has to set PEBBLE_SECRET_KEY."),
+        );
+        root.replaceChildren(...parts);
+      })
+      .catch((err) => {
+        root.replaceChildren(
+          note(err.data && err.data.error ? err.message : "Could not load this"),
+        );
+      });
+  }
+
+  // ----- Account -----
+  function renderAccount(root) {
+    root.append(
+      card(
+        row(sessionStorage.getItem("ts.username") || "Your account", "Your name"),
+        row(
+          isAdmin() ? "Administrator" : "Member",
+          isAdmin()
+            ? "You can change settings for everyone."
+            : "You can change your own settings.",
+        ),
+      ),
+    );
+  }
+
+  // ----- Administration: the pages of the admin area, by today's rights -----
+  const ADMIN = [
+    {
+      id: "users",
+      label: "Users",
+      lead: "Who can sign in, and what they may use.",
+      icon: "M12.5 8a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6M18 14c2 1 3 3 3 6",
+      tabs: { users: "Users" },
+    },
+    {
+      id: "roles",
+      label: "Roles",
+      lead: "Which rights belong together.",
+      icon: "M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0M4 21c1-5 4-7 8-7s7 2 8 7",
+      tabs: { roles: "Roles" },
+    },
+    {
+      id: "tokens",
+      label: "API tokens",
+      lead: "Access for scripts and other programs.",
+      icon: "M12 14a4 4 0 1 1-8 0a4 4 0 1 1 8 0M11 11l8-8M16 6l3 3",
+      tabs: { tokens: "API tokens" },
+    },
+    {
+      id: "chat-apps",
+      label: "Chat apps",
+      lead: "Whose Discord or Slack account belongs to whom.",
+      icon: "M4 5h16v11H10l-5 4v-4H4z",
+      tabs: { channels: "Chat apps" },
+    },
+    {
+      id: "agents",
+      label: "Projects, personas, jobs",
+      lead: "What agents work on, and as whom.",
+      icon: "M7 8h10a3 3 0 0 1 3 3v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-5a3 3 0 0 1 3-3M12 8V4M9 13v1M15 13v1",
+      tabs: {
+        projects: "Projects",
+        personas: "Personas",
+        "coding-jobs": "Coding jobs",
+        knowledge: "Knowledge",
+      },
+    },
+    {
+      id: "tools",
+      label: "Skills and MCP servers",
+      lead: "What agents can do.",
+      icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3",
+      tabs: { skills: "Skills", "skills-graph": "Map of skills", mcp: "MCP servers" },
+    },
+    {
+      id: "automation",
+      label: "Schedules and watches",
+      lead: "What runs by itself.",
+      icon: "M20.5 12a8.5 8.5 0 1 1-17 0a8.5 8.5 0 1 1 17 0M12 7v5l3 2",
+      tabs: { schedules: "Schedules", watches: "Watches" },
+    },
+    {
+      id: "rules",
+      label: "Tool and prompt rules",
+      lead: "What is allowed, and what every agent is told.",
+      icon: "M6 3h9l4 4v14H6zM9 12h6M9 16h6",
+      tabs: { policies: "Tool rules", "prompt-policies": "Prompt rules" },
+    },
+    {
+      id: "safety",
+      label: "Safety check",
+      lead: "How pebble judges a step before it runs.",
+      icon: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4",
+      tabs: { judge: "Safety check" },
+    },
+    {
+      id: "models",
+      label: "Models",
+      lead: "Which models there are, and what each is used for.",
+      icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
+      tabs: { models: "Models" },
+    },
+    {
+      id: "activity",
+      label: "Usage and activity",
+      lead: "What was used, who did what, and what is remembered.",
+      icon: "M4 20V10M10 20V4M16 20v-7M21 20H3",
+      tabs: { usage: "Usage", audit: "Activity log", memories: "Memories" },
+    },
+    {
+      id: "server",
+      label: "Nodes and server settings",
+      lead: "The machines pebble runs on, and how they are set up.",
+      icon: "M6 4h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M6 13h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2M8 7.5v0M8 16.5v0",
+      tabs: { "node-metadata": "Nodes", settings: "Server settings", tls: "Certificates" },
+      voices: true,
+    },
+  ];
+
+  function rights() {
+    return (sessionStorage.getItem("turnstone_permissions") || "").split(",");
+  }
+
+  function holds(right) {
+    return rights().includes(right);
+  }
+
+  function isAdmin() {
+    return rights().some((right) => right.startsWith("admin."));
+  }
+
+  // Unlike the old menu, unknown rights show nothing.
+  function mayOpen(tab) {
+    const meta = window.TS_ADMIN.meta(tab);
+    return Boolean(meta && meta.perm && holds(meta.perm));
+  }
+
+  function openTabs(entry) {
+    return Object.entries(entry.tabs).filter(([tab]) => mayOpen(tab));
+  }
+
+  // The admin pages themselves move in here next; until then each row opens
+  // the one there is.
+  function renderEntry(entry, root) {
+    const rows = openTabs(entry).map(([tab, label]) =>
+      row(label, "", [
+        button("Open", () => window.TS_SHELL.openAdmin(tab), { name: label }),
+      ]),
+    );
+    if (entry.voices && holds("admin.models"))
+      rows.push(
+        row("Voices for everyone", "Used by people who choose none.", [
+          button("Open", () => window.TS_SHELL.settings.open("everyones-voices"), {
+            name: "Voices for everyone",
+          }),
+        ]),
+      );
+    root.append(card(...rows));
+  }
+
+  function administration() {
+    return ADMIN.filter(
+      (e) => openTabs(e).length || (e.voices && holds("admin.models")),
+    ).map((e) => ({ ...e, render: (root) => renderEntry(e, root) }));
+  }
+
+  // ----- Everybody's pages -----
+  const PERSONAL = [
+    {
+      id: "general",
+      label: "General",
+      lead: "How pebble looks and behaves for you.",
+      icon: "M4 7h10M18 7h2M4 17h2M10 17h10M18 7a2 2 0 1 1-4 0a2 2 0 1 1 4 0M10 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0",
+      render: renderGeneral,
+      value: () => LOOKS.find(([v]) => v === themeChoice())[1],
+    },
+    {
+      id: "voice",
+      label: "Voice",
+      lead: "Which voice reads to you. Changes are heard from the next sentence.",
+      icon: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5 11a7 7 0 0 0 14 0M12 18v3",
+      render: (root) => window.loadVoiceSettings(root, "mine"),
+    },
+    {
+      id: "approvals",
+      label: "Approvals",
+      lead: "When pebble asks you before it does something.",
+      icon: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4",
+      render: (root) => window.loadApprovalSettings(root),
+      value: () =>
+        ask("/v1/api/approval-default").then((s) =>
+          s.mode === "auto" ? "Auto" : "Ask",
+        ),
+    },
+    {
+      id: "devices",
+      label: "Devices",
+      lead: "Your Macs and phones with the pebble app.",
+      icon: "M5 5h9a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M2 19h12M18.5 9h2a1.500 1.500 0 0 1 1.500 1.500v7a1.500 1.500 0 0 1-1.500 1.500h-2a1.500 1.500 0 0 1-1.500-1.500v-7a1.500 1.500 0 0 1 1.500-1.500",
+      render: (root) => window.loadDevices(root),
+      value: () =>
+        ask("/v1/api/devices").then(
+          ({ devices }) =>
+            String(devices.filter((d) => d.connected).length || ""),
+        ),
+    },
+    {
+      id: "browser-logins",
+      label: "Browser logins",
+      lead: "Sites the agents' browser stays signed in to for you.",
+      icon: "M12 15a4 4 0 1 1-8 0a4 4 0 1 1 8 0M10.800 12.200L20 3M16 7l3 3",
+      render: (root) => window.loadBrowserLogins(root),
+    },
+    {
+      id: "github",
+      label: "GitHub",
+      lead: "pebble pushes your work and opens pull requests in your name.",
+      icon: "M8.5 6a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M8.5 18a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M20.5 8a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0M6 8.5v7M18 10.5c0 4-6 3-10 5.5",
+      render: renderGithub,
+      value: () => ask(GITHUB).then((s) => (s.linked ? "Linked" : "")),
+    },
+    {
+      id: "account",
+      label: "Account",
+      lead: "Who you are signed in as.",
+      icon: "M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0M4 21c1-5 4-7 8-7s7 2 8 7",
+      render: renderAccount,
+    },
+  ];
+
+  const EVERYONES_VOICES = {
+    id: "everyones-voices",
+    label: "Voices for everyone",
+    lead: "Used by people who choose none.",
+    parent: "server",
+    render: (root) => window.loadVoiceSettings(root, "everyone"),
+  };
+
+  window.TS_SETTINGS = {
+    isPersonal: (id) => PERSONAL.some((p) => p.id === id),
+
+    groups() {
+      const groups = [{ title: "", pages: PERSONAL }];
+      const admin = administration();
+      // Projects and personas have rights of their own, without any admin right.
+      if (admin.length)
+        groups.push({
+          title: isAdmin() ? "Administration" : "Agents",
+          pages: admin,
+        });
+      return groups;
+    },
+
+    /** Also finds an entry by the name of one of its old tabs. */
+    find(id) {
+      if (id === EVERYONES_VOICES.id)
+        return holds("admin.models") ? EVERYONES_VOICES : null;
+      const pages = this.groups().flatMap((g) => g.pages);
+      return (
+        pages.find((p) => p.id === id) ||
+        pages.find((p) => p.tabs && id in p.tabs && mayOpen(id)) ||
+        null
+      );
+    },
+  };
+})();
