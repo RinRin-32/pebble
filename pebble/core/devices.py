@@ -68,8 +68,8 @@ class DeviceError(Exception):
     def unclear(self) -> bool:
         """Whether an action may have happened all the same.
 
-        The Mac also answers "stale" or "stopped" when it acted and then could not
-        look at the window again.
+        The Mac may act and then not be able to look at the window again; the code
+        is that of the look.  Only "denied" always means that it did nothing.
         """
         lost = self.code in ("timeout", "disconnected", "cancelled")
         return not self.undone and (lost or self.answered)
@@ -77,7 +77,10 @@ class DeviceError(Exception):
     @property
     def answered(self) -> bool:
         """The device itself said that it did not work out."""
-        return self.code in ("failed", "stale", "stopped")
+        return self.code in (
+            *("failed", "stale", "stopped"),
+            *("off", "locked", "permission", "blocked"),
+        )
 
 
 def step_hash(device_id: str, action: str, params: dict[str, Any]) -> str:

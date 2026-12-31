@@ -6757,6 +6757,8 @@ class ChatSession:
                     if tool_preview is not None:
                         tool_msg["_preview"] = tool_preview[0]
                     self.messages.append(turn_from_dict(tool_msg))
+                    if isinstance(output, str):
+                        self._agenda_seen.delivered(tc_id, output)
 
                     # Token estimation — image content uses a fixed heuristic
                     if isinstance(output, list):
@@ -19672,22 +19674,30 @@ class ChatSession:
         call_id, plan = item["call_id"], item["plan"]
         seen = self._agenda_seen
 
-        def fit(text: str) -> str:
-            return self._truncate_output(text, self._remaining_token_budget())
+        def failed(why: str) -> tuple[str, str]:
+            self._report_tool_result(call_id, item["func_name"], f"Error: {why}", is_error=True)
+            return call_id, f"Error: {why}"
 
         if plan.entry is not None:
+            if self._devices() is None:
+                return failed(f"only the owner of this chat can use their {item['func_name']}")
             try:
-                output = agenda.read(plan, seen, fit)
+                output = agenda.read(plan, seen, call_id)
             except ValueError as e:  # changed or dropped since the call was prepared
-                output = f"Error: {e}"
-                self._report_tool_result(call_id, item["func_name"], output, is_error=True)
-                return call_id, output
+                return failed(str(e))
         else:
+            if time.monotonic() > plan.until:
+                drop_grants(self._ws_id, [item])
+                return failed(
+                    "the approval came too long after you read this event, and its text may"
+                    " have changed. Nothing was done. List the events again and ask once more"
+                )
             # A calendar app refuses only before it changes anything.
             data = self._ask_device(item, plan.action, acting=plan.changes, refusal_is_no=True)
             if isinstance(data, str):
                 return call_id, data
-            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)
+            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, call_id)
+        output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output
 
