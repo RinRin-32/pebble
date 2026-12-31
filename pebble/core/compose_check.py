@@ -48,6 +48,19 @@ def in_compose(text: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def exposing_lines(text: str) -> list[str]:
+    """What in a compose file undoes the protection of the server's secrets."""
+    lines = [ln.strip() for ln in text.splitlines() if not ln.lstrip().startswith("#")]
+    found = []
+    if any(ln.startswith(("--api-key", "- --api-key")) for ln in lines):
+        found.append("--api-key puts the key where every process can read it")
+    if any(ln.startswith("pebble-server") for ln in lines):
+        found.append("pebble-server is started without `exec`")
+    if any("healthcheck.py" in ln and '"python"' in ln for ln in lines):
+        found.append("the health check runs without cleanenv")
+    return found
+
+
 def in_mountinfo(text: str) -> list[str]:
     """Mount points of such mounts, from ``/proc/self/mountinfo``."""
     found = []

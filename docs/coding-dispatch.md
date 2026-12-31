@@ -26,7 +26,7 @@ Then check what you actually got — every capability reports itself, with the
 fix attached:
 
 ```bash
-docker compose exec node-1 /app/.venv/bin/python -m turnstone.core.preflight
+docker compose exec node-1 /app/.venv/bin/python -P -m pebble.core.preflight
 ```
 
 ```
@@ -35,6 +35,7 @@ docker compose exec node-1 /app/.venv/bin/python -m turnstone.core.preflight
   ✓ claude auth        subscription login at /home/turnstone/.claude/.credentials.json
   ✓ opencode auth      login at /home/turnstone/.local/share/opencode/auth.json
   ✓ login mounts       no CLI folder of the host is writable here
+  ✓ secrets            no process shows them to commands
   ✓ nix                /nix/var/nix/profiles/default/bin/nix
   ✓ codegraph          installed
   ✓ PATH               system directories present
@@ -150,8 +151,16 @@ services:
   # ... repeat for every node you run
 ```
 
-Then log in once, from inside a node: `docker compose exec -it node-1 claude`,
-and `/login`. All nodes share the folder.
+Then log in once, from inside a node, with `/login`. All nodes share the folder.
+
+```bash
+docker compose exec -it node-1 cleanenv -i HOME=/home/turnstone \
+    TERM=$TERM PATH=/usr/local/bin:/usr/bin:/bin claude
+```
+
+`docker compose exec` gives what it starts all secrets of the container, where
+agents' commands can read them. `cleanenv -i` starts a program without them; use it
+for every shell you open in a node.
 
 **Do not mount your own `~/.claude` or `~/.claude.json`.** Any command an agent
 runs could add a hook to the settings there, and it would run on your machine, as

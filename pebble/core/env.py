@@ -53,11 +53,17 @@ _SAFE_PREFIXES: tuple[str, ...] = ("LC_", "XDG_")
 # Suffix matching avoids false positives on MONKEYTYPE, KEYBOARD_LAYOUT, etc.
 _SECRET_SUFFIXES: tuple[str, ...] = (
     "_KEY",
+    "_KEYS",
     "_SECRET",
+    "_SECRETS",
     "_TOKEN",
+    "_TOKENS",
     "_PASSWORD",
+    "_PASSWORDS",
     "_CREDENTIAL",
     "_CREDENTIALS",
+    "_DB_URL",
+    "_DB_LISTEN_URL",
 )
 
 # Exact names that are always scrubbed (even if they don't match patterns).
@@ -73,6 +79,7 @@ _EXPLICIT_SCRUB: frozenset[str] = frozenset(
         "AZURE_CLIENT_SECRET",
         "GCP_SERVICE_ACCOUNT_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
+        "PGPASSWORD",
         "DATABASE_URL",  # conventional name (Heroku, Railway, etc.) — kept for defence-in-depth
         "PEBBLE_DB_URL",
         # Tool-config env vars whose target files can directly load
@@ -100,6 +107,8 @@ _AGENT_LOGIN_VARS: tuple[str, ...] = (
     "OPENROUTER_API_KEY",
 )
 
+_URLS_FOR_COMMANDS = ("_PROXY", "_INDEX_URL", "GOPROXY", "_REGISTRY")
+
 # scheme://user:password@host
 _URL_WITH_PASSWORD = re.compile(r"://[^/?#\s@]*:[^/?#\s]+@")
 
@@ -107,9 +116,9 @@ _URL_WITH_PASSWORD = re.compile(r"://[^/?#\s@]*:[^/?#\s]+@")
 def _has_url_password(name: str, value: str) -> bool:
     """A URL with a password in it, e.g. a database URL under any name.
 
-    Proxy settings are left alone: commands cannot reach the network without.
+    Proxies and package indexes are left alone: commands need them as they are.
     """
-    return not name.upper().endswith("_PROXY") and bool(_URL_WITH_PASSWORD.search(value))
+    return not name.upper().endswith(_URLS_FOR_COMMANDS) and bool(_URL_WITH_PASSWORD.search(value))
 
 
 def _is_secret(name: str) -> bool:
@@ -118,6 +127,14 @@ def _is_secret(name: str) -> bool:
         return True
     upper = name.upper()
     return any(upper.endswith(sfx) for sfx in _SECRET_SUFFIXES)
+
+
+def has_secrets(env: dict[str, str]) -> bool:
+    """Whether *env* holds a secret with a value."""
+    return any(
+        value and not _is_safe(name) and (_is_secret(name) or _has_url_password(name, value))
+        for name, value in env.items()
+    )
 
 
 def _is_safe(name: str) -> bool:

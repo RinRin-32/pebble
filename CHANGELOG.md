@@ -33,7 +33,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   `/proc`. They still run as the same user as the server.
 - `compose.yaml` no longer puts the API key on the server's command line, where every
   process in the node could read it. **If you have your own compose file, remove
-  `--api-key` and start the server with `exec pebble-server`.**
+  `--api-key`, start the server with `exec pebble-server`, and copy the new health
+  check**: the old one shows every secret of the container to commands. The log,
+  `pebble-doctor` and the preflight warn about it.
+- Shells and logins in a node: `docker compose exec node-1 cleanenv -i …`, since
+  `docker compose exec` alone shows the container's secrets to commands.
+- Commands no longer get variables that hold a URL with a password in it, except
+  proxies and package indexes.
 - **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
   agents a folder of their own (`docs/coding-dispatch.md`, "Authentication").
   `pebble-doctor` and the preflight warn about it.

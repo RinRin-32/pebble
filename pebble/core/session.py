@@ -17689,7 +17689,7 @@ class ChatSession:
         # Refused here rather than at exec time so a URL carrying a token
         # never reaches a pending-approval item, which is persisted and
         # rendered.  git uses in-URL credentials directly and never consults
-        # the askpass helper, so such a URL bypasses the host check, the
+        # the git proxy, so such a URL bypasses the host check, the
         # https-only check and the username placeholder at once — and it
         # would be stored verbatim in repos.git_url, in the clear, beside the
         # encrypted column that exists to prevent exactly that.

@@ -12,7 +12,11 @@ services:
   #
   #     mkdir -p ~/.pebble-claude          # before the first start
   #     docker compose up -d
-  #     docker compose exec -it node-1 claude     # then /login, once
+  #     docker compose exec -it node-1 cleanenv -i HOME=/home/turnstone \
+  #         TERM=$TERM PATH=/usr/local/bin:/usr/bin:/bin claude    # then /login, once
+  #
+  # (cleanenv: `docker exec` hands the container's secrets to what it starts,
+  # where agents' commands can read them.)
   #
   # Do NOT mount your own ~/.claude or ~/.claude.json.  Any command an agent
   # runs could add a hook to the settings there, and it would run on your
