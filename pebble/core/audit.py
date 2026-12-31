@@ -14,7 +14,7 @@ Action-name conventions (non-exhaustive — grep
                         ``coordinator.restricted``).
 
     device.*            steps on a person's own device
-                        (``device.act`` / ``.refused``)
+                        (``device.act`` / ``.look`` / ``.refused``)
 
     route.*             multi-node routing proxy hops
                         (``route.workstream.create`` / ``.send`` /

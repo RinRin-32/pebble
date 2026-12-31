@@ -524,6 +524,43 @@ def test_a_device_gets_only_the_time_that_is_left(server: _Console) -> None:
     second.join(10)
 
 
+def test_a_grant_names_the_device(server: _Console) -> None:
+    mac = _Mac(server)
+    server.storage.grants[("ws-ann", "c1", step_hash("another Mac", "click", CLICK))] = "ann"
+    with pytest.raises(DeviceError, match="nobody approved"):
+        _click()
+    assert not mac.requests()
+
+
+def test_looking_is_written_down(server: _Console) -> None:
+    _Mac(server)
+    _observe()
+    who, what, detail = server.storage.audit[0]
+    assert (who, what, detail["app"]) == ("ann", "device.look", "com.apple.Calculator")
+
+
+def test_one_chat_cannot_call_off_anothers_request(server: _Console) -> None:
+    server.storage.chats["ws-2"] = {"user_id": "ann"}
+    mac, first = _busy_mac(server)
+    request_id = mac.requests()[0]["id"]
+    _internal(server, op="cancel", ws_id="ws-2", request_id=request_id)
+    time.sleep(0.1)
+    assert first.is_alive() and not any(m["type"] == "cancel" for m in mac.seen)
+    _internal(server, op="cancel", request_id=request_id)
+    first.join(5)
+    assert {"type": "cancel", "id": request_id} in mac.seen
+
+
+def test_a_request_id_runs_only_once_at_a_time(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    body = {"device_id": _device_id(), "action": "observe", "params": {}, "timeout_ms": 1000}
+    answer = _internal(server, **body, request_id=mac.requests()[0]["id"]).json()
+    assert answer["error"]["message"] == "this request is already running"
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    first.join(5)
+    assert len(mac.requests()) == 1
+
+
 def test_a_silent_device_is_given_up_and_told(server: _Console) -> None:
     mac = _Mac(server, lambda r: None)
     body = {"device_id": _device_id(), "action": "observe", "params": {}}
@@ -612,6 +649,14 @@ def test_the_real_console_has_the_routes(storage: Any) -> None:
     assert client.post("/v1/api/_internal/devices", json={}).status_code == 401
     mine = {"Authorization": f"Bearer {_token()}"}
     assert client.get("/v1/api/devices", headers=mine).json() == {"devices": []}
+    storage.create_user("ann", "ann", "Ann", "x")
+    storage.create_role("r", "r", "R", "read,write", False)
+    storage.assign_role("ann", "r", "test")
+    cookie = {"Cookie": f"{AUTH_COOKIE_CONSOLE}={_token()}"}
+    with client.websocket_connect("/v1/api/devices/connect", headers=cookie) as sock:
+        sock.send_json(HELLO)
+        assert sock.receive_json() == {"type": "welcome", "protocol": 1}
+        assert [d["name"] for d in client.get("/v1/api/devices", headers=mine).json()["devices"]]
 
 
 def test_a_grant_is_good_once_and_not_for_long(storage: Any) -> None:
