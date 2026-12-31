@@ -91,6 +91,28 @@ say({ type: "held", on: false, ready: false });
 pane.resolveApproval(true, false, "", true, "c1");
 eq(doc.activeElement, box, "after the hand back it moves again");
 """,
+    "a takeover that ends by itself": """
+for (const [n, end] of [{ type: "held", on: false, ready: false }, { type: "closed" }].entries()) {
+  const { view, say, field } = browser();
+  field.focus();
+  say(end);
+  eq(doc.activeElement, view.root, "stays in the live view");
+  await card("c" + n);
+  now += 5000;
+  for (const key of ["x", "y", "Enter"]) press(key);
+  eq(answers.length, 0, "nothing approved");
+  eq(doc.activeElement, view.root, "also when a card arrives");
+  pane.resolveApproval(false, false, "", true, "c" + n);
+  answers.length = 0;
+}
+""",
+    "a takeover that ends while the person is elsewhere": """
+const { say, field } = browser();
+field.focus();
+box.focus();
+say({ type: "held", on: false, ready: false });
+eq(doc.activeElement, box, "is no reason to move");
+""",
     "about to take over": """
 const { view } = browser(false);
 view.takeBtn.focus();

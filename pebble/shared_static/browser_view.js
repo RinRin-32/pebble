@@ -358,7 +358,10 @@ export class BrowserView {
       size: () => this.feed && this.feed.size,
       send,
       leave: () => this.takeBtn.focus(),
+      // Who still types must not end up in an approval card.
+      ended: () => this.root.focus({ preventScroll: true }),
     });
+    this.root.tabIndex = -1;
     this.input.field.hidden = true;
     this.root.insertBefore(this.input.field, this.stage);
   }
