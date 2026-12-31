@@ -16,6 +16,7 @@ Browsers allow the microphone only over HTTPS or on `localhost`.
 - Talk normally; it answers after a short silence.
 - Talk over a reply, or tap the circle, to interrupt it. Very short sounds, such as a cough, only pause it.
 - What you say while it is working silently is sent when that turn ends.
+- The camera button lets the model see. While it is on, each thing you say goes with a short video: one picture a second, from 3 seconds before you began to speak until you finished, at most 8. Nothing is sent while you are silent, and the camera is off until you turn it on.
 - **Show chat** shrinks voice mode to a bar. This happens by itself when a tool needs your approval.
 - Escape or the X button ends it.
 
@@ -36,15 +37,16 @@ One WebSocket, `/v1/api/workstreams/{ws_id}/voice` on the node, relayed by the c
 | Direction | Message | Meaning |
 |---|---|---|
 | up | binary | one recorded utterance (WAV) |
+| up | binary (JPEG) | camera pictures, sent just before the recording they go with |
 | up | `interrupt` | stop speaking this reply |
-| down | `ready` | connected; carries `sample_rate` |
-| down | `heard` | the recording's `attachment_id`, ready to send |
+| down | `ready` | connected; carries `sample_rate`, and `video` when the model can watch |
+| down | `heard` | the staged `attachments` (the recording, and a camera clip), ready to send |
 | down | `caption`, then binary | a sentence and its audio (mono s16le) |
 | down | `state`, `approval` | what the session is doing |
 | down | `stopped` | audio after this belongs to a new reply |
 | down | `no_voice`, `error` | a language without a voice, or a failure (`fatal` ends it) |
 
-The browser sends the recording through the ordinary `/send` route, as an attachment with no text: any label beside it makes some models answer in the label's language too. The recordings stay in the history, and the latest 8 are sent again with each turn, so the model server must allow that many (vLLM: `--limit-mm-per-prompt '{"audio":8}'`). A model that cannot hear sees only a note in their place, unless a speech-to-text role is set.
+The browser sends the recording through the ordinary `/send` route, as an attachment with no text: any label beside it makes some models answer in the label's language too. The recordings stay in the history, and the latest 8 are sent again with each turn, so the model server must allow that many (vLLM: `--limit-mm-per-prompt '{"audio":8}'`). Camera pictures become one MP4 attachment (made by `ffmpeg`), offered when the model has the `supports_video_input` capability. Only the latest clip is sent again; earlier ones become a short note. A model that cannot hear sees only a note in their place, unless a speech-to-text role is set.
 
 The session's system prompt gains a voice section while voice mode is open. It asks for short spoken replies that begin with a language tag, `[[lang:ja]]`, repeated where the language changes. The tag picks the voice and is hidden from the chat. Because the system prompt changes, the first reply after opening or closing voice mode re-reads the conversation.
 

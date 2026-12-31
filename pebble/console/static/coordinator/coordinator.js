@@ -902,7 +902,7 @@ function createCoordinatorPane(root, wsId, opts) {
       name.className = "msg-user-attach-name";
       name.textContent =
         (a && a.filename) ||
-        (kind === "image" ? "image" : kind === "audio" ? "audio" : "document");
+        (["image", "audio", "video"].includes(kind) ? kind : "document");
       pill.appendChild(name);
       // Inline preview (image/pdf thumbnail, audio player) — the same affordance
       // the interactive pane renders, shared via the buildAttachmentPreview

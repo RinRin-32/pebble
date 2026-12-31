@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import io
 import queue
+import shutil
 import threading
 import time
 import wave
@@ -19,7 +20,7 @@ from starlette.routing import WebSocketRoute
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pebble.core import audio
+from pebble.core import audio, video
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -306,7 +307,12 @@ def node(tmp_db: Any) -> Iterator[Any]:
         config_store=SimpleNamespace(get=settings.get),
     )
     yield SimpleNamespace(
-        http=TestClient(app), ui=ui, session=session, client=client, settings=settings
+        registry=registry,
+        http=TestClient(app),
+        ui=ui,
+        session=session,
+        client=client,
+        settings=settings,
     )
 
 
@@ -332,14 +338,15 @@ def _wav() -> bytes:
 def test_socket_stages_the_recording_and_speaks(node: Any) -> None:
     headers = {"Authorization": f"Bearer {_bearer()}"}
     with node.http.websocket_connect(_PATH, headers=headers) as sock:
-        assert sock.receive_json() == {"type": "ready", "sample_rate": 24000}
+        assert sock.receive_json() == {"type": "ready", "sample_rate": 24000, "video": False}
         assert node.session.voice_connections == 1
         sock.send_bytes(b"RIFF")
         assert sock.receive_json()["type"] == "error"
         sock.send_bytes(_wav())
         heard = sock.receive_json()
         assert heard["type"] == "heard"
-        staged = get_attachment_buffer().get(heard["attachment_id"], ws_id="ws-A", user_id="u1")
+        [sent] = heard["attachments"]
+        staged = get_attachment_buffer().get(sent["attachment_id"], ws_id="ws-A", user_id="u1")
         assert staged is not None and (staged.kind, staged.content) == ("audio", _wav())
         node.client.audio.transcriptions.create.assert_not_called()
         node.ui.say(type="content", text="[[lang:en]]Hi! ")
@@ -384,6 +391,57 @@ def test_socket_explains_missing_roles(node: Any) -> None:
         message = sock.receive_json()
     assert message["fatal"] is True
     assert "Roles" in message["message"]
+
+
+@pytest.fixture(scope="module")
+def jpeg() -> bytes:
+    out = io.BytesIO()
+    pytest.importorskip("PIL.Image").new("RGB", (322, 181), "red").save(out, "JPEG")
+    return out.getvalue()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available")
+def test_camera_frames_become_a_clip_beside_the_recording(node: Any, jpeg: bytes) -> None:
+    caps = node.registry.get_config("voice").capabilities
+    caps["supports_video_input"] = True
+    with node.http.websocket_connect(
+        _PATH, headers={"Authorization": f"Bearer {_bearer()}"}
+    ) as sock:
+        assert sock.receive_json()["video"] is True
+        for _ in range(3):
+            sock.send_bytes(jpeg)
+        sock.send_bytes(_wav())
+        clip, voice = sock.receive_json()["attachments"]
+        # The frames belonged to that recording only.
+        sock.send_bytes(_wav())
+        assert [a["kind"] for a in sock.receive_json()["attachments"]] == ["audio"]
+    assert (clip["kind"], voice["kind"]) == ("video", "audio")
+    staged = get_attachment_buffer().get(clip["attachment_id"], ws_id="ws-A", user_id="u1")
+    assert staged is not None and staged.content[4:8] == b"ftyp"
+
+
+def test_camera_is_not_offered_or_used_without_a_model_that_sees(node: Any, jpeg: bytes) -> None:
+    with node.http.websocket_connect(
+        _PATH, headers={"Authorization": f"Bearer {_bearer()}"}
+    ) as sock:
+        assert sock.receive_json()["video"] is False
+        sock.send_bytes(jpeg)
+        sock.send_bytes(_wav())
+        assert [a["kind"] for a in sock.receive_json()["attachments"]] == ["audio"]
+
+
+def test_a_clip_that_fails_does_not_lose_what_was_said(
+    node: Any, jpeg: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node.registry.get_config("voice").capabilities["supports_video_input"] = True
+    monkeypatch.setattr(video, "clip_from_jpegs", MagicMock(side_effect=video.ClipError("no")))
+    with node.http.websocket_connect(
+        _PATH, headers={"Authorization": f"Bearer {_bearer()}"}
+    ) as sock:
+        sock.receive_json()
+        sock.send_bytes(jpeg)
+        sock.send_bytes(_wav())
+        assert [a["kind"] for a in sock.receive_json()["attachments"]] == ["audio"]
 
 
 def test_socket_refuses_a_model_that_cannot_hear(node: Any) -> None:

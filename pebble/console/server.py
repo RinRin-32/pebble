@@ -3230,6 +3230,8 @@ _PROXY_PASS_HEADERS = (
     "x-content-type-options",
     "content-disposition",
     "cache-control",
+    "accept-ranges",
+    "content-range",
 )
 
 
@@ -3318,8 +3320,11 @@ async def _proxy_get(request: Request, server_url: str, path: str) -> Response:
     target = f"{server_url}/{path}"
     if request.url.query:
         target += f"?{request.url.query}"
+    headers = _proxy_auth_headers(request)
+    if "range" in request.headers:
+        headers["Range"] = request.headers["range"]
     try:
-        resp = await client.get(target, headers=_proxy_auth_headers(request))
+        resp = await client.get(target, headers=headers)
         return Response(
             content=resp.content,
             status_code=resp.status_code,

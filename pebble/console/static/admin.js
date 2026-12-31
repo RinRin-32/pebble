@@ -6406,6 +6406,7 @@ const _MODEL_CAP_KEYS = [
   "supports_transcription",
   "supports_speech_synthesis",
   "supports_audio_input",
+  "supports_video_input",
   "supports_rerank",
 ];
 const _MODEL_CAP_DEFAULTS = {
@@ -6420,6 +6421,7 @@ const _MODEL_CAP_DEFAULTS = {
   supports_transcription: false,
   supports_speech_synthesis: false,
   supports_audio_input: false,
+  supports_video_input: false,
   supports_rerank: false,
 };
 let _modelCapsBaseline = {}; // known-model table values (display + delta base)

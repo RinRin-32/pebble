@@ -382,6 +382,8 @@ _IMAGE_EXTENSIONS: frozenset[str] = frozenset(
 _IMAGE_SIZE_CAP = _ATTACH_IMAGE_SIZE_CAP
 # Recordings one request carries to a model that hears audio.
 _MAX_RECORDINGS_SENT = 8
+# Camera clips are large, so only what the camera sees now is sent.
+_MAX_CLIPS_SENT = 1
 
 
 def _prefix_sender_label(content: Any, sender: str, nonce: str) -> Any:
@@ -1712,7 +1714,8 @@ class ChatSession:
         # (attachment_id, caps-signature) to avoid re-fetching + re-rasterizing +
         # re-base64'ing the same blob once per round-trip.
         self._wire_part_cache: (
-            dict[tuple[str, tuple[bool, bool, bool]], dict[str, Any] | list[dict[str, Any]]] | None
+            dict[tuple[str, tuple[bool, bool, bool, bool]], dict[str, Any] | list[dict[str, Any]]]
+            | None
         ) = None
         self._ws_id = ws_id or uuid.uuid4().hex
         # Project attachment + access, resolved ONCE here (mid-session attach or
@@ -4312,7 +4315,12 @@ class ChatSession:
         # None outside a send; the wire resolver runs only during a send.  A None
         # cache disables memoization (the original behavior).
         cache = self._wire_part_cache
-        caps_sig = (caps.supports_pdf, caps.supports_vision, caps.supports_audio_input)
+        caps_sig = (
+            caps.supports_pdf,
+            caps.supports_vision,
+            caps.supports_audio_input,
+            caps.supports_video_input,
+        )
         out: dict[str, Any] = {}
         missing: list[str] = []
         for att_id in ids:
@@ -4331,13 +4339,17 @@ class ChatSession:
                         cache[(aid, caps_sig)] = part
         # A spoken chat resends its recordings every turn, and servers limit how
         # many a request may hold.  The replies still carry the older ones.
-        recordings = [
-            i
-            for i in dict.fromkeys(ids)
-            if isinstance(out.get(i), dict) and out[i].get("type") == "input_audio"
-        ]
-        for att_id in recordings[:-_MAX_RECORDINGS_SENT]:
-            out[att_id] = {"type": "text", "text": "[earlier voice message]"}
+        for part_type, keep, note in (
+            ("input_audio", _MAX_RECORDINGS_SENT, "[earlier voice message]"),
+            ("video_url", _MAX_CLIPS_SENT, "[earlier camera video]"),
+        ):
+            sent = [
+                i
+                for i in dict.fromkeys(ids)
+                if isinstance(out.get(i), dict) and out[i].get("type") == part_type
+            ]
+            for att_id in sent[:-keep]:
+                out[att_id] = {"type": "text", "text": note}
         return out
 
     def _wire_content_part(
@@ -4370,6 +4382,8 @@ class ChatSession:
             # Image is intentionally left ungated here (pre-existing behavior).
         if kind == "audio" and not caps.supports_audio_input:
             return self._audio_fallback_part(att)
+        if kind == "video" and not caps.supports_video_input:
+            return {"type": "text", "text": "[camera video: this model cannot watch video]"}
         return attachment_to_content_part(att)
 
     def _pdf_rasterize_fallback_parts(
@@ -5853,6 +5867,8 @@ class ChatSession:
                     parts.append({"type": "pdf", "attachment_id": att.attachment_id})
                 elif att.is_audio:
                     parts.append({"type": "audio", "attachment_id": att.attachment_id})
+                elif att.is_video:
+                    parts.append({"type": "video", "attachment_id": att.attachment_id})
                 else:
                     log.warning(
                         "attachment id=%s has unknown kind=%r; injecting placeholder",
@@ -7528,7 +7544,7 @@ class ChatSession:
                     sz = int(e.get("size_bytes") or 0)
                     if k == "text":
                         doc_chars += sz
-                    elif k in ("pdf", "audio"):
+                    elif k in ("pdf", "audio", "video"):
                         # By-reference media materializes to a much smaller form
                         # whose exact size isn't known here; charge a bounded
                         # estimate so the turn is neither budgeted as ~zero

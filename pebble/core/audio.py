@@ -181,6 +181,12 @@ def hears_audio(cfg: Any) -> bool:
     return bool(caps.get("supports_audio_input")) and _provider_carries_audio(cfg)
 
 
+def sees_video(cfg: Any) -> bool:
+    """Whether a model takes video clips in chat."""
+    caps = getattr(cfg, "capabilities", None) or {}
+    return bool(caps.get("supports_video_input")) and _provider_carries_audio(cfg)
+
+
 def resolve_role_alias(*, config_store: Any | None, registry: Any | None, role: str) -> str | None:
     """Return the configured, capability-eligible alias for *role*, or ``None``.
 

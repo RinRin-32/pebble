@@ -144,6 +144,32 @@ class TestMultipartBuild:
         assert [c == [older] for c in sent] == [True] * 2 + [False] * 8
         assert all(len(c) == 1 and c[0]["type"] == "input_audio" for c in sent[2:])
 
+    def test_only_the_latest_camera_clip_is_sent(self, tmp_db, mock_openai_client):
+        s = _make_session(mock_openai_client)
+        for i in range(2):
+            _run_send(
+                s,
+                "",
+                attachments=[Attachment(f"v{i}", "camera.mp4", "video/mp4", "video", b"%d" % i)],
+            )
+
+        def sent(caps):
+            return [
+                m["content"][0]
+                for m in materialize_attachments(
+                    dicts_from_turns(s.messages), lambda ids: s._resolve_attachments(ids, caps)
+                )
+                if m["role"] == "user"
+            ]
+
+        older, latest = sent(ModelCapabilities(supports_video_input=True))
+        assert older == {"type": "text", "text": "[earlier camera video]"}
+        assert latest == {
+            "type": "video_url",
+            "video_url": {"url": "data:video/mp4;base64,MQ=="},
+        }
+        assert all("cannot watch" in p["text"] for p in sent(ModelCapabilities()))
+
     def test_mixed_attachments_order_preserved(self, tmp_db, mock_openai_client):
         s = _make_session(mock_openai_client)
         atts = [

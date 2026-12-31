@@ -31,6 +31,15 @@ def _run(tmp_path: Path, script: str) -> Any:
     return json.loads(result.stdout)
 
 
+def test_frames_that_go_with_an_utterance(tmp_path: Path) -> None:
+    script = """
+const kept = [1000, 2000, 3000, 4000, 5000, 6000].map((at) => ({ at }));
+console.log(JSON.stringify(v.framesFor(kept, 6000).map((f) => f.at)));
+"""
+    # From a little before the first word, so "what is this?" has its subject.
+    assert _run(tmp_path, script) == [3000, 4000, 5000, 6000]
+
+
 # [loudness, milliseconds] runs through the detector -> the events it raised.
 _DETECT = """
 const d = new v.SpeechDetector();

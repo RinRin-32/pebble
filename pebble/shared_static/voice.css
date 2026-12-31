@@ -22,6 +22,7 @@
 }
 .voice-chat {
   align-self: flex-end;
+  white-space: nowrap;
   min-height: 40px;
   padding: 0 14px;
   border: 1px solid var(--border-strong);
@@ -99,6 +100,7 @@
   gap: 28px;
 }
 .voice-mute,
+.voice-camera,
 .voice-end {
   display: inline-flex;
   align-items: center;
@@ -110,12 +112,15 @@
   background: var(--bg-highlight);
   color: var(--fg-bright);
 }
-.voice-mute .icon-mic,
+.voice .icon-mic,
+.icon-camera,
+.icon-flip,
 .voice-x {
   width: 22px;
   height: 22px;
 }
-.voice-mute[aria-pressed="true"] {
+.voice-mute[aria-pressed="true"],
+.voice-camera[aria-pressed="true"] {
   background: var(--fg-bright);
   color: var(--bg);
 }
@@ -126,6 +131,56 @@
     center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E")
     center / contain no-repeat;
+}
+.icon-camera,
+.icon-flip {
+  display: inline-block;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='2'/%3E%3Cpath d='M15 11l7-4v10l-7-4z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='2'/%3E%3Cpath d='M15 11l7-4v10l-7-4z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.icon-flip {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11a9 9 0 0 1 15-5l3 3M21 4v5h-5M21 13a9 9 0 0 1-15 5l-3-3M3 20v-5h5'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11a9 9 0 0 1 15-5l3 3M21 4v5h-5M21 13a9 9 0 0 1-15 5l-3-3M3 20v-5h5'/%3E%3C/svg%3E");
+}
+.voice [hidden] {
+  display: none;
+}
+.voice-seen {
+  position: relative;
+  flex: 3;
+  min-height: 0;
+  max-width: 100%;
+}
+.voice-seen video {
+  display: block;
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 20px;
+}
+.voice-mirror {
+  transform: scaleX(-1);
+}
+.voice-flip {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+.voice--camera .voice-orb {
+  width: 64px;
+  margin: 0;
 }
 .voice--docked {
   inset: auto 0 0;
@@ -138,6 +193,14 @@
   width: 36px;
   margin: 0;
 }
+.voice--docked .voice-seen {
+  flex: none;
+  height: 44px;
+}
+.voice--docked .voice-seen video {
+  border-radius: 8px;
+}
+.voice--docked .voice-flip,
 .voice--docked .voice-words {
   display: none;
 }
@@ -154,6 +217,7 @@
   gap: 8px;
 }
 .voice--docked .voice-mute,
+.voice--docked .voice-camera,
 .voice--docked .voice-end {
   width: 44px;
   height: 44px;

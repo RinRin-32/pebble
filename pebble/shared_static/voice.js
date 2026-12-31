@@ -13,6 +13,11 @@ const MIN_SPEECH_MS = 240;
 const MAX_UTTERANCE_MS = 60000;
 const MIN_BUFFER = 4800; // samples joined into one scheduled buffer (0.2 s)
 const RECONNECT_TRIES = 4;
+// The camera: one picture a second, the rate the model watches video at.
+const FRAME_MS = 1000;
+const FRAME_SIDE = 640;
+const MAX_FRAMES = 8;
+const FRAMES_BEFORE_MS = 3000; // "what is this?" comes after showing it
 
 // Decides from loudness alone when someone starts and stops talking.  It
 // follows the room's noise floor, and asks for louder, longer sound while the
@@ -88,6 +93,11 @@ export function encodeWav(blocks, rate) {
     }
   }
   return view.buffer;
+}
+
+// The kept frames that go with something said since `startedAt`.
+export function framesFor(kept, startedAt) {
+  return kept.filter((f) => f.at >= startedAt - FRAMES_BEFORE_MS);
 }
 
 // Plays s16le chunks back to back.
@@ -227,13 +237,38 @@ function buildView() {
   const mute = button("voice-mute", "Turn the microphone off");
   mute.setAttribute("aria-pressed", "false");
   mute.append(icon("icon-mic"));
+  const camera = button("voice-camera", "Turn the camera on");
+  camera.setAttribute("aria-pressed", "false");
+  camera.hidden = true; // until the server says the model can watch
+  camera.append(icon("icon-camera"));
+  const flip = button("voice-flip", "Switch camera");
+  flip.append(icon("icon-flip"));
+  const picture = document.createElement("video");
+  picture.muted = picture.playsInline = picture.autoplay = true;
+  picture.setAttribute("aria-label", "Your camera");
+  const seen = document.createElement("div");
+  seen.className = "voice-seen";
+  seen.hidden = true;
+  seen.append(picture, flip);
   const end = button("voice-end", "End voice mode");
   end.append(icon("voice-x"));
   const bar = document.createElement("div");
   bar.className = "voice-bar";
-  bar.append(mute, end);
-  root.append(chat, orb, status, words, bar);
-  return { root, chat, orb, status, caption, mute, end };
+  bar.append(mute, camera, end);
+  root.append(chat, seen, orb, status, words, bar);
+  return {
+    root,
+    chat,
+    orb,
+    status,
+    caption,
+    mute,
+    camera,
+    flip,
+    picture,
+    seen,
+    end,
+  };
 }
 
 function micError(err) {
@@ -243,7 +278,14 @@ function micError(err) {
   return "The microphone could not be opened.";
 }
 
-// opts.session: { url, onSay(text), onInterrupt() }, or a promise of one when
+function cameraError(err) {
+  if (err && err.name === "NotAllowedError")
+    return "Allow the camera for this site, then try again.";
+  if (err && err.name === "NotFoundError") return "No camera was found.";
+  return "The camera could not be opened.";
+}
+
+// opts.session: { url, onSay(attachments), onInterrupt() }, or a promise of one when
 // the session is still being created (sound has to start inside the click).
 // opts.onClose()
 export function openVoiceMode(opts) {
@@ -270,9 +312,15 @@ export function openVoiceMode(opts) {
   let sessionState = "idle";
   let approval = false;
   let sending = 0; // recordings on their way to the server
-  let unsent = []; // attachment ids waiting for the turn to end
+  let unsent = []; // attachments waiting for the turn to end
   let silent = null; // a language the speech server has no voice for
   let recording = null; // blocks of the utterance being spoken
+  let recordingFrom = 0;
+  let camera = null; // the camera's MediaStream while it is on
+  let cameraAsked = 0; // the latest request to open it
+  let facing = "environment"; // phones: what is in front of you, first
+  let frameTimer = 0;
+  let kept = []; // { at, blob }, the last pictures
   let preRoll = [];
   let micLevel = 0;
   let frame = 0;
@@ -302,6 +350,7 @@ export function openVoiceMode(opts) {
     failed = true;
     ready = false;
     stopMic();
+    stopCamera();
     player.stop();
     view.status.textContent = message || STATUS.failed;
     refresh();
@@ -389,6 +438,86 @@ export function openVoiceMode(opts) {
     recording = null;
   }
 
+  // -- camera ----------------------------------------------------------------
+
+  function stopCamera() {
+    cameraAsked += 1;
+    clearInterval(frameTimer);
+    if (camera) camera.getTracks().forEach((t) => t.stop());
+    camera = null;
+    kept = [];
+    view.picture.srcObject = null;
+    syncCamera();
+  }
+
+  function syncCamera() {
+    const on = !!camera;
+    view.seen.hidden = !on;
+    view.root.classList.toggle("voice--camera", on);
+    view.camera.setAttribute("aria-pressed", String(on));
+    const label = on ? "Turn the camera off" : "Turn the camera on";
+    view.camera.setAttribute("aria-label", label);
+    view.camera.title = label;
+  }
+
+  async function startCamera() {
+    stopCamera();
+    const asked = cameraAsked;
+    let got;
+    try {
+      got = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing, width: { ideal: 1280 } },
+      });
+    } catch (err) {
+      if (!closed && asked === cameraAsked)
+        view.caption.textContent = cameraError(err);
+      return;
+    }
+    if (closed || failed || asked !== cameraAsked) {
+      got.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    camera = got;
+    // Unplugged, or taken back in the browser's own controls.
+    got.getVideoTracks()[0].onended = () => camera === got && stopCamera();
+    const user = got.getVideoTracks()[0].getSettings().facingMode;
+    view.picture.classList.toggle("voice-mirror", user !== "environment");
+    view.picture.srcObject = got;
+    view.picture.onloadeddata = keepFrame;
+    view.picture.play().catch(() => {});
+    frameTimer = setInterval(keepFrame, FRAME_MS);
+    syncCamera();
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    view.flip.hidden =
+      devices.filter((d) => d.kind === "videoinput").length < 2;
+  }
+
+  function keepFrame() {
+    const { videoWidth: w, videoHeight: h } = view.picture;
+    if (!w || document.hidden) return;
+    const source = camera;
+    const at = performance.now();
+    const scale = Math.min(1, FRAME_SIDE / Math.max(w, h));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(w * scale);
+    canvas.height = Math.round(h * scale);
+    canvas
+      .getContext("2d")
+      .drawImage(view.picture, 0, 0, canvas.width, canvas.height);
+    const shape = canvas.width + "x" + canvas.height;
+    canvas.toBlob(
+      (blob) => {
+        if (!blob || camera !== source) return;
+        // Turning the phone changes the shape, and one clip has one shape.
+        kept = kept.filter((f) => f.shape === shape);
+        kept.push({ at, blob, shape });
+        if (kept.length > MAX_FRAMES) kept.shift();
+      },
+      "image/jpeg",
+      0.75,
+    );
+  }
+
   function onBlock(block) {
     if (closed || failed || !ready || muted) return;
     micLevel = rmsOf(block);
@@ -400,6 +529,7 @@ export function openVoiceMode(opts) {
     }
     if (event === "start") {
       recording = preRoll;
+      recordingFrom = performance.now();
       preRoll = [];
       // Only paused: the reply is dropped once this turns out to be words.
       playCtx.suspend();
@@ -408,6 +538,7 @@ export function openVoiceMode(opts) {
       recording = null;
       if (event === "end" && socket && socket.readyState === 1) {
         sending += 1;
+        for (const f of framesFor(kept, recordingFrom)) socket.send(f.blob);
         socket.send(encodeWav(blocks, MIC_RATE));
       } else playCtx.resume();
     }
@@ -437,9 +568,10 @@ export function openVoiceMode(opts) {
       ready = true;
       tries = 0;
       player.rate = msg.sample_rate;
+      view.camera.hidden = !msg.video;
     } else if (msg.type === "heard") {
       sending = Math.max(0, sending - 1);
-      unsent.push(msg.attachment_id);
+      unsent.push(...msg.attachments);
       // Talking over a reply replaces it; during silent work it waits.
       if (player.playing) interrupt();
       playCtx.resume();
@@ -530,6 +662,7 @@ export function openVoiceMode(opts) {
     document.removeEventListener("visibilitychange", onVisible);
     document.removeEventListener("keydown", onKey);
     stopMic();
+    stopCamera();
     player.stop();
     if (socket) socket.close();
     micCtx.close();
@@ -556,6 +689,13 @@ export function openVoiceMode(opts) {
     if (stream) stream.getAudioTracks().forEach((t) => (t.enabled = !muted));
     view.mute.setAttribute("aria-pressed", String(muted));
     refresh();
+  });
+  view.camera.addEventListener("click", () =>
+    camera ? stopCamera() : startCamera(),
+  );
+  view.flip.addEventListener("click", () => {
+    facing = facing === "user" ? "environment" : "user";
+    startCamera();
   });
   document.addEventListener("visibilitychange", onVisible);
   document.addEventListener("keydown", onKey);

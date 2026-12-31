@@ -48,7 +48,10 @@ Offer more detail instead of giving it all at once.
 something; those are shown on screen but not read out.
 - The user's messages are recordings of their voice. Listen, and answer what \
 they say; do not describe or transcribe the recording. If you cannot make it \
-out, ask them to repeat it."""
+out, ask them to repeat it.
+- When their camera is on, a recording comes with a short video of what it sees \
+at that moment. Look at it when what they say is about it; otherwise just \
+answer them."""
 
 _LANG_TAG = re.compile(r"\[\[lang:([A-Za-z]{2,3})(?:-[A-Za-z0-9]+)*\]\]")
 # A sentence end followed by space, a full-width one on its own, or a new line.

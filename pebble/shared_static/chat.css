@@ -131,6 +131,11 @@
   height: 44px;
   font-size: 22px;
 }
+.attach-preview-video {
+  max-width: min(240px, 100%);
+  max-height: 240px;
+  border-radius: 8px;
+}
 .msg-user-attach-pill .attach-preview-audio {
   height: 32px;
   max-width: min(280px, 100%);

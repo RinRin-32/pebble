@@ -1569,9 +1569,10 @@ async def text_to_speech(request: Request) -> Response:
 async def voice_socket(websocket: WebSocket) -> None:
     """WS /v1/api/workstreams/{ws_id}/voice — voice mode for a live session.
 
-    Browser to server: one binary message per recorded utterance, and
+    Browser to server: one binary message per recorded utterance (WAV), after
+    the camera frames that go with it (JPEG, oldest first), and
     ``{"type": "interrupt"}``.  Server to browser: ``ready``, ``heard`` (the
-    recording's attachment id, for the browser to send), ``caption``, ``state``,
+    staged attachments, for the browser to send), ``caption``, ``state``,
     ``approval``, ``no_voice``, ``stopped`` and ``error`` messages, and binary
     24 kHz mono s16le audio.
     """
@@ -1579,8 +1580,9 @@ async def voice_socket(websocket: WebSocket) -> None:
 
     from pebble.core import audio, voice
     from pebble.core.attachment_buffer import get_attachment_buffer
-    from pebble.core.attachments import classify_upload
+    from pebble.core.attachments import classify_upload, sniff_image_mime
     from pebble.core.auth import authenticate_websocket
+    from pebble.core.video import MAX_FRAME_BYTES, MAX_FRAMES, ClipError, clip_from_jpegs
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
@@ -1616,7 +1618,7 @@ async def voice_socket(websocket: WebSocket) -> None:
         await websocket.send_json({"type": "error", "message": problem, "fatal": True})
         await websocket.close(1011)
         return
-    assert session is not None
+    assert session is not None and registry is not None
 
     loop = asyncio.get_running_loop()
 
@@ -1629,16 +1631,34 @@ async def voice_socket(websocket: WebSocket) -> None:
     def _emit(message: dict[str, Any] | bytes) -> None:
         asyncio.run_coroutine_threadsafe(_send(message), loop).result(timeout=30)
 
+    def _stage(filename: str, mime: str, kind: str, content: bytes) -> dict[str, str]:
+        staged = get_attachment_buffer().stage(
+            ws_id=ws_id,
+            user_id=owner,
+            filename=filename,
+            mime_type=mime,
+            kind=kind,
+            content=content,
+        )
+        return {"attachment_id": staged.attachment_id, "kind": kind, "filename": filename}
+
+    video = audio.sees_video(registry.get_config(session.model_alias))
+    frames: collections.deque[bytes] = collections.deque(maxlen=MAX_FRAMES)
     session.voice_connections += 1
     speaker = voice.VoiceSpeaker(ui, speech.stream, _emit)
     try:
-        speaker.notify({"type": "ready", "sample_rate": voice.SAMPLE_RATE})
+        speaker.notify({"type": "ready", "sample_rate": voice.SAMPLE_RATE, "video": video})
         while True:
             message = await websocket.receive()
             if message["type"] == "websocket.disconnect":
                 break
             data = message.get("bytes")
-            if data:
+            if data and sniff_image_mime(data) == "image/jpeg":
+                if video and len(data) <= MAX_FRAME_BYTES:
+                    frames.append(data)
+            elif data:
+                seen = list(frames)
+                frames.clear()
                 if len(data) > voice.MAX_UTTERANCE_BYTES:
                     speaker.notify({"type": "error", "message": "That was too long"})
                     continue
@@ -1646,15 +1666,16 @@ async def voice_socket(websocket: WebSocket) -> None:
                 if kind != "audio" or not mime:
                     speaker.notify({"type": "error", "message": "That was not a recording"})
                     continue
-                staged = get_attachment_buffer().stage(
-                    ws_id=ws_id,
-                    user_id=owner,
-                    filename="voice.wav",
-                    mime_type=mime,
-                    kind=kind,
-                    content=data,
-                )
-                speaker.notify({"type": "heard", "attachment_id": staged.attachment_id})
+                heard = []
+                if seen:
+                    # Without the picture, what was said is still worth answering.
+                    try:
+                        clip = await asyncio.to_thread(clip_from_jpegs, seen)
+                        heard.append(_stage("camera.mp4", "video/mp4", "video", clip))
+                    except ClipError as exc:
+                        log.warning("voice.camera_clip_failed: %s", exc)
+                heard.append(_stage("voice.wav", mime, kind, data))
+                speaker.notify({"type": "heard", "attachments": heard})
             elif message.get("text"):
                 with contextlib.suppress(ValueError, AttributeError):
                     if json.loads(message["text"]).get("type") == "interrupt":
