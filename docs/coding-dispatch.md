@@ -217,6 +217,19 @@ server adds the token of the person who asked. Another command that finds this
 address can use it for the same repository until the run ends, but cannot learn the
 token. Other private repositories, private submodules included, are not available.
 
+Agents bring in newer commits with `git fetch origin` and `git merge origin/<branch>`.
+`git pull` writes the temporary address into the merge message; `publish_work` refuses to
+push such a message and says how to reword it.
+
+`publish_work` pushes one branch, the one named on the approval card, to the registered
+address, with git hooks off. It never pushes the default branch. If the token has expired,
+public repositories can still be read, and `bind_repo` says when it starts from an older copy.
+
+A chat keeps the repository it was bound to first. Binding another one is refused, since the
+files of the first would be pushed to the second; start a new chat for it. If a chat was
+recorded for the wrong one by an older version, `publish_work` and `dispatch_agent` refuse
+until it is bound to its first repository again.
+
 `gh` has no login. `publish_work` opens the pull request, in the registered
 repository; for a fork, that is the fork itself.
 

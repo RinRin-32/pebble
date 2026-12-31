@@ -4496,6 +4496,10 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[None, None]:
     # Dedicated executor for SSE queue polling so it doesn't compete
     # with the default asyncio executor (which caps at ~32 workers).
     app.state.sse_executor = ThreadPoolExecutor(max_workers=200, thread_name_prefix="sse")
+    # Before anybody can push from a worktree made by an older version.
+    from pebble.core.workspace import separate_all_mirrors
+
+    await asyncio.to_thread(separate_all_mirrors)
     # Start global event fan-out thread
     fanout = threading.Thread(
         target=_global_fanout_thread,
