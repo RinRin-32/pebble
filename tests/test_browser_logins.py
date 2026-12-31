@@ -378,8 +378,9 @@ def test_one_browser_that_cannot_be_closed_does_not_keep_the_others(
         seen.append(s)
         raise RuntimeError
 
-    async def end_strays() -> None:
-        cleaned.append("strays")
+    async def end_strays(suspects: set[int]) -> set[int]:
+        cleaned.append(f"strays {len(suspects)}")
+        return {*suspects, len(suspects)}
 
     cleaned: list[str] = []
     real = asyncio.sleep
@@ -397,7 +398,7 @@ def test_one_browser_that_cannot_be_closed_does_not_keep_the_others(
 
     with _within(10):
         box.client.portal.call(rounds)
-    assert cleaned[:2] == ["strays", "files"]
+    assert cleaned[:4] == ["strays 0", "files", "strays 1", "files"]
 
 
 def save_first(box: Any) -> None:
@@ -504,6 +505,7 @@ def test_a_new_browser_waits_until_the_old_one_is_gone(
 ) -> None:
     import asyncio
 
+    monkeypatch.setattr(server, "MAX_SESSIONS", 2)
     open_page(box)
     old = server.sessions["one"]
 
@@ -551,12 +553,11 @@ def test_which_browsers_are_strays(tmp_path: Path) -> None:
     process(32, 31, "gone", CHROMIUM, "--type=gpu", "--user-data-dir=/tmp/agent-browser-c")
     (tmp_path / "40").mkdir()  # ended meanwhile
     folder = files.Path("/tmp")
-    assert files.strays({"open"}, tmp_path) == {
-        20: folder / "agent-browser-b",
-        30: None,
-        31: folder / "agent-browser-c",
-        32: None,
-    }
+    gone = {30: None, 31: folder / "agent-browser-c", 32: None}
+    # One that is just starting looks like 20 for a moment.
+    assert files.strays({"open"}, set(), tmp_path) == (gone, {20})
+    again = {**gone, 20: folder / "agent-browser-b"}
+    assert files.strays({"open"}, {11, 12, 20}, tmp_path) == (again, {20})
 
 
 def test_strays_are_ended_with_their_folder(
@@ -567,9 +568,17 @@ def test_strays_are_ended_with_their_folder(
     profile = tmp_path / "agent-browser-x"
     profile.mkdir()
     ended: list[int] = []
-    monkeypatch.setattr(server, "strays", lambda open_now: {7: profile, 8: None})
+    monkeypatch.setitem(server.sessions, "one", server.Session("one"))
+    asked: list[Any] = []
+
+    def strays(*args: Any) -> Any:
+        asked.append(args)
+        return {7: profile, 8: None}, {9}
+
+    monkeypatch.setattr(server, "strays", strays)
     monkeypatch.setattr(server.os, "kill", lambda pid, _signal: ended.append(pid))
-    asyncio.run(server.end_strays())
+    assert asyncio.run(server.end_strays({5})) == {9}
+    assert asked == [({"one"}, {5})]  # never one of an open session
     assert ended == [7, 8] and not profile.exists()
 
 

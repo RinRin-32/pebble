@@ -219,13 +219,20 @@ def folder(pid: int) -> Path:
     raise OSError("no browser")
 
 
-def strays(open_now: set[str], proc: Path = Path("/proc")) -> dict[int, Path | None]:
+def strays(
+    open_now: set[str], suspects: set[int], proc: Path = Path("/proc")
+) -> tuple[dict[int, Path | None], set[int]]:
     """Browsers without a session among *open_now*: process ids, with the folder.
 
     One that was still starting when its session was closed can outlive that.
     Whatever agent-browser starts for a session has its name in the environment.
+
+    Second, the suspects for the next time: a Chromium of an open session that
+    nothing drives.  A living one looks like that for a moment while it starts, so
+    it counts only if it was among the *suspects* already.
     """
     found: dict[int, Path | None] = {}
+    alone: set[int] = set()
     for p in proc.glob("[0-9]*"):
         with suppress(OSError, ValueError, IndexError):
             env = dict(v.partition("=")[::2] for v in _strings(p / "environ"))
@@ -235,10 +242,13 @@ def strays(open_now: set[str], proc: Path = Path("/proc")) -> dict[int, Path | N
             of = [a.split("=", 1)[1] for a in argv if a.startswith("--user-data-dir=")]
             chromium = of and "crashpad" not in argv[0] and "--type=" not in " ".join(argv)
             parent = int((p / "stat").read_text().rsplit(")", 1)[1].split()[1])
-            alone = chromium and parent == 1  # what drove it is gone
-            if alone or env.get("AGENT_BROWSER_SESSION") not in open_now:
-                found[int(p.name)] = Path(of[0]) if chromium else None
-    return found
+            pid = int(p.name)
+            if chromium and parent == 1:
+                alone.add(pid)
+            closed = env.get("AGENT_BROWSER_SESSION") not in open_now
+            if closed or (pid in alone and pid in suspects):
+                found[pid] = Path(of[0]) if chromium else None
+    return found, alone
 
 
 def _strings(file: Path) -> list[str]:

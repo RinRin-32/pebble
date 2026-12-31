@@ -292,10 +292,11 @@ async def delete_profile(folder: Path) -> None:
         await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
 
 
-async def end_strays() -> None:
-    """End browsers that belong to no open session."""
+async def end_strays(suspects: set[int]) -> set[int]:
+    """End browsers that belong to no open session.  Returns the next *suspects*."""
     # No waiting between looking and ending: a new session could take the name.
-    left = strays(set(sessions))
+    alone: set[int]
+    left, alone = strays(set(sessions), suspects)
     for pid in left:
         with contextlib.suppress(OSError):
             os.kill(pid, signal.SIGKILL)
@@ -304,6 +305,7 @@ async def end_strays() -> None:
     for profile in left.values():
         if profile is not None:
             await delete_profile(profile)
+    return alone
 
 
 def browser_pid(name: str) -> int:
@@ -1119,6 +1121,7 @@ async def watch(ws: WebSocket) -> None:
 
 
 async def reap() -> None:
+    suspects: set[int] = set()
     while True:
         await asyncio.sleep(30)
         for s in all_sessions():
@@ -1128,7 +1131,7 @@ async def reap() -> None:
             except Exception as e:
                 print(f"could not close a browser: {type(e).__name__}", flush=True)
         with contextlib.suppress(OSError):
-            await end_strays()
+            suspects = await end_strays(suspects)
         forget_unused({s.logins.profile for s in all_sessions() if s.logins})
 
 

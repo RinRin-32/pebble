@@ -1312,10 +1312,11 @@ eq(held({ private: true }), ["false", true], "the owner watches");
             """
 const { view, say, sent } = await using(false);
 const offer = view.offerEl;
-eq(offer.hidden, true, "nothing to offer");
+eq([offer.hidden, view.root.dataset.offer], [true, "false"], "nothing to offer");
 say({ type: "offer", sites: ["a.example", "b.example"] });
 const boxes = () => offer.children.filter((c) => c.tagName === "LABEL").map((l) => l.children[0]);
 eq([offer.hidden, boxes().map((b) => !!b.checked)], [false, [false, false]], "nothing is ticked");
+eq(view.root.dataset.offer, "true", "the styles make room for it");
 boxes()[1].checked = true; say({ type: "windows", count: 1 });
 eq(!!boxes()[1].checked, true, "ticks stay");
 offer.children.at(-2).click(); offer.children.at(-1).click();
