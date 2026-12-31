@@ -70,6 +70,10 @@ or touch, for a login or a captcha, and **Hand back** when done.
   refuses to work if it ever finds a Chromium without it. This needs user
   namespaces, which `seccomp.json` allows on top of Docker's default profile.
 - **Container.** No capabilities, read-only, not root.
+- **Windows.** `tab_switch` in `policy.json` is for the server alone, to bring an
+  open window to the front while a person uses the browser. Agents have no action
+  for it. Closing and listing windows is denied; opening one is part of
+  `navigate`, and the server never does it.
 - **Commands.** `policy.json` allows moving around, reading, clicking and
   typing. Running scripts, downloads, uploads, and cookies are denied.
 
