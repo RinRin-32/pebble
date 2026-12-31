@@ -30,6 +30,7 @@ class Chat:
     """A chat whose sub-agent calls tools; a card is answered with *answer*."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> None:
+        kwargs.setdefault("client_type", ClientType.WEB)
         self.session = make_session(user_id="ann", ws_id="ws-1", **kwargs)
         self.session.person_writing = "ann"
         self.storage = get_storage()
@@ -140,6 +141,8 @@ def test_a_search_asks_like_in_the_chat_and_reading_never(chat: Chat, tmp_path: 
     )
     assert chat.cards == ["what is in ~/.ssh/id_rsa"]
     assert chat.ran == ["tides in Osaka", str(file)]
+    read = chat.session._prepare_read_file("c", {"path": str(file)})
+    assert not chat.session._agent_call_asks(read)  # and takes no way through the gate
 
 
 def test_full_access_does_not_ask(chat: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,13 +163,14 @@ def test_it_is_refused_when_nobody_is_there(
     chat.mode("auto")
     told = chat.fetch(WITH_DATA, LINK)
     assert chat.ran == [LINK] and not chat.cards
-    assert "nobody is there" in told[0] and "without it" in told[0]
+    assert told[0].startswith("Not run: ") and "nobody is there" in told[0]
 
 
+@pytest.mark.parametrize("client", [ClientType.CHAT, ClientType.CLI])
 def test_somebody_on_discord_is_asked_but_not_for_a_watch(
-    tmp_db: Any, monkeypatch: pytest.MonkeyPatch
+    tmp_db: Any, monkeypatch: pytest.MonkeyPatch, client: ClientType
 ) -> None:
-    chat = Chat(monkeypatch, client_type=ClientType.CHAT)
+    chat = Chat(monkeypatch, client_type=client)
     chat.session.person_writing = ""  # never known there
     chat.fetch(WITH_DATA)
     assert chat.cards == [WITH_DATA]
