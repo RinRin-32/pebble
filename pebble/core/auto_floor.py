@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pebble
+from pebble.core.browser import carries_data
 
 # ---------------------------------------------------------------------------
 # Words in a call
@@ -99,6 +100,9 @@ def needs_person(item: dict[str, Any]) -> bool:
     if name in _ALWAYS:
         return True
     args = item.get("func_args")
+    address = args.get("url") if name == "browser" and isinstance(args, dict) else None
+    if address is not None and carries_data(str(address)):
+        return True
     if name in _ONLY_PATH and isinstance(args, dict):
         args = args.get("path")
     return any(_touches(s, command=name in _RUNS_COMMANDS) for s in _strings(args))

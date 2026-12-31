@@ -217,3 +217,71 @@ def test_an_agent_cannot_switch_windows(box: tuple[TestClient, _Fake], action: s
         assert client.post(f"/v1/one/{action}", json=body).status_code == 404
     assert not any(entry[1].startswith("tab") for entry in fake.log)
     assert action not in ACTIONS  # nor does the tool offer it
+
+
+@pytest.mark.parametrize(
+    ("line", "shown"),
+    [
+        ('- link "A" [ref=e1, url=https://a.example/x?y=[1]]', None),
+        ('- link "A" [ref=e1, url=https://a.example/] hint="menu"', None),
+        ('- link "A" [ref=e1, url=https://a.example/]: words', None),
+        ('- link "A" [ref=e1, url=javascript:pay(1, 2)]', '- link "A" [ref=e1]'),
+        ('- link "A" [ref=e1, url=mailto:a@b.example]', '- link "A" [ref=e1]'),
+        ('- link "A" [ref=e1, url=]', '- link "A" [ref=e1]'),
+        (f'- link "A" [ref=e1, url=https://a.example/{"x" * 300}]', '- link "A" [ref=e1]'),
+        ('- button "url=https://a.example/" [ref=e1]', None),
+    ],
+)
+def test_only_addresses_that_open_can_follow_are_listed(line: str, shown: str | None) -> None:
+    assert server.with_links(f"- main\n  {line}") == f"- main\n  {shown or line}"
+
+
+def test_links_are_asked_for(box: tuple[TestClient, _Fake]) -> None:
+    client, fake = box
+    _open(client)
+    assert ("one", "snapshot", "-c", "-i", "--urls") in fake.log
+
+
+def _personal(client: TestClient) -> Any:
+    return client.post("/v1/one/state", json={}).json()["personal"]
+
+
+@pytest.mark.parametrize(
+    ("action", "value", "after"),
+    [
+        ("click", None, False),
+        ("press", "Enter", False),
+        ("press", "a", True),
+        ("fill", "ann", True),
+    ],
+)
+def test_typing_makes_a_browser_personal_until_it_is_closed(
+    box: tuple[TestClient, _Fake], action: str, value: Any, after: bool
+) -> None:
+    client, _ = box
+    _open(client)
+    assert _personal(client) is False
+    body = {
+        "url": "https://a.example/",
+        "ref": "e1",
+        "expect": {"role": "button", "name": "Buy"},
+        "value": value,
+    }
+    assert client.post(f"/v1/one/{action}", json=body).status_code == 200
+    _open(client)
+    assert _personal(client) is after
+    client.post("/v1/one/close", json={})
+    _open(client)
+    assert _personal(client) is False
+
+
+def test_a_take_over_makes_it_personal(box: tuple[TestClient, _Fake]) -> None:
+    client, fake = box
+    _open(client)
+    server.sessions["one"].turn = 1
+    assert _personal(client) is True
+    # What was judged before that does not run any more.
+    body = {"url": "https://a.example/logout", "personal": False}
+    assert client.post("/v1/one/open", json=body).status_code == 409
+    assert fake.url == "https://a.example/"
+    assert client.post("/v1/one/open", json={**body, "personal": True}).status_code == 200

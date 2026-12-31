@@ -68,6 +68,7 @@ from pebble.core.browser import (
     describe_element,
     filter_elements,
     format_page,
+    redirected,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, drop_grants, step_hash
@@ -11343,13 +11344,16 @@ class ChatSession:
             screen_err, _ = _screen_tool_url(url, False)
             if screen_err:
                 return refuse(screen_err)
+            personal = client.personal()
             item.update(
                 header=f"\u2699 browser: open {approval_text.visible(url[:80])}",
                 preview=approval_text.typed(url),
                 exact=True,
                 needs_approval=True,
                 approval_label="browser",
-                body={"url": url},
+                body={"url": url, "personal": personal},
+                # Signed in, an address alone can do something ("/logout").
+                human_only=personal,
                 judge_args={"action": action, "url": url},
             )
         elif action == "scroll":
@@ -19541,7 +19545,10 @@ class ChatSession:
         else:
             if item["find"]:
                 page = filter_elements(page, item["find"])
-            output = self._truncate_output(format_page(page, action))
+            output = format_page(page, action)
+            if action == "open":
+                output = redirected(item["body"]["url"], page) + output
+            output = self._truncate_output(output)
         self._report_tool_result(call_id, "browser", output)
         return call_id, output
 

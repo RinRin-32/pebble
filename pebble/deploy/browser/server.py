@@ -66,6 +66,8 @@ _KEY = re.compile(r"((Control|Shift|Alt|Meta)\+){0,3}([A-Za-z0-9]|[A-Z][A-Za-z]{
 _FIELD = re.compile(
     r"(\s*- (?:textbox|searchbox|combobox|spinbutton)\b.*?\[[^\]]*ref=e\d+\]):.*", re.DOTALL
 )
+_LINK = re.compile(r"(ref=e\d+), url=(.*?)\](?=$|[ :])")
+MAX_LINK = 300
 _DIRECTIONS = {"up", "down", "left", "right"}
 ACTS = {"click", "fill", "select", "press"}
 IN_USE = (
@@ -97,6 +99,9 @@ class Session:
     # `unseen` until the agent has looked at what they left.
     turn: int = 0
     unseen: bool = False
+    # Somebody typed into a page, so it may be signed in: from now on an address
+    # alone can do something there.  Until the browser is closed.
+    typed_into: bool = False
     # Open windows, oldest first, and the one in front.  [] until the stream said.
     windows: list[str] = field(default_factory=list)
     front: str = ""
@@ -193,6 +198,22 @@ def unsandboxed() -> bool:
     return False
 
 
+def with_links(snapshot: str) -> str:
+    """The elements, with addresses only where ``open`` can follow them."""
+
+    def show(found: re.Match[str]) -> str:
+        ref, url = found.groups()
+        ok = re.fullmatch(r"https?://\S+", url) and len(url) <= MAX_LINK
+        return found.group() if ok else f"{ref}]"
+
+    return "\n".join(_LINK.sub(show, line) for line in snapshot.splitlines())
+
+
+def personal(s: Session) -> bool:
+    """Whether the page may know who is using it."""
+    return s.turn > 0 or s.held or s.typed_into
+
+
 def state_file(name: str, kind: str) -> Path:
     """agent-browser keeps a session's process id and stream port in files."""
     return Path.home() / ".agent-browser" / f"{name}.{kind}"
@@ -234,7 +255,7 @@ async def acquire(name: str) -> Session:
 
 
 async def look(s: Session) -> dict[str, Any]:
-    data = await run(s.name, "snapshot", "-c", "-i")
+    data = await run(s.name, "snapshot", "-c", "-i", "--urls")
     refs = data.get("refs") or {}
     s.refs = {
         k: {"role": str(v.get("role", "")), "name": s.typed.hide(str(v.get("name", "")))[:200]}
@@ -256,7 +277,7 @@ async def look(s: Session) -> dict[str, Any]:
         "url": s.typed.hide(s.url),
         "title": s.typed.hide(s.title),
         "text": s.typed.hide(text)[:MAX_CHARS],
-        "elements": s.typed.hide_fields(str(data.get("snapshot", "")))[:MAX_CHARS],
+        "elements": s.typed.hide_fields(with_links(str(data.get("snapshot", ""))))[:MAX_CHARS],
     }
 
 
@@ -285,6 +306,7 @@ async def act(s: Session, action: str, body: dict[str, Any]) -> None:
     if action == "press":
         if not isinstance(value, str) or not _KEY.fullmatch(value):
             raise BrowserError("value must be a key such as Enter, Tab or Control+a")
+        s.typed_into = s.typed_into or len(value) == 1
         if ref:
             await run(s.name, "focus", f"@{ref}")
         await run(s.name, "press", value)
@@ -299,6 +321,7 @@ async def act(s: Session, action: str, body: dict[str, Any]) -> None:
     if value.startswith("-"):
         # The command line would read it as an option.
         raise BrowserError("text that starts with '-' is not supported")
+    s.typed_into = s.typed_into or action == "fill"
     await run(s.name, action, f"@{ref}", value)
 
 
@@ -340,6 +363,7 @@ async def dispatch(s: Session, action: str, body: dict[str, Any]) -> dict[str, A
             "title": s.typed.hide(s.title),
             "refs": s.refs,
             "turn": s.turn,
+            "personal": personal(s),
         }
     if action == "close":
         await close(s)
@@ -348,6 +372,8 @@ async def dispatch(s: Session, action: str, body: dict[str, Any]) -> dict[str, A
         url = body.get("url")
         if not isinstance(url, str) or not re.match(r"https?://[^\s]+$", url):
             raise BrowserError("url must start with http:// or https://")
+        if body.get("personal") is False and personal(s):
+            raise BrowserError("somebody used the browser in the meantime, look first", 409)
         try:
             await run(s.name, "open", url)
         except BrowserError:

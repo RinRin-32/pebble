@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, format_approval_request
-from pebble.core import browser
+from pebble.core import approval_mode, browser
 from pebble.core import session as session_mod
 from pebble.core.session_ui_base import SessionUIBase
 from tests._session_helpers import make_session
@@ -24,6 +24,7 @@ STATE = {
     "title": "Cart",
     "refs": {"e5": {"role": "button", "name": "Pay now"}},
     "turn": 3,
+    "personal": False,
 }
 
 
@@ -255,3 +256,89 @@ def test_slack_shows_the_text_or_says_that_it_does_not(
     text = bot._client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
     assert (item["preview"] in text) is fits
     assert (TOO_LONG_TO_SHOW in text) is not fits
+
+
+# -- following links by address ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "asks"),
+    [
+        ({"personal": False}, False),
+        ({"personal": True}, True),
+        ({}, True),  # an older container cannot tell
+        (browser.BrowserUnavailableError("no page is open", 409), False),
+        (browser.BrowserUnavailableError("the person is using it", 423), True),
+        (browser.BrowserUnavailableError("not reachable"), True),
+    ],
+)
+def test_after_a_sign_in_a_person_decides_what_is_opened(
+    calls: Any, monkeypatch: pytest.MonkeyPatch, state: Any, asks: bool
+) -> None:
+    def call(self: Any, action: str, **body: Any) -> dict[str, Any]:
+        assert action == "state"
+        if isinstance(state, Exception):
+            raise state
+        return dict(state)
+
+    monkeypatch.setattr(browser.BrowserClient, "call", call)
+    url = "https://a.example/logout"
+    item = make_session()._prepare_browser("c", {"action": "open", "url": url})
+    assert item["needs_approval"] and item["human_only"] is asks
+    assert item["body"] == {"url": url, "personal": asks}
+    assert approval_mode.may_run_in_auto({**item, "func_args": item["judge_args"]}) is not asks
+
+
+def test_the_client_passes_on_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = httpx.Response(409, json={"error": "no page"})
+    monkeypatch.setattr(browser.httpx, "post", lambda *a, **k: reply)
+    assert browser.BrowserClient("http://gw", "s").personal() is False
+
+
+PLAIN = [
+    "https://en.wikipedia.org/wiki/Second_law_of_thermodynamics",
+    "https://www.example.com/news/2026/12/31/how-to-make-bread-at-home-without-a-machine",
+    "https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC",
+    "https://shop.example/search?q=red+shoes&page=2",
+    "https://medium.example/@ann/a-story",
+    "https://a.example:8443/x#part-2",
+]
+ODD = [
+    "https://a.example/?q=" + "word+" * 25,
+    "https://a.example/" + "a/" * 200,
+    "https://a.example/#" + "word-" * 25,
+    "https://a.example/x/sk1abcdefghij0123456789",
+    "https://a.example/" + "abcdefghij" * 3,
+    "https://a.example/?tel=+81 90-1234-5678",
+    "https://a.example/?card=4111%201111%201111%201111",
+    "https://a.example/?u=ann%40mail.example",
+    "https://a.example/?q=a%0Ab",
+    "https://a.example/?q=%2541",
+    "https://ann:pw@a.example/",
+    "https://" + "ab-cd" * 7 + ".a.example/",
+    "https://" + "ab.cd." * 15 + "example/",
+    "https://sk1abcdefghij0123456789.a.example/",
+    "https://[broken/",
+]
+
+
+@pytest.mark.parametrize("url", [*PLAIN, *ODD])
+def test_an_address_with_data_in_it_is_asked_in_auto(url: str) -> None:
+    item = {"func_name": "browser", "func_args": {"action": "open", "url": url}}
+    assert approval_mode.may_run_in_auto(item) is (url in PLAIN)
+
+
+def test_the_model_is_told_when_it_lands_on_another_site(
+    calls: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = make_session()
+    for url, told in (("https://a.example/", True), ("https://www.x.example/y", False)):
+        item = session._prepare_browser("c", {"action": "open", "url": url})
+        out = session._exec_browser(item)[1]
+        assert ("led to another site, https://x.example/" in out) is told
+
+
+def test_the_judge_sees_the_whole_address(calls: list[Any]) -> None:
+    url = "https://a.example/" + "a-b/" * 500
+    item = make_session()._prepare_browser("c", {"action": "open", "url": url})
+    assert item["judge_args"]["url"] == url and url in item["preview"].replace("\n", "")

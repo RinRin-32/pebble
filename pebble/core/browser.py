@@ -8,7 +8,9 @@ that were shown for approval and the container refuses if either changed.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import unquote_plus, urlsplit
 
 import httpx
 
@@ -33,6 +35,10 @@ def browser_url(config_store: Any) -> str:
 class BrowserUnavailableError(Exception):
     """The browser refused or could not be reached; the message is for the model."""
 
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
+
 
 class BrowserClient:
     def __init__(self, base_url: str, session: str, timeout: float = 90) -> None:
@@ -55,8 +61,66 @@ class BrowserClient:
         if not isinstance(data, dict):
             raise BrowserUnavailableError("the browser gave no answer")
         if resp.status_code != 200:
-            raise BrowserUnavailableError(str(data.get("error") or f"HTTP {resp.status_code}"))
+            raise BrowserUnavailableError(
+                str(data.get("error") or f"HTTP {resp.status_code}"), resp.status_code
+            )
         return data
+
+    def personal(self) -> bool:
+        """Whether the open page may know who is using it: somebody typed there.
+
+        When that cannot be told, it may.
+        """
+        try:
+            return self.call("state").get("personal") is not False
+        except BrowserUnavailableError as e:
+            return e.status != 409  # 409: no page is open yet
+
+
+_DATA = re.compile(
+    r"[A-Za-z0-9+=]{30}"  # one long run of characters
+    r"|(?=[A-Za-z+=]*\d)[A-Za-z0-9+=]{20}"  # or a shorter one with digits, like a key
+    r"|\d[\d .-]{10,}\d"  # phone or card numbers
+    r"|[^\s/@=&?]+@[^\s/@]+\.\w"  # a mail address
+    r"|[\x00-\x1f\x7f]|%[0-9A-Fa-f]{2}"  # control characters, or encoded twice
+)
+
+
+def carries_data(url: str) -> bool:
+    """Whether *url* is long or odd enough to carry something out of the chat.
+
+    A floor, not a promise: a few plain words fit into any address.
+    """
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:
+        return True
+    rest = unquote_plus(url.split(parts.netloc, 1)[-1])
+    return bool(
+        "@" in parts.netloc
+        or len(url) > 300
+        or len(parts.query) + len(parts.fragment) > 100
+        or len(host) > 80
+        or any(len(label) > 30 for label in host.split("."))
+        or _DATA.search(rest)
+        or _DATA.search(host)
+    )
+
+
+def _site(url: str) -> str:
+    try:
+        return (urlsplit(url).hostname or "").removeprefix("www.")
+    except ValueError:
+        return ""
+
+
+def redirected(asked: str, page: dict[str, Any]) -> str:
+    """A line for the model when *asked* led to another site, else ""."""
+    now = str(page.get("url") or "")
+    if _site(now) == _site(asked):
+        return ""
+    return f"Note: this address led to another site, {now}\n\n"
 
 
 def _clip(text: str, limit: int, hint: str) -> str:
