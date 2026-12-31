@@ -3,7 +3,11 @@
 Browser container -> gateway -> node (here) -> console -> page.  What comes
 from the container is a picture of a web page and is treated as untrusted:
 only the message types below pass, rebuilt field by field, and binary messages
-only if they are JPEGs.  The page sends nothing but "drawn, next one please".
+only if they are JPEGs.
+
+Everyone who may read the chat may watch.  Only its owner may take the browser
+over, and while they use it the others see no pictures: it may show a login.
+Input is never logged here.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import struct
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.config import get_browser_headers
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -23,11 +28,14 @@ if TYPE_CHECKING:
 log = get_logger(__name__)
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
+MAX_INPUT = 16 * 1024
+INPUT = frozenset({"take", "release", "mouse", "key", "text", "window"})
 MAX_FRAME_SIDE = 4096  # pixels; a small file can hold a picture that fills the memory
 MAX_PER_USER = 8  # views at once, on this node
 # The page reconnects after this, and with that login and access to the chat
 # are checked again.
 WATCH_SECONDS = 120.0
+RENEW_SECONDS = 5.0  # for the page to close its end, so nothing typed is lost
 ACK = '{"type":"ack"}'
 
 
@@ -43,6 +51,8 @@ def jpeg_size(data: bytes) -> tuple[int, int] | None:
         marker = data[at + 1]
         if marker == 0xFF:  # padding
             at += 1
+        elif marker == 0x01 or 0xD0 <= marker <= 0xD7:  # these have no length
+            at += 2
         elif 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
             height, width = struct.unpack_from(">HH", data, at + 5)
             return width, height
@@ -80,12 +90,36 @@ def clean(raw: str | bytes) -> dict[str, Any] | bytes | None:
         return {"type": "size", "width": number("width"), "height": number("height")}
     if kind == "pointer":
         return {"type": "pointer", "x": number("x"), "y": number("y")}
-    if kind == "closed":
-        return {"type": "closed"}
+    if kind == "held":
+        return {
+            "type": "held",
+            "on": message.get("on") is True,
+            "ready": message.get("ready") is True,
+        }
+    if kind == "windows":
+        return {"type": "windows", "count": int(number("count"))}
+    if kind in ("closed", "refused"):
+        return {"type": kind}
     return None
 
 
-async def relay(websocket: WebSocket, base_url: str, ws_id: str, user_id: str) -> None:
+def allowed_input(raw: str, owner: bool) -> str | None:
+    """What a viewer sent, if they may send it.  The container checks its fields."""
+    if len(raw) > MAX_INPUT:
+        return None
+    try:
+        message = json.loads(raw)
+    except ValueError:
+        return None
+    kind = message.get("type") if isinstance(message, dict) else None
+    if kind == "ack":
+        return ACK
+    return json.dumps(message) if owner and kind in INPUT else None
+
+
+async def relay(
+    websocket: WebSocket, base_url: str, ws_id: str, user_id: str, *, owner: bool
+) -> None:
     """Show the browser of chat *ws_id* to *user_id* on an accepted *websocket*."""
     if _watching[user_id] >= MAX_PER_USER:
         await websocket.send_json({"type": "unavailable"})
@@ -93,44 +127,67 @@ async def relay(websocket: WebSocket, base_url: str, ws_id: str, user_id: str) -
         return
     _watching[user_id] += 1
     try:
-        await _relay(websocket, base_url, ws_id)
+        await _relay(websocket, base_url, ws_id, owner)
     finally:
         _watching[user_id] -= 1
         if not _watching[user_id]:
             del _watching[user_id]
 
 
-async def _relay(websocket: WebSocket, base_url: str, ws_id: str) -> None:
+async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -> None:
     from starlette.websockets import WebSocketDisconnect
     from websockets.asyncio.client import connect
-    from websockets.exceptions import WebSocketException
+    from websockets.exceptions import InvalidStatus, WebSocketException
 
     target = f"ws{base_url.rstrip('/').removeprefix('http')}/v1/{ws_id}/watch"
 
     async def up(upstream: Any) -> None:
         while True:
-            await websocket.receive_text()
-            await upstream.send(ACK)
+            message = allowed_input(await websocket.receive_text(), owner)
+            if message is not None:
+                await upstream.send(message)
 
     async def down(upstream: Any) -> None:
+        # The owner is using it, and this is somebody else.  Until the container
+        # says they are not, they may be.
+        private = not owner
+        skipped = False
         async for raw in upstream:
             message = clean(raw)
-            if message is None and isinstance(raw, bytes):
+            if isinstance(message, dict) and message["type"] == "held":
+                private = message["on"] and not owner
+                if skipped and not private:
+                    skipped = False
+                    await upstream.send(ACK)
+            elif message is None and isinstance(raw, bytes):
                 await upstream.send(ACK)  # or no further picture comes
-            elif isinstance(message, bytes):
+            elif private:
+                # Without an answer to this frame no further ones come.
+                skipped = skipped or isinstance(message, bytes)
+                continue
+            if isinstance(message, bytes):
                 await websocket.send_bytes(message)
             elif message is not None:
                 await websocket.send_json(message)
 
+    if owner:
+        await websocket.send_json({"type": "owner"})
     try:
         async with connect(
-            target, max_size=MAX_FRAME_BYTES, open_timeout=10, proxy=None
+            target,
+            additional_headers=get_browser_headers(),
+            max_size=MAX_FRAME_BYTES,
+            open_timeout=10,
+            proxy=None,
         ) as upstream:
             pumps = [asyncio.create_task(up(upstream)), asyncio.create_task(down(upstream))]
             try:
-                await asyncio.wait(
+                done, _ = await asyncio.wait(
                     pumps, timeout=WATCH_SECONDS, return_when=asyncio.FIRST_COMPLETED
                 )
+                if not done:
+                    await websocket.send_json({"type": "renew"})
+                    await asyncio.wait(pumps[:1], timeout=RENEW_SECONDS)
             finally:
                 for task in pumps:
                     task.cancel()
@@ -144,6 +201,11 @@ async def _relay(websocket: WebSocket, base_url: str, ws_id: str) -> None:
     except (OSError, TimeoutError, WebSocketException) as exc:
         # An older container has no live view and answers the handshake with 4xx.
         log.warning("browser_view.unreachable: %s", type(exc).__name__)
+        if isinstance(exc, InvalidStatus) and exc.response.status_code in (401, 403):
+            log.warning(
+                "browser_view.refused: check that PEBBLE_BROWSER_TOKEN is the same "
+                "here and on the browser container"
+            )
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await websocket.send_json({"type": "unavailable"})
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):

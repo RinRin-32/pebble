@@ -23,6 +23,7 @@ STATE = {
     "url": "https://shop.example/cart",
     "title": "Cart",
     "refs": {"e5": {"role": "button", "name": "Pay now"}},
+    "turn": 3,
 }
 
 
@@ -55,6 +56,7 @@ def test_acting_goes_to_a_person_and_says_on_what(calls: list[Any]) -> None:
     assert "https://shop.example/cart" in item["preview"]
     assert item["body"]["expect"] == STATE["refs"]["e5"]  # type: ignore[index]
     assert item["body"]["url"] == STATE["url"]
+    assert item["body"]["turn"] == 3
 
 
 @pytest.mark.parametrize("action", ["fill", "select", "press"])
@@ -124,6 +126,20 @@ def test_client_passes_on_the_containers_reason(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(browser.httpx, "post", MagicMock(side_effect=httpx.ConnectError("x")))
     with pytest.raises(browser.BrowserUnavailableError, match="not reachable"):
         browser.BrowserClient("http://gw:8000", "ws").call("look")
+
+
+def test_the_client_shows_its_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[dict[str, str]] = []
+
+    def post(*_a: Any, headers: dict[str, str], **_k: Any) -> httpx.Response:
+        sent.append(headers)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(browser.httpx, "post", post)
+    for token in ("t0ken", ""):
+        monkeypatch.setenv("PEBBLE_BROWSER_TOKEN", token)
+        browser.BrowserClient("http://gw:8000", "ws").call("look")
+    assert sent == [{"Authorization": "Bearer t0ken"}, {}]
 
 
 def test_long_pages_are_cut_with_a_hint() -> None:

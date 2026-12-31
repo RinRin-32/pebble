@@ -128,7 +128,7 @@ Each item's `execute` callable is invoked:
 - `browser` -- opening a page, like `web_fetch`. `click`, `fill`, `select` and
   `press` have their own approval (`browser_act`), which Smart Approvals never
   gives by itself; looking around on an open page does not ask
-- `computer` -- looking and scrolling (`computer`), and separately `click`, `type`
+- `computer` -- looking and scrolling (`computer`), and separately `open`, `click`, `type`
   and `key` (`computer_act`). Those ask every time: "Always", tool policies that
   allow, `auto_approve`, full access and Smart Approvals do not answer them. Only
   the owner of the chat can approve either kind
@@ -383,7 +383,13 @@ clicked and the agent has to look again.
 You can watch: a **Browser** tab opens in the side panel when the agent starts,
 with the address, the title and a ring where it clicks. Close it any time and
 reopen it with **Show browser** in the chat. On a phone the chat has a small
-live picture; tap it for full screen. It is view only.
+live picture; tap it for full screen.
+
+In a chat you own, **Take over** lets you use the page yourself, for example to
+log in, and the agent waits until you press **Hand back**. On a phone, tap and
+drag as usual, pinch to enlarge, and use **Keyboard** to type. Shift+Esc takes
+the keyboard out of the page. What you type is not logged and not shown to the
+agent.
 
 ---
 
@@ -394,14 +400,14 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 
 | Parameter | Type   | Required | Description |
 |-----------|--------|----------|-------------|
-| `action`  | string | yes      | `list_apps`, `observe`, `click`, `type`, `key`, `scroll` or `end`. |
-| `app`     | string | no       | For `observe`: bundle id. |
+| `action`  | string | yes      | `list_apps`, `observe`, `open`, `click`, `type`, `key`, `scroll` or `end`. |
+| `app`     | string | no       | For `observe` and `open`: bundle id. |
 | `ref`     | string | no       | Element from the last result, such as `e12`. |
 | `x`, `y`  | number | no       | For `click` without a `ref`: pixels in the last screenshot. |
 | `button`, `count` | string, integer | no | For `click`. Default one left click. |
 | `text`    | string | no       | For `type`. |
 | `keys`    | string | no       | For `key`, such as `cmd+n`. |
-| `direction`, `amount` | string, integer | no | For `scroll`. |
+| `direction`, `amount` | string, integer | no | For `scroll`: notches of 3 lines, 1 to 50, default 3. |
 | `find`    | string | no       | For `observe`: list only elements containing this text. |
 
 Every action returns the window as it is afterwards, with a screenshot if the
