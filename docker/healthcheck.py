@@ -26,6 +26,8 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+_NOTED_ROOT = Path("/run/pebble/tls-pem-dir")
+
 
 def _check(url: str, context: ssl.SSLContext | None = None) -> None:
     """Probe one URL; raise if unreachable or the payload is unhealthy."""
@@ -47,6 +49,12 @@ def _pem_root() -> Path:
     # imports pebble, so the package-level PEBBLE_*/TURNSTONE_* aliasing
     # does not reach it.
     root_env = os.environ.get("PEBBLE_TLS_PEM_DIR") or os.environ.get("TURNSTONE_TLS_PEM_DIR")
+    if not root_env:
+        # Written by entrypoint.sh, which sees the container's environment.
+        try:
+            root_env = _NOTED_ROOT.read_text(encoding="utf-8")
+        except OSError:
+            root_env = ""
     return Path(root_env) if root_env else Path(tempfile.gettempdir()) / "turnstone-tls"
 
 

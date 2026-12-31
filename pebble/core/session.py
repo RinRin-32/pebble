@@ -1521,6 +1521,13 @@ def _tool_turn_meta(
 # ---------------------------------------------------------------------------
 
 
+#: Coding agents reach for ``gh`` on their own, and flail when it has no login.
+_GH_NOTE = (
+    "\n\n(Note: `gh` has no login here. Pull requests are opened by pebble afterwards, "
+    "so leave your work in the worktree.)"
+)
+
+
 class ChatSession:
     # Open voice-mode connections (server.py), and whether the system prompt was
     # built for voice; ``send`` rebuilds it when the two disagree.
@@ -17924,7 +17931,7 @@ class ChatSession:
         # Refused here rather than at exec time so a URL carrying a token
         # never reaches a pending-approval item, which is persisted and
         # rendered.  git uses in-URL credentials directly and never consults
-        # the askpass helper, so such a URL bypasses the host check, the
+        # the git proxy, so such a URL bypasses the host check, the
         # https-only check and the username placeholder at once — and it
         # would be stored verbatim in repos.git_url, in the clear, beside the
         # encrypted column that exists to prevent exactly that.
@@ -18237,6 +18244,20 @@ class ChatSession:
             log.debug("nixenv.resolve_failed", exc_info=True)
             return ""
 
+    def _bound_repo_url(self) -> str:
+        """Registered address of the bound repo, "" if there is none."""
+        repo_id = self._bound_repo_id()
+        if not repo_id:
+            return ""
+        try:
+            from pebble.core.storage._registry import get_storage
+
+            row = get_storage().get_repo(repo_id)
+        except Exception:
+            log.debug("publish.repo_unreadable", exc_info=True)
+            return ""
+        return str((row or {}).get("git_url") or "")
+
     def _publish_credential(self) -> Any:
         """Resolve which git credential this workstream's push would use.
 
@@ -18353,7 +18374,7 @@ class ChatSession:
                         "and a commit needs a message describing them."
                     )
                 sha = publish.commit_all(cwd, cred, message)
-            publish.push_branch(cwd, cred, branch)
+            publish.push_branch(cwd, cred, branch, self._bound_repo_url())
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
 
@@ -18365,7 +18386,12 @@ class ChatSession:
             body = item["body"] or "Opened by pebble from a dispatched coding run."
             try:
                 url = publish.open_pull_request(
-                    cwd, cred, title=title, body=body, base=base, head=branch
+                    cred,
+                    self._bound_repo_url(),
+                    title=title,
+                    body=body,
+                    base=base,
+                    head=branch,
                 )
                 parts.append(f"Pull request: {url}")
             except Exception as exc:
@@ -18558,21 +18584,19 @@ class ChatSession:
             _mcp_servers = DEFAULT_MCP_SERVERS
         except Exception:
             _mcp_servers = None
-        # The dispatched agent inherits the CALLER's git credential, not the
-        # instance one: it may fetch, and if it opens a pull request that PR
-        # should be attributed to the person who asked for the work.
-        # Always an explicit env: without a credential the agent gets none,
-        # rather than the instance's.
+        # The dispatched agent uses the CALLER's git credential, not the instance
+        # one, and only through the proxy: it can fetch and push the bound repo
+        # while it runs, but not read the token.
         from pebble.core.env import agent_cli_env
-        from pebble.core.git_identity import ResolvedCredential, env_for_credential
+        from pebble.core.git_identity import ResolvedCredential
+        from pebble.core.git_proxy import git_access
 
-        _agent_env = env_for_credential(
-            ResolvedCredential(token="", host="", login="", source="none"), agent_cli_env()
-        )
         try:
-            _agent_env = env_for_credential(self._publish_credential(), agent_cli_env())
+            _cred = self._publish_credential()
         except Exception:
             log.debug("dispatch.agent_credential_failed", exc_info=True)
+            _cred = ResolvedCredential(token="", host="", login="", source="none")
+        _repo_url = self._bound_repo_url()
 
         # An armed workstream runs its dispatched agent unattended too —
         # otherwise the agent CLI's own permission gate refuses every command
@@ -18588,19 +18612,20 @@ class ChatSession:
             log.debug("dispatch.full_access_unreadable", exc_info=True)
 
         def _run(model: str) -> AgentResult:
-            return run_agent(
-                adapter,
-                item["task"],
-                cwd=cwd,
-                model=model,
-                session_id=session_id,
-                timeout=timeout,
-                on_event=_on_event,
-                wrap=env_dir or "",
-                env=_agent_env,
-                mcp_servers=_mcp_servers,
-                unattended=_unattended,
-            )
+            with git_access(_cred, _repo_url, push=True, base_env=agent_cli_env()) as access:
+                return run_agent(
+                    adapter,
+                    item["task"] + _GH_NOTE,
+                    cwd=cwd,
+                    model=model,
+                    session_id=session_id,
+                    timeout=timeout,
+                    on_event=_on_event,
+                    wrap=env_dir or "",
+                    env=access.env,
+                    mcp_servers=_mcp_servers,
+                    unattended=_unattended,
+                )
 
         result = _run(item["model"])
         # A model string the CLI rejects before doing anything — the

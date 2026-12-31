@@ -13,7 +13,7 @@ import pytest
 
 from pebble.core import compose_check, protect
 from pebble.core import env as env_mod
-from pebble.core import git_identity as gi
+from pebble.core.git_identity import ResolvedCredential
 
 CORE = Path(env_mod.__file__).parent
 ROOT = CORE.parent.parent
@@ -42,10 +42,8 @@ def _assert_clean(text: str) -> None:
 #: What may make the environment of a program.  Each is tested on its own.
 ENV_HELPERS = {
     "agent_cli_env",
-    "agent_env",
     "command_env",
-    "env_for_credential",
-    "git_env",
+    "identity_env",
     "scrubbed_env",
 }
 #: Functions that start a program with the ``env`` they are given.  Their callers
@@ -66,7 +64,29 @@ def _safe_env(node: ast.expr, function: ast.AST) -> bool:
         name = node.func.attr if isinstance(node.func, ast.Attribute) else ast.unparse(node.func)
         if "environ" in ast.unparse(node):
             return False  # a helper that is given everything
-        return name in ENV_HELPERS or ast.unparse(node) == "_git_env.get()"
+        return name in ENV_HELPERS
+    if isinstance(node, ast.Attribute) and node.attr == "env":
+        # access.env, where access comes from ``with git_access(...) as access``
+        access = ast.unparse(node.value)
+        opened = [
+            item.context_expr
+            for n in ast.walk(function)
+            if isinstance(n, ast.With)
+            for item in n.items
+            if item.optional_vars is not None and ast.unparse(item.optional_vars) == access
+        ]
+        # The outermost function is the module itself for code outside of any.
+        arguments = getattr(function, "args", None)
+        given = arguments is not None and f"{access}: GitAccess" in ast.unparse(arguments)
+        return given or (
+            bool(opened)
+            and all(
+                isinstance(o, ast.Call)
+                and ast.unparse(o.func) == "git_access"
+                and all(_safe_env(k.value, function) for k in o.keywords if k.arg == "base_env")
+                for o in opened
+            )
+        )
     if isinstance(node, ast.BoolOp):
         return all(_safe_env(v, function) for v in node.values)
     if isinstance(node, ast.IfExp):
@@ -145,7 +165,9 @@ def test_every_program_gets_an_environment_from_a_helper() -> None:
         "def f(e):\n    subprocess.Popen(['x'], env=e)",
         "def f():\n    e = scrubbed_env()\n    e = os.environ\n    subprocess.run([], env=e)",
         "run_agent(a, env=dict(os.environ))",
-        "run_agent(a, env=env_for_credential(cred, dict(os.environ)))",
+        "run_agent(a, env=identity_env(cred, dict(os.environ)))",
+        "with git_access(c, u, base_env=dict(os.environ)) as a:\n    run_agent(x, env=a.env)",
+        "with other(c) as a:\n    run_agent(x, env=a.env)",
         "os.system('x')",
         "asyncio.create_subprocess_exec('x', env=scrubbed_env())",
         "from subprocess import run",
@@ -251,22 +273,9 @@ class TestDispatchedAgent:
     def test_no_server_secrets(self, tmp_path: Path) -> None:
         _assert_clean(self._run(tmp_path, None))
 
-    def test_the_persons_token_is_not_replaced_by_the_instances(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_no_git_token(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
-        cred = gi.ResolvedCredential("users-token", "github.com", "someone", "user")
-        out = self._run(tmp_path, gi.env_for_credential(cred, env_mod.agent_cli_env()))
-        assert "PEBBLE_GIT_TOKEN=users-token" in out
-        assert "instance-token" not in out
-
-    def test_nobodys_token_means_no_token(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
-        cred = gi.ResolvedCredential("", "github.com", "", "none")
-        out = self._run(tmp_path, gi.env_for_credential(cred, env_mod.agent_cli_env()))
-        assert "instance-token" not in out
+        assert "instance-token" not in self._run(tmp_path, None)
 
 
 def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -286,6 +295,9 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             return [AgentEvent(kind="text", text=line.strip())]
 
     monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
+    cred = ResolvedCredential("users-token", "github.com", "someone", "user")
+    monkeypatch.setattr(ChatSession, "_publish_credential", lambda self: cred)
+    monkeypatch.setattr(ChatSession, "_bound_repo_url", lambda self: "https://github.com/o/r")
     monkeypatch.setitem(agents.ADAPTERS, "sh", Probe)
     monkeypatch.setattr(ChatSession, "_workspace_cwd", lambda self: str(tmp_path))
     session = _make_session()
@@ -294,19 +306,8 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     seen = (tmp_path / "seen").read_text()
     assert "PATH=" in seen
     _assert_clean(seen)
-    assert "instance-token" not in seen
-
-
-def test_askpass_does_not_use_a_folder_somebody_else_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gi.tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(gi, "_askpass_cache", None)
-    planted = tmp_path / "pebble-git"
-    planted.mkdir()
-    path = gi._askpass_path()
-    assert path is not None and planted not in Path(path).parents
-    assert Path(path).parent.stat().st_mode & 0o777 == 0o700
+    assert "GIT_AUTHOR_NAME=someone" in seen and "GIT_CONFIG_GLOBAL=" in seen
+    assert "instance-token" not in seen and "users-token" not in seen
 
 
 def test_filter_helper_does_not_import_from_the_working_directory(
@@ -399,22 +400,52 @@ def test_entrypoint() -> None:
     text = _without_comments("docker/entrypoint.sh")
     assert "/app/.venv/bin/python -P -m pebble.core.storage._migrate" in text
     assert text.rstrip().endswith('exec "$@"')
+    assert "PEBBLE_TLS_PEM_DIR" in text and "/run/pebble/tls-pem-dir" in text
+
+
+def _process(proc: Path, pid: str, parent: str, cmdline: bytes, environ: bytes) -> None:
+    (proc / pid).mkdir()
+    (proc / pid / "cmdline").write_bytes(cmdline)
+    (proc / pid / "stat").write_text(f"{pid} (a) b) S {parent} 1 1")
+    (proc / pid / "environ").write_bytes(environ)
 
 
 def test_exposed_secrets_are_found_but_not_shown(tmp_path: Path) -> None:
-    def process(pid: str, cmdline: bytes, environ: bytes) -> None:
-        (tmp_path / pid).mkdir()
-        (tmp_path / pid / "cmdline").write_bytes(cmdline)
-        (tmp_path / pid / "environ").write_bytes(environ)
+    secret = b"PATH=/bin\0PEBBLE_JWT_SECRET=fake-jwt\0"
+    _process(tmp_path, "900001", "0", b"/usr/bin/tini\0--\0", b"PATH=/bin\0")
+    _process(tmp_path, "900002", "900001", b"sh\0-c\0x\0", secret)
+    server = b"python\0/bin/pebble-server\0--api-key\0fake-api\0"
+    _process(tmp_path, "900003", "900002", server, b"PATH=/bin\0")
+    _process(tmp_path, "900004", "900003", b"mcp-thing\0", b"THING_TOKEN=fake-thing\0")
+    _process(tmp_path, "900005", "900003", b"rg\0x\0", b"PATH=/bin\0OPENAI_API_KEY=\0")
+    _process(tmp_path, "900006", "0", b"bash\0", secret)
+    _process(tmp_path, "900008", "900006", b"sleep\0", secret)
+    _process(tmp_path, "900009", "900004", b"node\0", secret)
+    (tmp_path / "900007").mkdir()  # not readable, or gone
+    found = protect.exposed_secrets(tmp_path)
+    text = " ".join(f.what for f in found)
+    assert "fake-" not in text
+    assert {f.what.split()[1]: f.tool for f in found} == {
+        "900002": False,  # the shell of an old compose file
+        "900003": False,
+        "900004": True,
+        "900006": False,  # docker exec
+        "900008": False,
+        "900009": True,
+    }
 
-    process("900001", b"sh\0-c\0x\0", b"PATH=/bin\0PEBBLE_JWT_SECRET=fake-jwt\0")
-    process("900002", b"/bin/pebble-server\0--api-key\0fake-api\0", b"PATH=/bin\0")
-    process("900003", b"rg\0x\0", b"PATH=/bin\0OPENAI_API_KEY=\0")
-    (tmp_path / "900004").mkdir()  # not readable, or gone
-    found = sorted(protect.exposed_secrets(tmp_path))
-    assert len(found) == 2
-    assert "(sh)" in found[0] + found[1] and "(pebble-server)" in found[0] + found[1]
-    assert "fake-" not in "".join(found)
+
+@pytest.mark.parametrize("tool", [True, False])
+def test_preflight_only_warns_about_exposed_secrets(
+    monkeypatch: pytest.MonkeyPatch, tool: bool
+) -> None:
+    from pebble.core import preflight
+
+    monkeypatch.setattr(protect, "exposed_secrets", lambda: [protect.Exposed("process 7", tool)])
+    check = preflight._check_exposed_secrets()
+    assert not check.ok and check.severity == preflight.SEVERITY_OPTIONAL
+    assert ("compose file" in check.fix) is not tool
+    assert ("MCP server" in check.fix) is tool
 
 
 class TestLoginMounts:

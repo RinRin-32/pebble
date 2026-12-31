@@ -315,15 +315,15 @@ class TestActingUserCredential:
     """
 
     def test_no_user_falls_back_to_the_instance_env(self) -> None:
-        from pebble.core.workspace import _git_env, acting_user
+        from pebble.core.workspace import _git_cred, acting_user
 
         with acting_user(""):
-            assert _git_env.get() is None  # _git() then uses git_env()
+            assert _git_cred.get() is None  # _git() then uses the instance's
 
     def test_context_is_reset_afterwards(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Leaking one caller's credential into the next operation would push
         # with the wrong identity.
-        from pebble.core.workspace import _git_env, acting_user
+        from pebble.core.workspace import _git_cred, acting_user
 
         class _Store:
             def list_user_capabilities(self, user_id: str) -> list[str]:
@@ -335,7 +335,7 @@ class TestActingUserCredential:
         monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
         with acting_user("u1", _Store()):
             pass
-        assert _git_env.get() is None
+        assert _git_cred.get() is None
 
     def test_unresolvable_user_does_not_raise(self) -> None:
         # A storage failure must not take down every git operation. It no
@@ -369,39 +369,32 @@ class TestNoSilentInstanceFallback:
 
     `resolve_for_user` already enforces this correctly through the `code_push`
     capability. The bug was underneath it: when resolution produced nothing,
-    the ContextVar was left empty and `_git()` fell through to `git_env()`,
-    which reads the process environment and cannot know who is asking. On a
+    the ContextVar was left empty and `_git()` used the instance's token,
+    without knowing who is asking. On a
     node holding PEBBLE_GIT_TOKEN the push then succeeded as the bot — no
     error, an audit trail naming the bot, and a console saying the user
     dispatched it.
     """
 
-    def test_the_instance_token_is_stripped_not_merely_unset(
+    def test_the_credential_is_empty_not_merely_unset(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from pebble.core.workspace import _git_env, acting_user
+        from pebble.core.workspace import _git_cred, acting_user
 
         monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
-        monkeypatch.setenv("GH_TOKEN", "instance-token")
-        monkeypatch.setenv("GIT_ASKPASS", "/some/askpass")
         with acting_user("u1", _NoCredStore()):
-            env = _git_env.get()
-            assert env is not None, "an empty ContextVar means _git falls back"
-            for var in ("PEBBLE_GIT_TOKEN", "GH_TOKEN", "GIT_ASKPASS", "GITHUB_TOKEN"):
-                assert var not in env, f"{var} survived into a credential-free context"
+            cred = _git_cred.get()
+            assert cred is not None, "an empty ContextVar means the instance's token"
+            assert not cred.ok
 
     def test_git_still_runs_so_public_repos_still_clone(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, origin: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # The block runs without credentials, not without git. Refusing every
-        # git call would break local work and public clones alike.
-        from pebble.core.workspace import _git_env, acting_user
+        from pebble.core.workspace import acting_user
 
         monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
         with acting_user("u1", _NoCredStore()):
-            env = _git_env.get() or {}
-            assert env.get("GIT_TERMINAL_PROMPT") == "0"  # fail fast, never hang
-            assert env.get("PATH")  # a usable environment, just an anonymous one
+            assert workspace.ensure_mirror("public", str(origin)).is_dir()
 
     def test_the_reason_is_recorded_for_the_error_message(self) -> None:
         # All three no-credential outcomes exit 128 with different stderr, so
@@ -429,14 +422,12 @@ class TestNoSilentInstanceFallback:
             assert "could not resolve" in _git_denied.get()
 
     def test_a_resolved_credential_leaves_no_denial(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        from pebble.core import git_identity as gi
         from pebble.core.workspace import _git_denied, acting_user
 
         class _Store(_NoCredStore):
             def get_user_git_credential(self, user_id: str) -> dict[str, object] | None:
                 return {"token_ct": "ct", "host": "github.com", "login": "rin"}
 
-        monkeypatch.setattr(gi, "_askpass_path", lambda: "/tmp/askpass")
         monkeypatch.setattr("pebble.core.secret_cipher.decrypt", lambda _ct: "user-token")
         with acting_user("u1", _Store()):
             assert _git_denied.get() == ""

@@ -11,5 +11,12 @@ if ! /app/.venv/bin/python -P -m pebble.core.storage._migrate; then
     echo "entrypoint: migrations did not complete cleanly (continuing)" >&2
 fi
 
+# The health check runs without the container's environment (cleanenv), so it
+# finds the folder of the TLS files here.
+tls="${PEBBLE_TLS_PEM_DIR:-${TURNSTONE_TLS_PEM_DIR:-${TMPDIR:-/tmp}/turnstone-tls}}"
+if ! printf '%s' "$tls" 2>/dev/null > /run/pebble/tls-pem-dir; then
+    echo "entrypoint: could not note the TLS folder for the health check (continuing)" >&2
+fi
+
 # Execute the actual command
 exec "$@"

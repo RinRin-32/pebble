@@ -17,7 +17,7 @@ import pytest
 from pebble.core.access import CAPABILITY_CODE_PUSH, can_use_instance_push
 from pebble.core.git_identity import (
     ResolvedCredential,
-    env_for_credential,
+    identity_env,
     redact_credential,
     resolve_for_user,
     token_hint,
@@ -120,24 +120,22 @@ class TestCapability:
 class TestCredentialEnv:
     def test_user_credential_attributes_commits_to_them(self) -> None:
         cred = ResolvedCredential(token=_USER_TOKEN, host="github.com", login="rin", source="user")
-        env = env_for_credential(cred, base={})
+        env = identity_env(cred, base={})
         assert env["GIT_AUTHOR_NAME"] == "rin"
         assert env["GIT_AUTHOR_EMAIL"].startswith("rin@")
-        # gh needs the token too — the agents reach for `gh pr create`.
-        assert env["GH_TOKEN"] == _USER_TOKEN
-        assert env["PEBBLE_GIT_HOST"] == "github.com"
+        assert _USER_TOKEN not in env.values()
 
     def test_instance_credential_commits_as_the_bot(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("PEBBLE_GIT_AUTHOR_NAME", raising=False)
         cred = ResolvedCredential(
             token=_INSTANCE_TOKEN, host="github.com", login="", source="instance"
         )
-        env = env_for_credential(cred, base={})
+        env = identity_env(cred, base={})
         assert env["GIT_AUTHOR_NAME"] == "pebble"
 
     def test_no_credential_still_disables_prompting(self) -> None:
         cred = ResolvedCredential(token="", host="github.com", login="", source="none")
-        env = env_for_credential(cred, base={})
+        env = identity_env(cred, base={})
         assert env["GIT_TERMINAL_PROMPT"] == "0"
         assert "GH_TOKEN" not in env
 
@@ -251,7 +249,7 @@ class TestPushFromMirrorWorktree:
         )
 
         cred = ResolvedCredential(token="", host="github.com", login="", source="none")
-        push_branch(wt, cred, "pebble/x")
+        push_branch(wt, cred, "pebble/x", str(origin))
 
         assert git("--git-dir", str(origin), "rev-parse", "pebble/x") == git(
             "rev-parse", "HEAD", cwd=wt
