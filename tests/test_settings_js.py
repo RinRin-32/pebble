@@ -15,6 +15,8 @@ _ROOT = Path(__file__).resolve().parent.parent / "pebble"
 _PAGES = _ROOT / "console/static/settings_pages.js"
 _ADMIN = _ROOT / "console/static/admin.js"
 _FRAME = _ROOT / "shared_static/settings_frame.js"
+_RAIL = _ROOT / "shared_static/rail.js"
+_AUTH = _ROOT / "shared_static/auth.js"
 
 
 def _node(source: str) -> Any:
@@ -33,10 +35,11 @@ def _menu() -> str:
     return admin[start:end]
 
 
-def _pages(rights: str, steps: str) -> Any:
+def _pages(rights: str, steps: str, before: str = "") -> Any:
     return _node(
         f"""
         globalThis.window = globalThis;
+        {before}
         globalThis.sessionStorage = {{
           getItem: (k) => (k === "turnstone_permissions" ? {json.dumps(rights)} : null),
         }};
@@ -169,3 +172,217 @@ def test_an_address_one_may_not_open_shows_general(address: str) -> None:
 def test_the_app_keeps_its_own_steps_back() -> None:
     out = _frame("out.push(f.onPopState({ view: 'home' }), f.openFromAddress());")
     assert out == [False, False]
+
+
+def test_unknown_rights_open_no_admin_page() -> None:
+    def allowed(rights: str) -> Any:
+        return _node(
+            f"""
+            globalThis.sessionStorage = {{ getItem: () => {rights} }};
+            {_menu()}
+            const tabs = ADMIN_IA.flatMap((g) => g.tabs.map((t) => t.tab));
+            console.log(JSON.stringify([...tabs, "nonsense"].filter(adminTabAllowed)));
+            """
+        )
+
+    assert allowed("null") == []
+    assert allowed("'read,admin.judge'") == ["judge"]
+
+
+def test_only_an_admin_right_makes_an_administrator() -> None:
+    shown = "(() => { let out; const r = { append: (c) => (out = c) };"
+    shown += "T.find('account').render(r); return out.text(); })()"
+    for rights, word in (("read,project.read", "Member"), ("read,admin.judge", "Administrator")):
+        assert word in _pages(rights, shown, before=_DOM)
+
+
+# Just enough of a page.
+_DOM = """
+const listeners = {};
+globalThis.addEventListener = (k, f) => (listeners[k] ??= []).push(f);
+const fire = (k) => listeners[k].forEach((f) => f());
+class El {
+  constructor(tag) {
+    Object.assign(this, { tag, kids: [], on: {}, dataset: {}, attrs: {}, own: "", value: "" });
+    this.classList = { add() {} };
+  }
+  set textContent(t) { this.own = t; this.kids = []; }
+  get textContent() { return this.own; }
+  append(...k) { this.kids.push(...k); }
+  replaceChildren(...k) { this.own = ""; this.kids = k; }
+  get childElementCount() { return this.kids.length; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(k, f) { this.on[k] = f; }
+  all() { return [this, ...this.kids.flatMap((k) => (k.all ? k.all() : []))]; }
+  text() { return this.all().map((e) => e.own).join("|"); }
+  querySelector(q) {
+    const page = /data-page="(.*)"/.exec(q)[1];
+    return this.all().find((e) => e.dataset.page === page) || null;
+  }
+  showModal() { this.open = true; }
+  close() { this.open = false; this.on.close?.(); }
+  focus() {}
+}
+globalThis.document = {
+  createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), body: new El("body"),
+};
+"""
+
+
+def test_a_yes_to_a_far_reaching_token_is_for_that_token_only() -> None:
+    sent = _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        globalThis.sessionStorage = {{ getItem: () => "read,write" }};
+        const sent = [];
+        globalThis.showToast = () => {{}};
+        globalThis.authFetch = async (url, o) => {{
+          if (o.method === "GET")
+            return {{ ok: true, json: async () => ({{ linked: false, host: "github.com",
+              storage_ready: true }}) }};
+          const body = JSON.parse(o.body);
+          sent.push([body.token, body.accept_wide_scopes]);
+          return {{ ok: false, json: async () => ({{ wide_scopes: ["delete_repo"] }}) }};
+        }};
+        {_menu()}
+        window.TS_ADMIN = {{ meta: _adminTabMeta }};
+        {_PAGES.read_text("utf-8")}
+        const wait = () => new Promise((done) => setTimeout(done, 5));
+        (async () => {{
+          const root = new El("div");
+          TS_SETTINGS.find("github").render(root);
+          await wait();
+          const form = root.all().find((e) => e.tag === "form");
+          const input = root.all().find((e) => e.tag === "input");
+          const save = async (token) => {{
+            if (token) {{ input.value = token; input.on.input(); }}
+            form.on.submit({{ preventDefault() {{}} }});
+            await wait();
+          }};
+          await save("one");
+          await save();
+          await save("two");
+          console.log(JSON.stringify(sent));
+        }})();
+        """
+    )
+    assert sent == [["one", False], ["one", True], ["two", False]]
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_who_may_only_read_gets_no_form(linked: bool) -> None:
+    text, tags = _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        globalThis.sessionStorage = {{ getItem: () => "read" }};
+        globalThis.authFetch = async () => ({{ ok: true, json: async () => ({{
+          linked: {json.dumps(linked)}, host: "github.com", login: "octo", hint: "1234",
+          updated: "", storage_ready: true }}) }});
+        {_menu()}
+        window.TS_ADMIN = {{ meta: _adminTabMeta }};
+        {_PAGES.read_text("utf-8")}
+        const root = new El("div");
+        TS_SETTINGS.find("github").render(root);
+        setTimeout(() => console.log(JSON.stringify(
+          [root.text(), root.all().map((e) => e.tag)])), 5);
+        """
+    )
+    assert "may only read" in text and ("octo" in text) == linked
+    assert not {"form", "input", "button"} & set(tags)
+
+
+def _real_frame(steps: str) -> Any:
+    frame = re.sub(r"^export ", "", _FRAME.read_text("utf-8"), flags=re.M)
+    return _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        globalThis.matchMedia = () => ({{ matches: false, addEventListener() {{}} }});
+        globalThis.location = {{ pathname: "/", search: "", hash: "" }};
+        globalThis.history = {{ pushState() {{}}, replaceState() {{}}, go() {{}} }};
+        {frame}
+        const page = {{ id: "general", label: "General", icon: "", lead: "",
+          render: (root) => root.append(new El("input")) }};
+        const content = {{ groups: () => [{{ title: "", pages: [page] }}], find: () => page }};
+        const f = new SettingsFrame(content, {{ dock: new El("div"), signOut() {{}} }});
+        const out = [];
+        const seen = () => out.push([f.dialog.open, f.main.kids.length]);
+        {steps}
+        console.log(JSON.stringify(out));
+        """
+    )
+
+
+def test_closing_leaves_nothing_typed_behind() -> None:
+    assert _real_frame("f.open(); seen(); f.leave(); seen();") == [[True, 1], [False, 0]]
+
+
+def test_signing_out_closes_it() -> None:
+    out = _real_frame("f.open(); fire('pebble:signed-out'); seen();")
+    assert out == [[False, 0]]
+
+
+def test_it_opens_again_after_signing_out_while_it_closed() -> None:
+    out = _real_frame("f.open(); f.leave(); fire('pebble:signed-out'); f.open(); seen();")
+    assert out == [[True, 1]]
+
+
+def _menu_follows(steps: str) -> Any:
+    rail = _RAIL.read_text("utf-8")
+    start = rail.index("export function followRights(")
+    follow = rail[start + len("export ") : rail.index("/**", start)]
+    return _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        let rights = null;
+        globalThis.sessionStorage = {{ getItem: () => rights }};
+        window.TS_ADMIN = {{ isTabAllowed: (t) => (rights || "").split(",").includes(t),
+          getActiveTab: () => "users" }};
+        const mountManage = (root) => {{
+          root.replaceChildren(...(rights || "").split(",").filter(Boolean).map(() => new El("g")));
+        }};
+        let pane = {{ id: "admin" }};
+        const pm = {{ getPane: () => pane, close: () => (pane = null) }};
+        const root = new El("div"), label = new El("div");
+        const out = [];
+        const seen = () => out.push([root.kids.length, label.hidden, Boolean(pane)]);
+        {follow}
+        followRights(root, label, pm);
+        seen();
+        {steps}
+        console.log(JSON.stringify(out));
+        """
+    )
+
+
+_ANN = "rights = 'users,roles'; fire('pebble:rights'); seen();"
+
+
+def test_the_menu_waits_for_rights_and_keeps_an_admins_page() -> None:
+    assert _menu_follows(_ANN) == [[0, True, True], [2, False, True]]
+
+
+def test_signing_out_takes_the_admin_page_and_the_menu_away() -> None:
+    out = _menu_follows(_ANN + "fire('pebble:signed-out'); seen();")
+    assert out[-1] == [0, True, False]
+    # The same person again gets the menu back.
+    out = _menu_follows(_ANN + "fire('pebble:signed-out'); fire('pebble:rights'); seen();")
+    assert out[-1] == [2, False, False]
+
+
+def test_other_rights_take_an_open_page_away() -> None:
+    out = _menu_follows(_ANN + "rights = 'projects'; fire('pebble:rights'); seen();")
+    assert out[-1] == [1, False, False]
+
+
+def test_auth_forgets_the_rights_and_tells_the_menu() -> None:
+    auth = _AUTH.read_text("utf-8")
+    login = auth[auth.index("export function showLogin(") :]
+    login = login[: login.index("// Check auth status")]
+    assert login.index("pebble:signed-out") < login.index("_storePermissions(null);")
+    store = auth[auth.index("function _storePermissions(") :]
+    assert 'new Event("pebble:rights")' in store[: store.index("\n}\n")]

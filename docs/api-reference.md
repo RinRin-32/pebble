@@ -971,8 +971,8 @@ for a person, not for coordinator or service tokens. The response has `mode`,
 
 The caller's own GitHub token, which their agents push with. Only for somebody who
 signed in themselves; API, coordinator and service tokens get `403`. `PUT` takes
-`{"token": "..."}`, asks the host whose it is and stores it encrypted. `400`: the host
-does not know the token, and the one before stays. `409` with `wide_scopes`: it may do
+`{"token": "..."}`, asks the host whose it is and stores it encrypted. `400`: not a
+token, or the host does not know it; the one before stays. `409` with `wide_scopes`: it may do
 more than needed; send `accept_wide_scopes: true` to store it anyway. The response has
 `linked`, `host`, `login` and `hint` (the last four characters), never the token.
 

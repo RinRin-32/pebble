@@ -388,9 +388,9 @@ def test_step3_admin_pane_registered_and_manage_mounted() -> None:
     body = _SHELL_JS.read_text(encoding="utf-8")
     assert 'registerType("admin"' in body, "shell must register the admin pane type"
     assert 'getElementById("view-admin")' in body, "the admin pane must adopt #view-admin"
-    assert "mountManage(" in body, "shell must mount the rail Manage groups"
-    assert "mountManage" in body and 'from "./rail.js"' in body, (
-        "shell must import mountManage from rail.js"
+    assert "followRights(shell.manageSec" in body, "shell must mount the rail Manage groups"
+    assert "followRights" in body and 'from "./rail.js"' in body, (
+        "shell must import followRights from rail.js"
     )
 
 
@@ -801,7 +801,7 @@ def test_step7_live_tab_state_glyphs() -> None:
     )
     assert "this.stateful" in pane, "ShellPane must carry the stateful flag"
     shell = _SHELL_JS.read_text(encoding="utf-8")
-    assert 'import { mountRail, mountManage, glyph, setRowBadge } from "./rail.js"' in shell, (
+    assert 'import { mountRail, followRights, glyph, setRowBadge } from "./rail.js"' in shell, (
         "the shell must import the rail's glyph builder (one source for tab + rail)"
     )
     assert "function stateForWs(" in shell and "function paintConvTabs(" in shell

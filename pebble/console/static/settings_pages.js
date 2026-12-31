@@ -132,16 +132,20 @@
       },
       { kind: "bad" },
     );
-    return card(
+    const rows = [
       row(
         state.login || "An account GitHub did not name",
         "Token ending in " + state.hint + when,
         [tag],
       ),
-      row("Stop using GitHub", "Agents can no longer push in your name.", [
-        unlink,
-      ]),
-    );
+    ];
+    if (holds("write"))
+      rows.push(
+        row("Stop using GitHub", "Agents can no longer push in your name.", [
+          unlink,
+        ]),
+      );
+    return card(...rows);
   }
 
   function githubForm(root, state) {
@@ -223,6 +227,13 @@
     return ask(GITHUB)
       .then((state) => {
         const parts = state.linked ? [githubLinked(root, state)] : [];
+        if (!holds("write")) {
+          root.replaceChildren(
+            ...parts,
+            note("Your account may only read, so you cannot change this."),
+          );
+          return;
+        }
         parts.push(
           el("h3", "", state.linked ? "Replace the token" : "Link your account"),
           state.storage_ready
@@ -244,8 +255,8 @@
       card(
         row(sessionStorage.getItem("ts.username") || "Your account", "Your name"),
         row(
-          administration().length ? "Administrator" : "Member",
-          administration().length
+          isAdmin() ? "Administrator" : "Member",
+          isAdmin()
             ? "You can change settings for everyone."
             : "You can change your own settings.",
         ),
@@ -347,9 +358,16 @@
     },
   ];
 
+  function rights() {
+    return (sessionStorage.getItem("turnstone_permissions") || "").split(",");
+  }
+
   function holds(right) {
-    const raw = sessionStorage.getItem("turnstone_permissions") || "";
-    return raw.split(",").includes(right);
+    return rights().includes(right);
+  }
+
+  function isAdmin() {
+    return rights().some((right) => right.startsWith("admin."));
   }
 
   // Unlike the old menu, unknown rights show nothing.
@@ -459,12 +477,9 @@
       const groups = [{ title: "", pages: PERSONAL }];
       const admin = administration();
       // Projects and personas have rights of their own, without any admin right.
-      const isAdmin = (sessionStorage.getItem("turnstone_permissions") || "")
-        .split(",")
-        .some((right) => right.startsWith("admin."));
       if (admin.length)
         groups.push({
-          title: isAdmin ? "Administration" : "Agents",
+          title: isAdmin() ? "Administration" : "Agents",
           pages: admin,
         });
       return groups;

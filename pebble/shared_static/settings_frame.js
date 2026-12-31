@@ -72,7 +72,10 @@ export class SettingsFrame {
       if (this.page !== null) this.show(this.page, this.depth);
     });
     // The sign-in form cannot be reached under a modal dialog.
-    window.addEventListener("pebble:signed-out", () => this.hide());
+    window.addEventListener("pebble:signed-out", () => {
+      this.after = null; // its step back is not reported while signing in
+      this.hide();
+    });
   }
 
   /** Open at a page; without one a phone shows the list. */

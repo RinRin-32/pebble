@@ -509,6 +509,8 @@ export function showLogin(reason, oidcError) {
   if (!overlay) return;
   // Live pictures of a browser or a Mac go away with the person.
   window.dispatchEvent(new Event("pebble:signed-out"));
+  // The next person may be another one, also when they sign in in another tab.
+  _storePermissions(null);
   overlay.style.display = "flex";
   document.body.style.overflow = "hidden";
   const logoutBtn = document.getElementById("logout-btn");
@@ -754,6 +756,7 @@ function _storePermissions(data) {
   } else {
     sessionStorage.removeItem("ts.user_id");
   }
+  window.dispatchEvent(new Event("pebble:rights"));
 }
 
 function _setBusy(busy, label) {

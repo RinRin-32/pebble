@@ -7,6 +7,7 @@ The token itself never leaves here: answers carry its last four characters.
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from starlette.responses import JSONResponse
@@ -52,6 +53,11 @@ async def link(
     audit_uid, ip = actor
     if not token:
         return JSONResponse({"error": "token is required"}, status_code=400)
+    if not re.fullmatch(r"[!-~]+", token):
+        return JSONResponse(
+            {"error": "This is not a token: it has a space or an unusual character in it"},
+            status_code=400,
+        )
     # Ask the forge who this token belongs to, so commits carry the operator's
     # own identity rather than the bot's, and so the console can say out loud
     # what the token reaches.  Not fatal on failure: a token that cannot be

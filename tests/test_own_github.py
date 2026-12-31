@@ -110,7 +110,19 @@ def test_a_host_an_admin_set_is_kept(app: Any, storage: SQLiteBackend) -> None:
     assert app.state.asked_hosts == ["git.example"]
 
 
-@pytest.mark.parametrize("token", ["", "ghp_bad_9999", "ghp_wide_9999"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "",
+        "ghp_bad_9999",
+        "ghp_wide_9999",
+        "ghp_a b",
+        "ghp_a\nb",
+        "ghp_a\x00b",
+        "ghp_\u201cab",
+        "ghp_\u200bab",
+    ],
+)
 def test_a_refused_token_leaves_the_old_one(app: Any, storage: SQLiteBackend, token: str) -> None:
     ben = _client(app)
     ben.put(_URL, json={"token": _GOOD})

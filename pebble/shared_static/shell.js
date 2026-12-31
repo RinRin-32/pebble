@@ -24,7 +24,7 @@
    ========================================================================== */
 
 import { PaneManager, ShellPane, openPopupMenu } from "./pane.js";
-import { mountRail, mountManage, glyph, setRowBadge } from "./rail.js";
+import { mountRail, followRights, glyph, setRowBadge } from "./rail.js";
 import { authFetch } from "./auth.js";
 // The interactive pane is a real ES module beside us in /shared (step 5a) — the
 // shell imports it directly, and it exists in every deployment.  The coordinator
@@ -1376,22 +1376,7 @@ async function mountShell() {
   // Manage section — the admin IA as collapsible discovery groups; a row click
   // routes through the TS_ADMIN seam (opens/focuses the singleton Admin pane).
   // `pm` lets the rail seed its active marker when a restored Admin pane is open.
-  // Built again when the person's rights are known or change.
-  let builtFor = null;
-  const buildManage = () => {
-    const rights = sessionStorage.getItem("turnstone_permissions") || "";
-    if (rights === builtFor) return;
-    builtFor = rights;
-    mountManage(shell.manageSec, pm);
-    const none = !shell.manageSec.childElementCount;
-    shell.manageSec.previousElementSibling.hidden = none;
-    // One left open by somebody with more rights.
-    if (none && rights && pm.hasPane("admin"))
-      pm.close(pm.getPane("admin").id);
-  };
-  buildManage();
-  window.permissionsReady.then(buildManage);
-  window.TS_LOGIN.subscribe(buildManage);
+  followRights(shell.manageSec, shell.manageSec.previousElementSibling, pm);
 
   // Live tab state-glyphs (step 7): repaint conversational tabs' state glyphs on
   // every Tier-1 render — the SAME source + builder the rail uses, so tab and
@@ -1418,10 +1403,11 @@ async function mountShell() {
     // The address may ask for a settings page; who may see which is known once
     // the person is.
     const fromAddress = () => {
-      if (sessionStorage.getItem("ts.user_id")) settings.openFromAddress();
+      if (sessionStorage.getItem("ts.user_id") && settings.page === null)
+        settings.openFromAddress();
     };
     window.permissionsReady.then(fromAddress);
-    window.TS_LOGIN.subscribe(fromAddress);
+    window.addEventListener("pebble:rights", fromAddress);
   }
 }
 

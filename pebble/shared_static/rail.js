@@ -547,6 +547,35 @@ function _reapplyBadges() {
 }
 
 /**
+ * Keep the Manage section and the Admin pane in step with who is signed in:
+ * both go when they sign out, and are built for the rights they then have.
+ */
+export function followRights(root, label, paneManager) {
+  let builtFor = null;
+  const closeAdmin = () => {
+    const pane = paneManager.getPane("admin");
+    if (pane) paneManager.close(pane.id);
+  };
+  const build = () => {
+    const rights = sessionStorage.getItem("turnstone_permissions") || "";
+    if (rights === builtFor) return;
+    builtFor = rights;
+    mountManage(root, paneManager);
+    label.hidden = !root.childElementCount;
+    const TS = window.TS_ADMIN;
+    if (rights && !TS.isTabAllowed(TS.getActiveTab())) closeAdmin();
+  };
+  window.addEventListener("pebble:rights", build);
+  window.addEventListener("pebble:signed-out", () => {
+    builtFor = null;
+    root.replaceChildren();
+    label.hidden = true;
+    closeAdmin();
+  });
+  build();
+}
+
+/**
  * Build the rail's Manage groups from the admin IA seam (admin.js exposes
  * `window.TS_ADMIN`).  Each group is a collapsible `.grp` whose head toggles
  * its `.grp-items`; items are the admin tabs the user is permitted to see.  A
