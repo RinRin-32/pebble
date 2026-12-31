@@ -30,7 +30,7 @@ _REASONS = {
     "locked": "the screen of the device is locked",
     "permission": "the app on the device is missing a system permission, which the person has to grant",
     "blocked": "this app can never be used",
-    "denied": "the person did not allow this app",
+    "denied": "the person did not allow this on the device",
     "stale": "it changed in the meantime and nothing was done. Look again",
     "timeout": "the device did not answer in time",
     "unsupported": "the app on the device cannot do this",

@@ -124,7 +124,7 @@ def test_acting_asks_the_owner_and_says_on_what(
     assert item["approver"] == "ann" and item["approval_label"] == "computer_act"
     assert shown in item["preview"]
     assert 'com.apple.Calculator, window "Calculator", on My Mac' in item["preview"]
-    assert item["params"]["capture_id"] == "cap-1"
+    assert item["params"]["capture_id"] == "cap-1" and item["params"]["screenshot"] is True
 
 
 def test_labels_cannot_forge_the_approval(session: Any) -> None:

@@ -11338,7 +11338,10 @@ class ChatSession:
         view = seen["view"]
         if view is None:
             return refuse("the last result was already used, look again with action=observe")
-        params: dict[str, Any] = {"capture_id": view.get("capture_id")}
+        params: dict[str, Any] = {
+            "capture_id": view.get("capture_id"),
+            "screenshot": bool(self._get_capabilities().supports_vision),
+        }
         ref = text("ref").strip().lstrip("@")
         element = computer.find_element(view, ref) if ref else None
         if ref and element is None:
@@ -19251,6 +19254,36 @@ class ChatSession:
         self._report_tool_result(call_id, "browser", output)
         return call_id, output
 
+    def _ask_device(
+        self, item: dict[str, Any], action: str, *, acting: bool, timeout: float = 30
+    ) -> dict[str, Any] | str:
+        """The device's answer, or the error text, already reported."""
+        devices = self._devices()
+        try:
+            if devices is None:
+                raise DeviceError("not_owner", "only the owner of this chat can use their devices")
+            return devices.request(
+                item["device_id"],
+                action,
+                item["params"],
+                timeout=timeout,
+                cancelled=self._cancel_event,
+            )
+        except DeviceError as e:
+            unclear = acting and e.code in ("timeout", "disconnected", "cancelled", "failed")
+            msg = f"Error: {e}"
+            if unclear:
+                msg += ". It may or may not have happened: look before trying again"
+            self._report_tool_result(
+                item["call_id"],
+                item["func_name"],
+                msg,
+                is_error=True,
+                status=EffectStatus.UNKNOWN if unclear else None,
+            )
+            self._check_cancelled()
+            return msg
+
     def _exec_computer(self, item: dict[str, Any]) -> tuple[str, str | list[dict[str, Any]]]:
         """Run one step on the owner's Mac and return the window it leads to."""
         self._check_cancelled()
@@ -19260,32 +19293,11 @@ class ChatSession:
         if seen and action not in ("list_apps", "end"):
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
-        devices = self._devices()
-        try:
-            if devices is None:
-                raise DeviceError("not_owner", "only the owner of this chat can use their computer")
-            data = devices.request(
-                item["device_id"],
-                action,
-                item["params"],
-                # The Mac may first ask the person whether this app is fine.
-                timeout=120 if action == "observe" else 30,
-                cancelled=self._cancel_event,
-            )
-        except DeviceError as e:
-            unclear = acting and e.code in ("timeout", "disconnected", "cancelled", "failed")
-            msg = f"Error: {e}"
-            if unclear:
-                msg += ". It may or may not have happened: look before trying again"
-            self._report_tool_result(
-                call_id,
-                "computer",
-                msg,
-                is_error=True,
-                status=EffectStatus.UNKNOWN if unclear else None,
-            )
-            self._check_cancelled()
-            return call_id, msg
+        # The Mac may first ask the person whether this app is fine.
+        timeout = 120 if action == "observe" else 30
+        data = self._ask_device(item, action, acting=acting, timeout=timeout)
+        if isinstance(data, str):
+            return call_id, data
 
         device = item["device"]
         if action == "end":
