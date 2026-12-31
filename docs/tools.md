@@ -375,6 +375,11 @@ Each chat has its own session, without saved logins. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
 
+You can watch: a **Browser** tab opens in the side panel when the agent starts,
+with the address, the title and a ring where it clicks. Close it any time and
+reopen it with **Show browser** in the chat. On a phone the chat has a small
+live picture; tap it for full screen. It is view only.
+
 ---
 
 ### computer

@@ -1,0 +1,212 @@
+/* The live view of a chat's browser (browser_view.js): side panel, card in the
+   chat, and full screen.  DS tokens only. */
+
+.browser-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.browser-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+  background: var(--panel);
+  border-bottom: 1px solid var(--hair);
+}
+.browser-state {
+  flex: none;
+  padding: 1px 6px;
+  font-size: 11px;
+  border: 1px solid var(--hair);
+  border-radius: 3px;
+}
+.browser-view[data-state="live"] .browser-state {
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.browser-chat {
+  flex: 0 1 auto;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-chat:empty {
+  display: none;
+}
+/* A long host loses its beginning: its end says whose site it is. */
+.browser-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink-1);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  background: none;
+  border: 0;
+}
+.browser-host[hidden] {
+  display: none;
+}
+button.browser-host {
+  cursor: pointer;
+}
+.browser-view[data-full="true"] .browser-host {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  direction: ltr;
+}
+.browser-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-stage {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  background: var(--panel-2);
+}
+.browser-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+}
+.browser-frame[hidden],
+.browser-empty[hidden],
+.browser-mark[hidden] {
+  display: none;
+}
+.browser-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.browser-view[data-state="closed"] .browser-canvas,
+.browser-view[data-state="unavailable"] .browser-canvas {
+  opacity: 0.55;
+}
+.browser-empty {
+  display: block;
+  padding: 32px 16px;
+  font-size: 13px;
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.browser-mark {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  pointer-events: none;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--panel);
+  animation: browser-mark 1.6s ease-out forwards;
+}
+@keyframes browser-mark {
+  from {
+    transform: scale(1.8);
+  }
+  25% {
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .browser-mark {
+    animation: none;
+  }
+}
+
+/* ----- card in the chat ----- */
+.browser-card {
+  display: flex;
+  flex-direction: column;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  color: var(--ink-1);
+  text-align: left;
+  cursor: pointer;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+}
+.browser-card:hover {
+  border-color: var(--ink-4);
+}
+.browser-card-label {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+/* With a side panel to show it in, the card is only the way back to it.  A
+   hidden picture is also not fetched. */
+.browser-card .browser-view {
+  display: none;
+}
+@media (max-width: 767px) {
+  .browser-card {
+    width: 100%;
+  }
+  .browser-card-label {
+    display: none;
+  }
+  .browser-card .browser-view {
+    display: flex;
+  }
+  .browser-card .browser-stage {
+    max-height: 40vh;
+    overflow: hidden;
+  }
+}
+
+/* ----- full screen ----- */
+.browser-dialog {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  color: var(--ink-1);
+  background: var(--panel);
+  border: 0;
+}
+.browser-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.browser-close {
+  flex: none;
+  align-self: flex-end;
+  min-height: 44px;
+  padding: 0 16px;
+  font: inherit;
+  color: var(--ink-1);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
