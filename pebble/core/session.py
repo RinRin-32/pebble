@@ -64,11 +64,12 @@ from pebble.core.browser import (
     ACTIONS,
     BrowserClient,
     BrowserUnavailableError,
+    browser_url,
     describe_element,
     filter_elements,
     format_page,
 )
-from pebble.core.config import get_browser_url, get_searxng_engines, get_searxng_url
+from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
@@ -2219,10 +2220,7 @@ class ChatSession:
 
     def _browser_url(self) -> str:
         """Address of the browser container, or "" when there is none."""
-        cs = getattr(self, "_config_store", None)
-        if cs is not None and "tools.browser_url" in cs.stored_keys():
-            return str(cs.get("tools.browser_url") or "").strip()
-        return get_browser_url()
+        return browser_url(getattr(self, "_config_store", None))
 
     def _devices(self) -> DeviceClient | None:
         """The owner's devices, or None unless the owner wrote this turn."""
@@ -11478,7 +11476,7 @@ class ChatSession:
             "func_name": tool,
             "header": f"\u2699 {tool}: {computer.line(plan.title, 200)}",
             "preview": "\n".join(f"    {row}" for row in lines),
-            "needs_approval": True,
+            "needs_approval": plan.entry is None,  # else: what this chat was given before
             "approval_label": tool,
             "approver": self._user_id,
             "execute": self._exec_agenda,
@@ -19343,7 +19341,13 @@ class ChatSession:
         return call_id, output
 
     def _ask_device(
-        self, item: dict[str, Any], action: str, *, acting: bool, timeout: float = 30
+        self,
+        item: dict[str, Any],
+        action: str,
+        *,
+        acting: bool,
+        timeout: float = 30,
+        failed_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
         devices = self._devices()
@@ -19359,7 +19363,12 @@ class ChatSession:
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:
-            unclear = acting and e.code in ("timeout", "disconnected", "cancelled", "failed")
+            unclear = (
+                acting
+                and not e.undone
+                and e.code in ("timeout", "disconnected", "cancelled", "failed")
+                and not (failed_is_no and e.code == "failed")
+            )
             msg = f"Error: {e}"
             if unclear:
                 msg += ". It may or may not have happened: look before trying again"
@@ -19419,12 +19428,24 @@ class ChatSession:
         """Run one call on the owner's calendar or reminders."""
         self._check_cancelled()
         call_id, plan = item["call_id"], item["plan"]
-        data = self._ask_device(item, plan.action, acting=plan.changes)
-        if isinstance(data, str):
-            return call_id, data
-        output = self._truncate_output(
-            agenda.answer(plan, data, item["device_id"], item["device"], self._agenda_seen)
-        )
+        seen = self._agenda_seen
+
+        def fit(text: str) -> str:
+            return self._truncate_output(text, self._remaining_token_budget())
+
+        if plan.entry is not None:
+            try:
+                output = agenda.read(plan, seen, fit)
+            except ValueError as e:  # changed or dropped since the call was prepared
+                output = f"Error: {e}"
+                self._report_tool_result(call_id, item["func_name"], output, is_error=True)
+                return call_id, output
+        else:
+            # A calendar app says "failed" before it changes anything.
+            data = self._ask_device(item, plan.action, acting=plan.changes, failed_is_no=True)
+            if isinstance(data, str):
+                return call_id, data
+            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)
         self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output
 

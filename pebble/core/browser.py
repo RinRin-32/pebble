@@ -12,6 +12,8 @@ from typing import Any
 
 import httpx
 
+from pebble.core.config import get_browser_url
+
 VIEW_ACTIONS = ("open", "look", "read", "scroll", "back", "close")
 ACT_ACTIONS = ("click", "fill", "select", "press")
 ACTIONS = VIEW_ACTIONS + ACT_ACTIONS
@@ -19,6 +21,13 @@ ACTIONS = VIEW_ACTIONS + ACT_ACTIONS
 _ELEMENTS_CHARS = 8_000
 _TEXT_CHARS = 6_000
 _READ_CHARS = 30_000
+
+
+def browser_url(config_store: Any) -> str:
+    """Address of the browser container, or "" when there is none."""
+    if config_store is not None and "tools.browser_url" in config_store.stored_keys():
+        return str(config_store.get("tools.browser_url") or "").strip()
+    return get_browser_url()
 
 
 class BrowserUnavailableError(Exception):

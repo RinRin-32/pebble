@@ -184,6 +184,8 @@
 
 /* Below 768px the panel covers the workspace instead of squeezing it. */
 .pb-workspace[data-right="fullscreen"] .pb-rightbar {
+  /* Its own column is 0 wide here, and would be what `inset` measures. */
+  grid-column: 1 / -1;
   position: absolute;
   inset: 0;
   z-index: 40;

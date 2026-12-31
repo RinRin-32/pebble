@@ -51,13 +51,17 @@ _REASONS = {
 
 
 class DeviceError(Exception):
-    """A device refused, or could not be reached; ``str()`` is for the model."""
+    """A device refused, or could not be reached; ``str()`` is for the model.
 
-    def __init__(self, code: str, detail: str = "") -> None:
+    *undone*: certainly nothing happened, because the device never got the request.
+    """
+
+    def __init__(self, code: str, detail: str = "", *, undone: bool = False) -> None:
         reason = _REASONS.get(code, "")
         super().__init__(f"{reason} ({detail})" if reason and detail else reason or detail or code)
         self.code = code
         self.detail = detail
+        self.undone = undone
 
 
 def step_hash(device_id: str, action: str, params: dict[str, Any]) -> str:
@@ -125,7 +129,7 @@ class DeviceClient:
         try:
             url = _console_url()
             if not url:
-                raise DeviceError("disconnected", "no console is running")
+                raise DeviceError("disconnected", "no console is running", undone=True)
             resp = httpx.post(
                 f"{url}/v1/api/_internal/devices",
                 json={"op": op, "ws_id": self.ws_id, "user_id": self._owner, **body},
@@ -135,13 +139,19 @@ class DeviceClient:
             data = resp.json()
         except (httpx.HTTPError, ValueError, SystemExit) as e:
             raise DeviceError(
-                "disconnected", f"pebble's console is not reachable ({type(e).__name__})"
+                "disconnected",
+                f"pebble's console is not reachable ({type(e).__name__})",
+                undone=isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout)),
             ) from e
         if not isinstance(data, dict) or resp.status_code != 200:
             raise DeviceError("disconnected", f"pebble's console said HTTP {resp.status_code}")
         if data.get("ok") is not True:
             error = data.get("error") or {}
-            raise DeviceError(str(error.get("code") or "failed"), str(error.get("message") or ""))
+            raise DeviceError(
+                str(error.get("code") or "failed"),
+                str(error.get("message") or ""),
+                undone=error.get("undone") is True,
+            )
         return data
 
     def list(self, *, fresh: bool = False) -> list[dict[str, Any]]:
@@ -209,7 +219,7 @@ class DeviceClient:
             except DeviceError as e:
                 outcome["error"] = e
             except Exception as e:
-                outcome["error"] = DeviceError("failed", type(e).__name__)
+                outcome["error"] = DeviceError("disconnected", type(e).__name__)
 
         thread = threading.Thread(target=_run, name="device-request", daemon=True)
         thread.start()
@@ -219,7 +229,7 @@ class DeviceClient:
                 _give_up()
                 raise DeviceError("cancelled", "the chat was stopped")
         if "error" in outcome:
-            if outcome["error"].code in ("disconnected", "failed"):
+            if outcome["error"].code == "disconnected":
                 _give_up()  # the console may not have heard of it yet
             raise outcome["error"]
         data = outcome.get("data")

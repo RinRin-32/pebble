@@ -52,11 +52,13 @@ class _Devices:
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
         self.answers = dict(ANSWERS)
         self.gone = False
+        self.asked_for: list[str] = []
 
     def offers(self, capability: str) -> bool:
         return capability != "computer"
 
     def find(self, capability: str, device_id: str = "") -> dict[str, Any] | None:
+        self.asked_for.append(device_id)
         return None if self.gone or device_id not in ("", "phone") else PHONE
 
     def request(self, device_id: str, action: str, params: dict[str, Any], **_: Any) -> Any:
@@ -289,6 +291,204 @@ def test_odd_answers_do_not_break_the_tools() -> None:
     look = agenda.plan("calendar", {"action": "events", **RANGE}, seen)
     for data in ({}, {"events": 5}, {"events": [1, {}, {"id": "a", "title": 3, "start": []}]}):
         assert agenda.answer(look, data, "phone", "My iPhone", seen)
-    assert agenda.plan("calendar", {"action": "delete", "id": "a"}, seen).lines == [
-        "(no time) to (no time)"
-    ]
+    for tool, row in (("calendar", EVENT), ("reminders", ITEM)):
+        kind, action = ("event", "delete") if tool == "calendar" else ("reminder", "complete")
+        for wrong in ({"title": 3}, {"title": None}, {"start": []}, {"start": "soon"}):
+            if tool == "reminders" and "start" in wrong:
+                continue
+            seen.add(kind, "phone", {**row, **wrong, "id": "a"})
+            with pytest.raises(ValueError, match="the device sent no"):
+                agenda.plan(tool, {"action": action, "id": "a"}, seen)
+
+
+# -- what an update does to the text that is there -----------------------------
+
+LONG = "first line\n" + "x" * 600 + "\nlast line"
+
+
+def _show(s: Any, **fields: Any) -> str:
+    """Let the phone list one event with these fields."""
+    s._device_client.answers["calendar_events"] = {"events": [{**EVENT, **fields}]}
+    return _run(s, "calendar", action="events", **RANGE)
+
+
+def _update(s: Any, **fields: Any) -> dict[str, Any]:
+    return _prepare(s, "calendar", action="update", id="ev-1", **fields)
+
+
+def test_lists_mark_what_they_cut_and_read_shows_it_all(session: Any) -> None:
+    listed = _show(session, notes=LONG)
+    assert "first line\\nxxx" in listed and "last line" not in listed
+    assert f"[cut here, {len(LONG) + 2} characters in all" in listed
+    sent = len(session._device_client.sent)
+    item = _prepare(session, "calendar", action="read", id="ev-1")
+    assert not item["needs_approval"]
+    text = session._exec_agenda(item)[1]
+    assert "\u2502 first line\n" in text and "\u2502 last line" in text and "Dentist" in text
+    assert len(session._device_client.sent) == sent  # from memory
+    session._device_client.answers["reminder_items"] = {"items": [{**ITEM, "notes": LONG}]}
+    assert "[cut here" in _run(session, "reminders", action="items")
+    assert "last line" in _run(session, "reminders", action="read", id="r-1")
+    assert "was listed" in _prepare(session, "calendar", action="read", id="no")["error"]
+
+
+@pytest.mark.parametrize("key", ["notes", "location"])
+@pytest.mark.parametrize("value", ["new", ""])
+def test_text_seen_in_part_cannot_be_replaced(session: Any, key: str, value: str) -> None:
+    _show(session, **{key: LONG})
+    assert "action=read" in _update(session, **{key: value})["error"]
+    assert "execute" in _update(session, title="Other")  # the rest can change
+    _run(session, "calendar", action="read", id="ev-1")
+    preview = _update(session, **{key: value})["preview"]
+    assert "\u2502 first line\n" in preview and "\u2502 last line" in preview
+    _show(session, **{key: LONG})  # listed again, perhaps with other text
+    assert "action=read" in _update(session, **{key: value})["error"]
+
+
+def test_the_card_says_what_happens_to_the_old_text(session: Any) -> None:
+    _show(session, notes="bring\nx-rays")
+    preview = _update(session, notes="call first")["preview"]
+    assert "replaces the current notes with: \n    \u2502 call first\n" in preview
+    assert "current notes, will be gone: \n    \u2502 bring\n    \u2502 x-rays" in preview
+    preview = _update(session, notes="")["preview"]
+    assert "removes the notes: \n    \u2502 bring\n    \u2502 x-rays" in preview
+    _show(session)
+    preview = _update(session, notes="call first", location="Kobe")["preview"]
+    assert "    notes: \n    \u2502 call first" in preview and "replaces" not in preview
+    assert "    location: \n    \u2502 Kobe" in preview
+
+
+def test_old_text_nobody_can_check_is_left_alone(session: Any) -> None:
+    _show(session, notes="line\n" * 60)
+    _run(session, "calendar", action="read", id="ev-1")
+    assert "too long for the user" in _update(session, notes="new")["error"]
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_an_answer_cut_for_the_model_counts_as_seen_in_part(
+    session: Any, monkeypatch: pytest.MonkeyPatch, read: bool
+) -> None:
+    monkeypatch.setattr(session, "_remaining_token_budget", lambda: 20)
+    _show(session, notes="short, but the list was cut")
+    if read:
+        _run(session, "calendar", action="read", id="ev-1")
+    assert "action=read" in _update(session, notes="new")["error"]
+
+
+# -- the rest of the card ------------------------------------------------------
+
+
+def test_the_alert_of_an_event_that_is_there_cannot_change(session: Any) -> None:
+    for minutes in (0, 10):
+        assert "alert" in _update(session, title="Other", alert_minutes=minutes)["error"]
+
+
+def test_titles_are_shown_to_the_end(session: Any) -> None:
+    title = "t" * 300 + " the end"
+    _show(session, title=title)
+    assert (
+        f'delete event "{title}"'
+        in _prepare(session, "calendar", action="delete", id="ev-1")["preview"]
+    )
+    assert f'change event "{title}"' in _update(session, location="x")["preview"]
+    session._device_client.answers["reminder_items"] = {"items": [{**ITEM, "title": title}]}
+    _run(session, "reminders", action="items")
+    done = _prepare(session, "reminders", action="complete", id="r-1")
+    assert f'mark reminder "{title}" as done' in done["preview"]
+
+
+def test_the_card_names_everything_that_changes(session: Any) -> None:
+    preview = _update(session, title="Doctor", end="2027-01-31T17:00:30+09:00")["preview"]
+    assert '    new title: "Doctor"\n' in preview
+    assert "    new end: Sun 31 Jan 2027, 17:00:30 (UTC+09:00)" in preview
+    preview = _update(session, all_day=True, start="2027-02-01", end="2027-02-02")["preview"]
+    assert "    all day\n    new start: Mon 01 Feb 2027\n    new end: Tue 02 Feb 2027" in preview
+    assert "it stays as long as it was" in _update(session, start=NEW["start"])["preview"]
+    preview = _prepare(session, "calendar", **NEW, location="Kobe", alert_minutes=5)["preview"]
+    assert "location: \n    \u2502 Kobe" in preview and "alert: 5 minutes before" in preview
+    day = {**NEW, "all_day": True, "start": "2027-02-01", "end": "2027-02-02"}
+    assert "Tue 02 Feb 2027, all day" in _prepare(session, "calendar", **day)["preview"]
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "2027-02-01T12:00+09:00",
+        "2027-02-01 12:00:00+09:00",
+        "20270201T120000+0900",
+        "2027-W05-1T12:00:00.5+09:00",
+    ],
+)
+def test_times_are_sent_in_one_form(session: Any, written: str) -> None:
+    sent = _prepare(session, "calendar", **{**NEW, "start": written})["params"]["start"]
+    assert sent == "2027-02-01T12:00:00+09:00"
+    assert _update(session, start=written)["params"]["start"] == sent
+    new = {"action": "create", "list_id": "l-1", "title": "x"}
+    assert _prepare(session, "reminders", **new, due=written)["params"]["due"] == sent
+    look = _prepare(session, "calendar", action="events", start=written, end=RANGE["end"])
+    assert look["params"]["start"] == sent
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"end": "2027-01-31T14:59:00+09:00"},
+        {"start": "2027-02-01T12:00:00+09:00", "end": "2027-02-01T11:00:00+09:00"},
+        {"start": "2027-02-01T12:00:00+09:00:30"},
+    ],
+)
+def test_times_the_phone_would_refuse_are_not_asked_about(session: Any, args: Any) -> None:
+    assert "execute" not in _update(session, **args)
+
+
+def test_entries_in_a_read_only_place_are_not_asked_about(session: Any) -> None:
+    _show(session, calendar_id="cal-2")
+    assert "cannot be changed" in _update(session, title="x")["error"]
+    delete = _prepare(session, "calendar", action="delete", id="ev-1")
+    assert "cannot be changed" in delete["error"]
+    session._device_client.answers["reminder_lists"] = {
+        "lists": [{"id": "l-1", "name": "Shared", "writable": False}]
+    }
+    _run(session, "reminders", action="lists")
+    assert (
+        "cannot be changed" in _prepare(session, "reminders", action="complete", id="r-1")["error"]
+    )
+    _show(session, calendar_id="not listed")  # unknown: the phone decides
+    assert "execute" in _update(session, title="x")
+
+
+# -- which device, and what an error means -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("calendar", NEW),
+        ("calendar", {"action": "update", "id": "ev-1", "title": "x"}),
+        ("calendar", {"action": "delete", "id": "ev-1"}),
+        ("calendar", {"action": "events", **RANGE, "calendar_id": "cal-1"}),
+        ("reminders", {"action": "create", "list_id": "l-1", "title": "x"}),
+        ("reminders", {"action": "complete", "id": "r-1"}),
+        ("reminders", {"action": "items", "list_id": "l-1"}),
+    ],
+)
+def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args: Any) -> None:
+    assert _prepare(session, tool, **args)["device_id"] == "phone"
+    assert session._device_client.asked_for[-1] == "phone"
+
+
+@pytest.mark.parametrize(
+    ("error", "unclear"),
+    [
+        (DeviceError("timeout"), True),
+        (DeviceError("disconnected"), True),
+        (DeviceError("cancelled"), True),
+        (DeviceError("disconnected", undone=True), False),
+        (DeviceError("cancelled", undone=True), False),
+        (DeviceError("failed", "title is empty"), False),
+        (DeviceError("busy"), False),
+    ],
+)
+def test_unclear_is_said_only_where_it_is(session: Any, error: DeviceError, unclear: bool) -> None:
+    session._device_client.answers["calendar_create"] = error
+    assert ("may or may not" in _run(session, "calendar", **NEW)) is unclear

@@ -23,6 +23,8 @@ _MAX_TITLE = 500
 _MAX_NOTES = 5_000
 _MAX_SEEN = 2_000
 _MAX_ALERT = 4 * 7 * 24 * 60
+_MAX_SHOWN = 500  # of one field, in a list of entries
+_LONG = ("location", "notes")
 
 LOOKS = {
     "calendar": {"calendars": "calendar_list", "events": "calendar_events"},
@@ -48,6 +50,7 @@ class Plan:
     lines: list[str] = field(default_factory=list)
     changes: bool = False
     device_id: str = ""  # where the entry lives; empty: any device that can
+    entry: tuple[str, str] | None = None  # shown from memory, nothing is sent
 
 
 class Seen:
@@ -55,13 +58,23 @@ class Seen:
 
     def __init__(self) -> None:
         self._rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+        # Entries whose location and notes the model has read to the end.
+        self._read: set[tuple[str, str]] = set()
 
     def add(self, kind: str, device_id: str, row: Any) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
             return
         if len(self._rows) >= _MAX_SEEN:
-            self._rows.pop(next(iter(self._rows)))
+            self.forget(*next(iter(self._rows)))
         self._rows[(kind, row["id"])] = (device_id, row)
+        self._read.discard((kind, row["id"]))
+
+    def mark_read(self, kind: str, row: dict[str, Any]) -> None:
+        if (kind, row.get("id")) in self._rows:
+            self._read.add((kind, row["id"]))
+
+    def was_read(self, kind: str, row_id: str) -> bool:
+        return (kind, row_id) in self._read
 
     def get(self, kind: str, row_id: str) -> tuple[str, dict[str, Any]]:
         try:
@@ -71,10 +84,19 @@ class Seen:
 
     def forget(self, kind: str, row_id: str) -> None:
         self._rows.pop((kind, row_id), None)
+        self._read.discard((kind, row_id))
+
+    def _place(self, kind: str, row_id: Any) -> dict[str, Any]:
+        row = self._rows.get((kind, row_id)) if isinstance(row_id, str) else None
+        return row[1] if row else {}
 
     def name(self, kind: str, row_id: Any) -> str:
-        row = self._rows.get((kind, row_id)) if isinstance(row_id, str) else None
-        return line(row[1].get("name")) if row else ""
+        return line(self._place(kind, row_id).get("name"))
+
+    def read_only(self, kind: str, row_id: Any) -> bool:
+        """Whether this calendar or list was listed, and as one that cannot be changed."""
+        place = self._place(kind, row_id)
+        return bool(place) and place.get("writable") is not True
 
 
 # -- reading arguments ---------------------------------------------------------
@@ -119,13 +141,19 @@ def _when(value: str, key: str, all_day: bool = False) -> date:
     except ValueError:
         example = "2027-01-31" if all_day else "2027-01-31T15:00:00+09:00"
         raise ValueError(f"{key} must look like {example} (got {value[:40]!r})") from None
-    if moment.tzinfo is None:
+    offset = moment.utcoffset()
+    if offset is None or offset.total_seconds() % 60:
         raise ValueError(f"{key} needs an offset, like 2027-01-31T15:00:00+09:00")
-    return moment
+    return moment.replace(microsecond=0)
 
 
 def _due(value: str) -> date:
     return _when(value, "due", all_day=len(value) == 10)
+
+
+def _iso(moment: date) -> str:
+    """The one way to write a time that every device reads."""
+    return moment.isoformat()
 
 
 def show_time(value: Any) -> str:
@@ -134,7 +162,9 @@ def show_time(value: Any) -> str:
     try:
         if len(text) == 10:
             return date.fromisoformat(text).strftime("%a %d %b %Y")
-        return datetime.fromisoformat(text).strftime("%a %d %b %Y, %H:%M (%Z)").replace(" ()", "")
+        moment = datetime.fromisoformat(text)
+        clock = "%H:%M:%S" if moment.second or moment.microsecond else "%H:%M"
+        return moment.strftime(f"%a %d %b %Y, {clock} (%Z)").replace(" ()", "")
     except ValueError:
         return text or "(no time)"
 
@@ -148,32 +178,51 @@ def _visible(text: str) -> str:
     return "\n" + approval_text.typed(text) if text else "(empty)"
 
 
+def _words(row: dict[str, Any], key: str) -> str:
+    value = row.get(key)
+    return value if isinstance(value, str) else ""
+
+
+def _name(row: dict[str, Any]) -> str:
+    """The whole title: two entries may differ only at the end of it."""
+    return approval_text.visible(_words(row, "title"))
+
+
 # -- calls ---------------------------------------------------------------------
 
 
 def plan(tool: str, args: dict[str, Any], seen: Seen) -> Plan:
     """Check a call and describe it.  Raises ValueError with text for the model."""
     action = (_text(args, "action") or "").lower()
-    known = [*LOOKS[tool], *CHANGES[tool]]
+    known = [*LOOKS[tool], "read", *CHANGES[tool]]
     if action not in known:
         raise ValueError(f"action must be one of {', '.join(known)}")
     builders: dict[tuple[str, str], Callable[[], Plan]] = {
         ("calendar", "calendars"): lambda: Plan("calendar_list", {}, "list calendars"),
         ("calendar", "events"): lambda: _events(args, seen),
+        ("calendar", "read"): lambda: _read(args, seen, "event"),
         ("calendar", "create"): lambda: _create_event(args, seen),
         ("calendar", "update"): lambda: _update_event(args, seen),
         ("calendar", "delete"): lambda: _delete_event(args, seen),
         ("reminders", "lists"): lambda: Plan("reminder_lists", {}, "list reminder lists"),
         ("reminders", "items"): lambda: _items(args, seen),
+        ("reminders", "read"): lambda: _read(args, seen, "reminder"),
         ("reminders", "create"): lambda: _create_item(args, seen),
         ("reminders", "complete"): lambda: _complete_item(args, seen),
     }
     return builders[(tool, action)]()
 
 
+def _read(args: dict[str, Any], seen: Seen, kind: str) -> Plan:
+    entry_id = _needed(args, "id")
+    device_id, row = seen.get(kind, entry_id)
+    title = f'read {kind} "{_name(row)}"'
+    return Plan("read", {}, title, device_id=device_id, entry=(kind, entry_id))
+
+
 def _events(args: dict[str, Any], seen: Seen) -> Plan:
-    start, end = _needed(args, "start"), _needed(args, "end")
-    first, last = _when(start, "start"), _when(end, "end")
+    first, last = _when(_needed(args, "start"), "start"), _when(_needed(args, "end"), "end")
+    start, end = _iso(first), _iso(last)
     if not first <= last <= first + timedelta(days=MAX_DAYS):
         raise ValueError(f"end must be after start, at most {MAX_DAYS} days")
     params: dict[str, Any] = {"start": start, "end": end}
@@ -195,13 +244,35 @@ def _writable(kind: str, row_id: str, seen: Seen) -> tuple[str, str]:
     return device_id, line(row.get("name"))
 
 
-def _details(args: dict[str, Any], params: dict[str, Any], lines: list[str]) -> None:
-    """Location, notes and alert, the same for a new and a changed event."""
-    for key, limit in (("location", _MAX_TITLE), ("notes", _MAX_NOTES)):
-        value = _text(args, key, limit)
-        if value is not None:
-            params[key] = value
-            lines.append(f"{key}: {_visible(value)}")
+def _texts(args: dict[str, Any]) -> dict[str, str]:
+    """Location and notes, as far as they were given."""
+    given = {"location": _text(args, "location"), "notes": _text(args, "notes", _MAX_NOTES)}
+    return {key: value for key, value in given.items() if value is not None}
+
+
+def _replace(key: str, value: str, event: dict[str, Any], seen: Seen) -> list[str]:
+    """What the person reads when *value* takes the place of all that is there."""
+    old = _words(event, key)
+    if not old:
+        return [f"{key}: {_visible(value)}"]
+    if not seen.was_read("event", event["id"]):
+        raise ValueError(
+            f"only part of this event was shown, and this replaces all of its {key}."
+            " Use action=read with its id first, then give the complete new text"
+        )
+    if approval_text.too_long(old):
+        raise ValueError(
+            f"the current {key} is too long for the user to check. Ask them to change it themselves"
+        )
+    if not value:
+        return [f"removes the {key}: {_visible(old)}"]
+    return [
+        f"replaces the current {key} with: {_visible(value)}",
+        f"current {key}, will be gone: {_visible(old)}",
+    ]
+
+
+def _alert(args: dict[str, Any], params: dict[str, Any], lines: list[str]) -> None:
     alert = args.get("alert_minutes")
     if alert is not None:
         if isinstance(alert, bool) or not isinstance(alert, int) or not 0 <= alert <= _MAX_ALERT:
@@ -214,9 +285,11 @@ def _create_event(args: dict[str, Any], seen: Seen) -> Plan:
     calendar_id, title = _needed(args, "calendar_id"), _needed(args, "title")
     device_id, calendar = _writable("calendar", calendar_id, seen)
     all_day = _bool(args, "all_day", False)
-    start, end = _needed(args, "start"), _needed(args, "end")
-    if _when(end, "end", all_day) < _when(start, "start", all_day):
+    first = _when(_needed(args, "start"), "start", all_day)
+    last = _when(_needed(args, "end"), "end", all_day)
+    if last < first:
         raise ValueError("end is before start")
+    start, end = _iso(first), _iso(last)
     params: dict[str, Any] = {
         "calendar_id": calendar_id,
         "title": title,
@@ -225,7 +298,10 @@ def _create_event(args: dict[str, Any], seen: Seen) -> Plan:
         "all_day": all_day,
     }
     lines = [_span(start, end) + (", all day" if all_day else ""), f"calendar: {calendar}"]
-    _details(args, params, lines)
+    for key, value in _texts(args).items():
+        params[key] = value
+        lines.append(f"{key}: {_visible(value)}")
+    _alert(args, params, lines)
     return Plan(
         "calendar_create",
         params,
@@ -236,9 +312,22 @@ def _create_event(args: dict[str, Any], seen: Seen) -> Plan:
     )
 
 
+def _changeable(kind: str, row: dict[str, Any], place: str, seen: Seen) -> None:
+    """Say no before the person is asked, where the device would say no after."""
+    if not isinstance(row.get("title"), str):
+        raise ValueError(f"the device sent no title for this {kind}, so it cannot be changed")
+    if seen.read_only(place, row.get(f"{place}_id")):
+        raise ValueError(f"this {kind} is in a {place} that cannot be changed")
+
+
 def _known_event(args: dict[str, Any], seen: Seen) -> tuple[str, dict[str, Any], dict[str, Any]]:
     event_id = _needed(args, "id")
     device_id, event = seen.get("event", event_id)
+    _changeable("event", event, "calendar", seen)
+    try:
+        _when(_words(event, "start"), "start", event.get("all_day") is True)
+    except ValueError:
+        raise ValueError("the device sent no usable start for this event") from None
     expect = {"title": event.get("title"), "start": event.get("start")}
     return device_id, event, {"id": event_id, "expect": expect}
 
@@ -254,6 +343,10 @@ def _about(event: dict[str, Any], seen: Seen) -> list[str]:
 
 def _update_event(args: dict[str, Any], seen: Seen) -> Plan:
     device_id, event, params = _known_event(args, seen)
+    if args.get("alert_minutes") is not None:
+        raise ValueError(
+            "the alert of an existing event cannot be changed. Tell the user to do it themselves"
+        )
     lines = _about(event, seen)
     before = len(params)
     if (title := _text(args, "title")) is not None:
@@ -263,31 +356,32 @@ def _update_event(args: dict[str, Any], seen: Seen) -> Plan:
         lines.append(f'new title: "{approval_text.visible(title)}"')
     was_all_day = event.get("all_day") is True
     all_day = _bool(args, "all_day", was_all_day)
-    start, end = _text(args, "start") or None, _text(args, "end") or None
+    given = {key: _text(args, key) for key in ("start", "end")}
+    times = {key: _when(value, key, all_day) for key, value in given.items() if value}
+    start, end = times.get("start"), times.get("end")
     if all_day != was_all_day:
         if not start or not end:
             raise ValueError("changing all_day needs start and end")
         params["all_day"] = all_day
         lines.append("all day" if all_day else "no longer all day")
-    for key, value in (("start", start), ("end", end)):
-        if value:
-            _when(value, key, all_day)
-            params[key] = value
-            lines.append(f"new {key}: {show_time(value)}")
-    if start and end and _when(end, "end", all_day) < _when(start, "start", all_day):
+    for key, moment in times.items():
+        params[key] = _iso(moment)
+        lines.append(f"new {key}: {show_time(params[key])}")
+    if end and end < (start or _when(event["start"], "start", all_day)):
         raise ValueError("end is before start")
     if start and not end:
         lines.append("it stays as long as it was")
-    _details(args, params, lines)
+    for key, text in _texts(args).items():
+        params[key] = text
+        lines += _replace(key, text, event, seen)
     if len(params) == before:
         raise ValueError("nothing to change was given")
-    name = line(event.get("title"), 200)
-    return Plan("calendar_update", params, f'change event "{name}"', lines, True, device_id)
+    return Plan("calendar_update", params, f'change event "{_name(event)}"', lines, True, device_id)
 
 
 def _delete_event(args: dict[str, Any], seen: Seen) -> Plan:
     device_id, event, params = _known_event(args, seen)
-    title = f'delete event "{line(event.get("title"), 200)}"'
+    title = f'delete event "{_name(event)}"'
     return Plan("calendar_delete", params, title, _about(event, seen), True, device_id)
 
 
@@ -308,8 +402,7 @@ def _create_item(args: dict[str, Any], seen: Seen) -> Plan:
     params: dict[str, Any] = {"list_id": list_id, "title": title}
     lines = [f"list: {name}"]
     if due := _text(args, "due"):
-        _due(due)
-        params["due"] = due
+        due = params["due"] = _iso(_due(due))
         lines.insert(0, f"due {show_time(due)}")
     if notes := _text(args, "notes", _MAX_NOTES):
         params["notes"] = notes
@@ -327,20 +420,33 @@ def _create_item(args: dict[str, Any], seen: Seen) -> Plan:
 def _complete_item(args: dict[str, Any], seen: Seen) -> Plan:
     item_id = _needed(args, "id")
     device_id, item = seen.get("reminder", item_id)
+    _changeable("reminder", item, "list", seen)
     done = _bool(args, "done", True)
     params = {"id": item_id, "expect": {"title": item.get("title")}, "done": done}
     lines = [f"due {show_time(item.get('due'))}"] if item.get("due") else []
     if name := seen.name("list", item.get("list_id")):
         lines.append(f"list: {name}")
-    title = f'mark reminder "{line(item.get("title"), 200)}" as {"done" if done else "not done"}'
+    title = f'mark reminder "{_name(item)}" as {"done" if done else "not done"}'
     return Plan("reminder_complete", params, title, lines, True, device_id)
 
 
 # -- answers -------------------------------------------------------------------
 
 
+def _short(row: dict[str, Any], key: str) -> str:
+    """The field on one line with its line breaks spelled out, and marked when cut."""
+    text = approval_text.visible(_words(row, key))
+    if len(text) <= _MAX_SHOWN:
+        return text
+    return f"{text[:_MAX_SHOWN]} [cut here, {len(text)} characters in all; action=read shows them]"
+
+
+def _is_short(row: dict[str, Any]) -> bool:
+    return all(_short(row, k) == approval_text.visible(_words(row, k)) for k in _LONG)
+
+
 def _event_row(event: dict[str, Any], seen: Seen) -> str:
-    parts = [f'- "{line(event.get("title"), 200)}"', _span(event.get("start"), event.get("end"))]
+    parts = [f'- "{_short(event, "title")}"', _span(event.get("start"), event.get("end"))]
     parts += [f"{k} {event[k]}" for k in ("start", "end") if isinstance(event.get(k), str)]
     if event.get("all_day") is True:
         parts.append("all day")
@@ -348,19 +454,19 @@ def _event_row(event: dict[str, Any], seen: Seen) -> str:
         parts.append("repeats")
     if calendar := seen.name("calendar", event.get("calendar_id")):
         parts.append(f"calendar {calendar}")
-    for key in ("location", "notes"):
-        if text := line(event.get(key), 500):
+    for key in _LONG:
+        if text := _short(event, key):
             parts.append(f"{key}: {text}")
     return "; ".join([*parts, f"id {line(event.get('id'), 300)}"])
 
 
 def _item_row(item: dict[str, Any], seen: Seen) -> str:
-    parts = [f'- [{"x" if item.get("done") is True else " "}] "{line(item.get("title"), 200)}"']
+    parts = [f'- [{"x" if item.get("done") is True else " "}] "{_short(item, "title")}"']
     if item.get("due"):
         parts.append(f"due {show_time(item.get('due'))}")
     if name := seen.name("list", item.get("list_id")):
         parts.append(f"list {name}")
-    if notes := line(item.get("notes"), 500):
+    if notes := _short(item, "notes"):
         parts.append(f"notes: {notes}")
     return "; ".join([*parts, f"id {line(item.get('id'), 300)}"])
 
@@ -370,7 +476,28 @@ def _place_row(row: dict[str, Any], _seen: Seen) -> str:
     return f"- {line(row.get('name'))}{fixed}; id {line(row.get('id'), 300)}"
 
 
-def answer(made: Plan, data: dict[str, Any], device_id: str, device: str, seen: Seen) -> str:
+def read(made: Plan, seen: Seen, fit: Callable[[str], str]) -> str:
+    """One entry in full.  *fit* cuts what is too much for the model."""
+    assert made.entry is not None
+    kind, entry_id = made.entry
+    _, row = seen.get(kind, entry_id)
+    texts = {key: _words(row, key) for key in _LONG}
+    head = (_event_row if kind == "event" else _item_row)({**row, **dict.fromkeys(_LONG)}, seen)
+    text = "\n".join([head, *(f"{k}: {_visible(v)}" for k, v in texts.items() if v)])
+    shown = fit(text)
+    if shown == text:
+        seen.mark_read(kind, row)
+    return shown
+
+
+def answer(
+    made: Plan,
+    data: dict[str, Any],
+    device_id: str,
+    device: str,
+    seen: Seen,
+    fit: Callable[[str], str] = str,
+) -> str:
     """Remember what the device sent, and write it out for the model."""
     on = f"on {line(device)}"
     key, kind, row = {
@@ -392,7 +519,13 @@ def answer(made: Plan, data: dict[str, Any], device_id: str, device: str, seen: 
         seen.add(kind, device_id, entry)
     text = "\n".join(row(entry, seen) for entry in rows)
     if made.changes:
-        return f"Done {on}: {made.title}." + (f"\n{text}" if text else "")
-    if data.get("more") is True:
-        text += "\n(there are more; ask for a shorter time or one list)"
-    return f"{key.capitalize()} {on}:\n{text or '(none)'}"
+        text = f"Done {on}: {made.title}." + (f"\n{text}" if text else "")
+    else:
+        if data.get("more") is True:
+            text += "\n(there are more; ask for a shorter time or one list)"
+        text = f"{key.capitalize()} {on}:\n{text or '(none)'}"
+    shown = fit(text)
+    if shown == text:
+        for entry in filter(_is_short, rows):
+            seen.mark_read(kind, entry)
+    return shown

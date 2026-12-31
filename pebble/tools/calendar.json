@@ -6,12 +6,12 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["calendars", "events", "create", "update", "delete"],
-        "description": "calendars: list them. events: from start to end, at most 62 days (calendar_id and query narrow it down). create: needs calendar_id, title, start, end. update: id and only what changes. delete: id."
+        "enum": ["calendars", "events", "read", "create", "update", "delete"],
+        "description": "calendars: list them. events: from start to end, at most 62 days (calendar_id and query narrow it down). read: one listed event with all of its notes. create: needs calendar_id, title, start, end. update: id and only what changes. delete: id."
       },
       "id": {
         "type": "string",
-        "description": "Event id, for update and delete."
+        "description": "Event id, for read, update and delete."
       },
       "calendar_id": {
         "type": "string",
@@ -35,15 +35,15 @@
       },
       "location": {
         "type": "string",
-        "description": "Empty clears it on update."
+        "description": "On update this replaces the whole location; empty removes it."
       },
       "notes": {
         "type": "string",
-        "description": "Empty clears them on update."
+        "description": "On update this replaces all notes, so give the complete new text; empty removes them."
       },
       "alert_minutes": {
         "type": "integer",
-        "description": "Alert this many minutes before."
+        "description": "For create: alert this many minutes before. Cannot be changed later."
       },
       "query": {
         "type": "string",

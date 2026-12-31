@@ -539,6 +539,65 @@ def test_looking_is_written_down(server: _Console) -> None:
     assert (who, what, detail["app"]) == ("ann", "device.look", "com.apple.Calculator")
 
 
+@pytest.mark.parametrize(
+    "action", ["calendar_list", "calendar_events", "reminder_lists", "reminder_items"]
+)
+def test_reading_the_calendar_is_written_down(server: _Console, action: str) -> None:
+    _Mac(server)
+    DeviceClient("ws-ann", "ann").request(_device_id(), action, {"query": "secret"})
+    who, what, detail = server.storage.audit[0]
+    assert (who, what, detail["action"]) == ("ann", "device.look", action)
+    assert "secret" not in str(detail)
+
+
+def test_the_client_finds_only_the_device_it_was_asked_for(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = DeviceClient("ws-ann", "ann")
+    rows = [
+        {"device_id": "mac", "capabilities": ["computer", "calendar"]},
+        {"device_id": "phone", "capabilities": ["calendar"]},
+    ]
+    monkeypatch.setattr(client, "list", lambda fresh=False: rows)
+    assert (client.find("calendar") or {})["device_id"] == "mac"
+    assert (client.find("calendar", "phone") or {})["device_id"] == "phone"
+    assert client.find("calendar", "gone") is None
+    assert client.find("computer", "phone") is None
+
+
+def test_an_error_says_whether_the_device_got_the_request(server: _Console) -> None:
+    def undone(device_id: str, timeout: float = 5) -> bool:
+        with pytest.raises(DeviceError) as e:
+            DeviceClient("ws-ann", "ann").request(device_id, "observe", {}, timeout=timeout)
+        return e.value.undone
+
+    assert undone("never connected")
+    mac = _Mac(server, lambda r: refused(r, "failed"))
+    assert not undone(_device_id())
+    mac.sock.close()
+    _until(lambda: not DeviceClient("ws-ann", "ann").list())
+    mac, first = _busy_mac(server)
+    assert undone(_device_id(), timeout=0.3)  # still waiting for its turn
+    first.join(10)
+    assert not undone(_device_id(), timeout=0.3)  # sent, and no answer
+
+
+def test_nothing_is_sent_when_the_time_is_up(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mac = _Mac(server)
+    device_id = _device_id()
+
+    def slow(self: Any) -> bool:
+        time.sleep(0.4)
+        return True
+
+    monkeypatch.setattr(console.Device, "login_ok", slow)
+    with pytest.raises(DeviceError) as e:
+        DeviceClient("ws-ann", "ann").request(device_id, "observe", {}, timeout=0.2)
+    assert e.value.code == "busy" and e.value.undone and not mac.requests()
+
+
 def test_one_chat_cannot_call_off_anothers_request(server: _Console) -> None:
     server.storage.chats["ws-2"] = {"user_id": "ann"}
     mac, first = _busy_mac(server)

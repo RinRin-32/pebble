@@ -380,6 +380,11 @@ Each chat has its own session, without saved logins. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
 
+You can watch: a **Browser** tab opens in the side panel when the agent starts,
+with the address, the title and a ring where it clicks. Close it any time and
+reopen it with **Show browser** in the chat. On a phone the chat has a small
+live picture; tap it for full screen. It is view only.
+
 ---
 
 ### computer
@@ -413,14 +418,18 @@ Not for sub-agents.
 
 | Parameter | Type   | Required | Description |
 |-----------|--------|----------|-------------|
-| `action`  | string | yes      | `calendars`, `events`, `create`, `update` or `delete`. |
-| `id`      | string | no       | Event, for `update` and `delete`. |
+| `action`  | string | yes      | `calendars`, `events`, `read`, `create`, `update` or `delete`. |
+| `id`      | string | no       | Event, for `read`, `update` and `delete`. |
 | `calendar_id` | string | no   | For `create`, and to narrow down `events`. |
-| `title`, `location`, `notes` | string | no | On `update`, an empty `location` or `notes` clears it. |
+| `title`, `location`, `notes` | string | no | On `update`, `location` and `notes` replace all that was there; empty removes it. |
 | `start`, `end` | string | no  | Time with offset, or a date for all-day events, where `end` is the last day. |
 | `all_day` | boolean | no      | Default false. |
-| `alert_minutes` | integer | no | Alert before the event. |
+| `alert_minutes` | integer | no | Alert before the event. Only for `create`. |
 | `query`   | string | no       | For `events`: only those with this text. |
+
+Long notes are cut in lists, and `read` shows one event in full. The agent can only
+replace a location or notes it has read to the end, and the approval shows the old
+text too.
 
 Only events listed in the same chat can be changed. The approval shows title and
 time; if the event is a different one by then, nothing happens. Of a repeating
@@ -434,8 +443,8 @@ The chat owner's own reminders, with the same rules as `calendar`.
 
 | Parameter | Type   | Required | Description |
 |-----------|--------|----------|-------------|
-| `action`  | string | yes      | `lists`, `items`, `create` or `complete`. |
-| `id`      | string | no       | Reminder, for `complete`. |
+| `action`  | string | yes      | `lists`, `items`, `read`, `create` or `complete`. |
+| `id`      | string | no       | Reminder, for `read` and `complete`. |
 | `list_id` | string | no       | For `create`, and to narrow down `items`. |
 | `title`, `notes` | string | no | For `create`. |
 | `due`     | string | no       | For `create`: time with offset, or a date. |
