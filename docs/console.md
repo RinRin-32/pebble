@@ -399,7 +399,7 @@ Reached through your icon → Settings → Administration, which lists what you
 have the rights for. Entries that are not pages of the settings yet open the
 older screen, with "‹ Settings" to go back. Provides user, API token, and channel link
 management with tabs that include Users, API Tokens, Channels,
-Schedules, Watches, Personas, Roles, Policies, Prompts, Judge,
+Schedules, Watches, Roles, Policies, Prompts, Judge,
 Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 [Governance](governance.md) for the Roles, Policies, Skills, Usage, and
 Audit tabs, and [Settings](settings.md) for the database-backed
@@ -430,6 +430,15 @@ live; edits apply without restart.
   did not take it
 - The default model, and which model is used for what (coordinators, sub-agents,
   safety check, voice, files, sorting), need the right `admin.settings` as well
+
+**Projects and personas** are in the settings under "Projects, personas, jobs"
+(rights `project.*` and `persona.*`, which need no administration right):
+
+- A project's page has its name, who sees it, its people, and what is in it: chats,
+  files and the number of memories. Only the owner changes who sees it, chooses
+  members and deletes it; members with `project.write` rename and archive it
+- A persona's page has its text and what it may use (see [Personas](personas.md)).
+  What the server refuses for a built-in or the default one is not offered
 
 **Skills** are in the settings under "Skills and MCP servers" (right `admin.skills`):
 

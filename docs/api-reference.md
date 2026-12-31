@@ -121,6 +121,10 @@ The response also sets a surface-scoped HttpOnly cookie containing the JWT
 Clears the surface-scoped auth cookie (`turnstone_auth_server` /
 `turnstone_auth_console`). No request body required.
 
+On the console it also disconnects the user's devices and takes back their yes for the
+location. It does so for the login in the cookie and for one in `Authorization: Bearer`.
+The token itself stays valid until it expires, so a client has to forget it.
+
 **Response:** `200`
 
 ```json

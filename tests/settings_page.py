@@ -33,7 +33,7 @@ def open_page(
         El.prototype.closest = () => null;
         El.prototype.focus = () => {{}};
         Object.defineProperty(El.prototype, "isConnected", {{ get() {{ return false; }} }});
-        globalThis.sessionStorage = {{ getItem: () => {json.dumps(rights)} }};
+        globalThis.sessionStorage = {{ getItem: (k) => (k === "ts.user_id" ? "me" : {json.dumps(rights)}) }};
         globalThis.location = {{ href: "https://pebble.example.com/#settings/x" }};
         const said = [], sent = [], opened = [], windows = [], asked = [], read = [], heads = [];
         globalThis.showToast = (t) => said.push(t);

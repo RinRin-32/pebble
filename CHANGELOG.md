@@ -73,6 +73,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   a password went into its feedback field, and Enter approved it. The focus now stays in
   the browser, in a message you are writing and in any other field, and a card takes no
   key in its first half second.
+- **Signing out in an app does the same as on the web page.** An app that sends its login in
+  the `Authorization` header got a yes, but its devices stayed connected and the approval
+  for the location stayed.
 - **Signing out forgets every live picture of a browser**, also of chats closed before. The
   next person in the same tab could see the last one.
 - **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
@@ -119,6 +122,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Projects and personas in the settings.** A page for each project with its people and what
+  is in it, and one for each persona with its text and what it may use; the old pages are gone.
+  Members with the right to change projects can rename one now. Before, the page also sent who
+  sees it, which only the owner may change, so the server refused.
 - **Skills in the settings**, under "Skills and MCP servers": the list, a page for each skill
   with its text, how it runs, its files and its safety check, and finding one in the public
   list or on GitHub. Of an installed skill only how it runs is sent when you save. The old
@@ -356,6 +363,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Nodes, server settings and certificates are pages of the settings**, for the computer and
+  the phone. Server settings have names instead of keys, can be searched, and show what is
+  wrong beside the field. "Voices for everyone" is under Models now.
+- **Coding jobs, Knowledge and the Map of skills are pages of the settings**, for the computer
+  and the phone. Each note has a page of its own with links to its neighbours, notes can be
+  searched, and a skill in the map opens its page. Coding jobs show the repository's name
+  instead of its id.
 - **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
   begins with Coordinator. What you choose stays until the page is loaded again.
 - **The administration is only in the settings** (your icon). The Manage groups left the side
@@ -442,6 +456,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
+  when a skill is saved, which could also change its safety check. "Check again" keeps what
+  you typed, and a text that is too long is refused instead of cut.
 - **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
   list, because pebble looked for them in the wrong place of its answer.
 - **Adding an MCP server from the public list takes the version shown.** Before, it took the

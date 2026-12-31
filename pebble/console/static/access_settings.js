@@ -190,7 +190,11 @@
       note("You see it only now. Keep it in a safe place."),
       buttons,
     );
-    // Escape is pressed too easily for something that never comes back.
+    // Escape is pressed too easily for something that never comes back.  Chrome
+    // lets a page refuse "cancel" only sometimes; the phone's Back is one too.
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") e.preventDefault();
+    });
     box.addEventListener("cancel", (e) => e.preventDefault());
     box.addEventListener("close", () => {
       shownNow = null;

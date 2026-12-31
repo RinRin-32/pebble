@@ -458,6 +458,23 @@ def test_a_new_token_is_shown_once() -> None:
     assert "No tokens yet" in out["text"] and "ts_once" not in out["text"]
 
 
+@pytest.mark.parametrize("event", ["keydown", "cancel"])
+def test_escape_does_not_close_a_new_token(event: str) -> None:
+    """The key itself as well: Chrome lets a page refuse "cancel" only sometimes."""
+    steps = f"""
+        const box = document.body.all().find((e) => e.tag === "dialog");
+        const refused = (key) => {{
+          let stopped = false;
+          box.on["{event}"]({{ key, preventDefault: () => (stopped = true) }});
+          return stopped;
+        }};
+        said.push(refused("Escape"));
+        if ("{event}" === "keydown") said.push(refused("Tab"));
+    """
+    said = _run("tokens-ben", _MAKE + steps, tokens=_ONCE)["said"]
+    assert said == ([True, False] if event == "keydown" else [True])
+
+
 def _late(meanwhile: str) -> Any:
     """Somebody does *meanwhile* before the server answers."""
     slow = (
