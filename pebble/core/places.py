@@ -164,41 +164,49 @@ def why_not(error: DeviceError, device: str) -> str:
 _STAYS = frozenset(
     [
         *("read_file", "search", "diff_file", "write_file", "edit_file", "bash_output"),
-        *("kill_shell", "memory", "recall", "skills", "tool_search", "tts", "task_agent"),
+        *("kill_shell", "recall", "skills", "tool_search", "tts", "task_agent"),
         "location",
     ]
 )
 _ANSWERED = re.compile(r"^Position: (-?\d+\.\d+), (-?\d+\.\d+) \(", re.MULTILINE)
+# In somebody's words: two numbers next to each other with three decimals or more.
+# With fewer, a chat full of prices or measurements would ask all the time.
+_FINE = r"\d{1,3}\.\d{3,}"
+_PAIR = re.compile(rf"(?<![\d.])({_FINE})(?=\D{{1,20}}({_FINE}))")
 _DECIMAL = re.compile(r"(?<![\d.])\d{1,3}\.\d+")
-_NEAR = 0.1  # degrees, about 11 km
+# Tools whose answers may hold a position, also one that another chat was told.
+TELL = ("location", "recall", "memory")
 
 
 def positions_in(messages: Iterable[dict[str, Any]]) -> list[Position]:
     """The positions a chat was told, from the answers in it."""
     tools: dict[Any, str] = {}
-    found = []
+    found: list[Position] = []
     for msg in messages:
         for call in msg.get("tool_calls") or ():
             tools[call.get("id")] = (call.get("function") or {}).get("name", "")
         text = msg.get("content")
-        if (
-            msg.get("role") == "tool"
-            and tools.get(msg.get("tool_call_id")) == "location"
-            and isinstance(text, str)
-        ):
-            found += positions_in_text(text)
-    return found
+        if msg.get("role") == "tool" and isinstance(text, str):
+            found += positions_told(tools.get(msg.get("tool_call_id"), ""), text)
+    return list(dict.fromkeys(found))
 
 
-def positions_in_text(text: str) -> list[Position]:
-    return [(float(a), float(b)) for a, b in _ANSWERED.findall(text)]
+def positions_told(tool: str, text: str) -> list[Position]:
+    """The positions in one answer of *tool*."""
+    if tool not in TELL:
+        return []
+    if tool == "location":
+        return [(float(a), float(b)) for a, b in _ANSWERED.findall(text)]
+    pairs = ((float(a), float(b)) for a, b in _PAIR.findall(text))
+    # Two numbers below 1 are a share or a score, not a place anybody is at.
+    return [(a, b) for a, b in pairs if min(a, b) <= 90 and 1 <= max(a, b) <= 180]
 
 
 def carries(tool: str, arguments: Any, positions: list[Position]) -> bool:
     """Whether this call could take one of *positions* out of the chat.
 
     A floor, not a promise: it finds both numbers, written with at least one
-    decimal, also rounded or in an address.  Not a town's name, nor numbers that
+    decimal, also rounded to about 10 km or in an address.  Not a town's name, nor numbers that
     were encoded, taken apart or put into a file first.
     """
     if not positions or tool in _STAYS:
@@ -207,10 +215,19 @@ def carries(tool: str, arguments: Any, positions: list[Position]) -> bool:
     with suppress(ValueError):
         text = json.dumps(json.loads(text), ensure_ascii=False)  # "\u0033" is a 3
     numbers = [float(n) for n in _DECIMAL.findall(unquote(unquote(text)))]
+    # By tenths, two of each at most: enough to tell, and quick for long lists.
+    at: dict[int, list[int]] = {}
+    for i, number in enumerate(numbers):
+        same = at.setdefault(round(number * 10), [])
+        if len(same) < 2:
+            same.append(i)
+
+    def near(value: float) -> set[int]:
+        tenth = round(abs(value) * 10)
+        return {i for t in (tenth - 1, tenth, tenth + 1) for i in at.get(t, ())}
+
     for lat, lon in positions:
-        lats, lons = (
-            {i for i, n in enumerate(numbers) if abs(n - abs(at)) <= _NEAR} for at in (lat, lon)
-        )
+        lats, lons = near(lat), near(lon)
         if lats and lons and len(lats | lons) > 1:
             return True
     return False

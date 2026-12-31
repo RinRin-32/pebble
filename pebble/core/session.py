@@ -828,6 +828,14 @@ def _format_search_results(
 # change.  ``coordinator`` is COORDINATOR-only and ``project`` needs the
 # workstream attached to an accessible project (see
 # :meth:`ChatSession._validate_scope`); the others are kind-agnostic.
+# Who can read a memory outside the chat that saved it, for the owner's approval.
+_MEMORY_READERS = {
+    "global": "everybody on this pebble",
+    "project": "everybody in this project",
+    "user": "all your chats",
+    "coordinator": "all your coordinators",
+}
+
 _VALID_MEMORY_SCOPES: tuple[str, ...] = (
     "global",
     "workstream",
@@ -3474,6 +3482,9 @@ class ChatSession:
         waiting for the fold."""
         if is_error:
             self._tool_error_flags[call_id] = True
+        elif name in places.TELL:
+            known = self._known_positions()
+            known.extend(set(places.positions_told(name, output)).difference(known))
         if status is not None:
             self._tool_status[call_id] = status
         timing = self._pop_tool_timing(call_id)
@@ -11889,9 +11900,15 @@ class ChatSession:
     def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         """Ask the owner before a call takes the position they gave out of the chat."""
         arguments = (call.get("function") or {}).get("arguments") or ""
-        if "execute" in item and places.carries(
-            str(item.get("func_name")), arguments, self._known_positions()
-        ):
+        tool, shown = str(item.get("func_name")), str(item.get("preview") or "")
+        if tool == "memory":
+            scope = item.get("scope")
+            if item.get("action") != "save" or scope == "workstream":
+                return item  # reads, or stays with this chat
+            shown = f"    saves for {_MEMORY_READERS.get(str(scope), 'others')}:\n" + (
+                approval_text.typed(str(item.get("content")))
+            )
+        if "execute" in item and places.carries(tool, arguments, self._known_positions()):
             item.update(
                 carries_position=True,
                 needs_approval=True,
@@ -11902,7 +11919,7 @@ class ChatSession:
                 routine=False,
                 on_its_own=False,
                 approver=self._user_id,
-                preview=f"    contains a position from this chat\n{item.get('preview', '')}",
+                preview=f"    contains a position from this chat\n{shown}",
             )
         return item
 
@@ -20198,8 +20215,6 @@ class ChatSession:
             self._report_tool_result(call_id, "location", f"Error: {why}", is_error=True)
             self._check_cancelled()
             return call_id, f"Error: {why}"
-        if plan.action == "location_get":
-            self._known_positions().extend(places.positions_in_text(output))
         self._agenda_seen.device["location"] = device_id
         self._report_tool_result(call_id, "location", output)
         return call_id, output

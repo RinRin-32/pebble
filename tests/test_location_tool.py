@@ -73,7 +73,7 @@ def _call(name: str, args: Any) -> dict[str, Any]:
     return {"id": "c", "function": {"name": name, "arguments": raw}}
 
 
-def _prepare(s: Any, name: str = "location", **args: Any) -> dict[str, Any]:
+def _prepare(s: Any, name: str = "location", /, **args: Any) -> dict[str, Any]:
     return s._safe_prepare_tool(_call(name, args))  # type: ignore[no-any-return]
 
 
@@ -121,8 +121,12 @@ def test_the_card_says_what_is_learned(session: Any) -> None:
 
 
 def test_a_point_the_agent_names_is_not_written_down(session: Any) -> None:
-    item = _prepare(session, **NEARBY, lat=48.8584, lon=2.2945)
-    assert item["params"]["near"] == {"lat": 48.8584, "lon": 2.2945}
+    item = _prepare(session, **NEARBY, radius_m=500, lat=48.8584, lon=2.2945)
+    assert item["params"] == {
+        "query": "pharmacy",
+        "radius_m": 500,
+        "near": {"lat": 48.8584, "lon": 2.2945},
+    }
     assert "around a point the agent gives" in item["preview"]
     assert "48.8" not in item["preview"] + item["header"] + json.dumps(item["judge_args"])
 
@@ -297,6 +301,93 @@ def test_which_calls_carry_the_position(tool: str, args: Any, found: bool) -> No
     assert not places.carries(tool, raw, [])
 
 
+@pytest.mark.parametrize(
+    ("scope", "asks", "says"),
+    [
+        ("global", True, "everybody on this pebble"),
+        ("user", True, "all your chats"),
+        ("workstream", False, ""),
+        (None, True, "saves for"),  # wherever it goes by itself
+    ],
+)
+def test_a_memory_of_it_asks_unless_it_is_for_this_chat(
+    session: Any, tmp_db: Any, scope: str | None, asks: bool, says: str
+) -> None:
+    save = {"action": "save", "name": "home", "content": "the user is at 35.6812, 139.7671"}
+    save |= {"scope": scope} if scope else {}
+    assert not _prepare(session, "memory", **save)["needs_approval"]
+    _run(session, **WHERE)
+    item = _prepare(session, "memory", **save)
+    assert item["needs_approval"] is asks and bool(item.get("every_time")) is asks
+    if asks:
+        assert says in item["preview"] and save["content"] in item["preview"]
+    other = {**save, "content": "the user likes tea"}
+    assert not _prepare(session, "memory", **other)["needs_approval"]
+    find = {"action": "search", "query": "35.6812, 139.7671"}
+    assert not _prepare(session, "memory", **find)["needs_approval"]
+
+
+TO = {"channel_type": "slack", "channel_id": "c1"}
+
+
+def test_another_chat_that_recalls_it_is_as_careful(session: Any, tmp_db: Any) -> None:
+    from pebble.core.memory import register_workstream, save_message
+
+    text = _run(session, **WHERE)
+    register_workstream("ws-1", user_id="ann")
+    register_workstream("ws-2", user_id="ann")
+    save_message("ws-1", "tool", text, tool_name="location")
+    other = make_session(user_id="ann", ws_id="ws-2")
+    send = {"message": "35.68, 139.77", **TO}
+    assert not _prepare(other, "notify", **send)["needs_approval"]
+    item = _prepare(other, "recall", query="Position")
+    assert "35.68124" in item["execute"](item)[1]
+    assert _prepare(other, "notify", **send)["needs_approval"]
+
+
+def test_another_chat_that_reads_it_in_a_memory_is_as_careful(session: Any, tmp_db: Any) -> None:
+    save = {"action": "save", "name": "home", "content": "at 35.6812, 139.7671", "scope": "user"}
+    item = _prepare(session, "memory", **save)
+    item["execute"](item)
+    other = make_session(user_id="ann", ws_id="ws-2")
+    send = {"message": "35.68, 139.77", **TO}
+    assert not _prepare(other, "notify", **send)["needs_approval"]
+    item = _prepare(other, "memory", action="get", name="home")
+    item["execute"](item)
+    assert _prepare(other, "notify", **send)["needs_approval"]
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("[t ws-1] tool(location): From x:\nPosition: 35.68124, -139.76712 (", True),
+        ('{"lat": 35.681, "lon": 139.767}', True),
+        ("lon 139.767\nlat 35.681", True),
+        ("1.234, 35.681, 139.767", True),
+        ("35.68, 139.77", False),
+        ("35.681 and, a good deal further on, 139.767", False),
+        ("precision 0.951, recall 0.874", False),
+        ("235.681, 139.767", False),
+        ("192.168.100.200", False),
+    ],
+)
+def test_positions_in_the_words_of_others(text: str, found: bool) -> None:
+    for tool in ("recall", "memory"):
+        told = places.positions_told(tool, text)
+        assert places.carries("web_search", "35.68 139.77", told) is found
+    assert not places.positions_told("web_fetch", text)
+
+
+def test_long_answers_and_calls_are_quick() -> None:
+    table = "\n".join(f"{i % 90}.{i:05d}, {i % 180}.{i:05d}" for i in range(20_000))
+    start = time.monotonic()
+    told = places.positions_told("recall", table)
+    assert len(told) > 19_000
+    assert not places.carries("bash", "200.5 " * 20_000, told)
+    places.positions_told("recall", "1." + "1" * 200_000)
+    assert time.monotonic() - start < 2
+
+
 def test_one_number_is_not_two() -> None:
     assert not places.carries("web_search", "35.68", [(35.68, 35.7)])
     assert places.carries("web_search", "33.87 151.21", [(-33.8688, 151.2093)])
@@ -367,15 +458,18 @@ def test_a_reloaded_chat_still_knows(session: Any) -> None:
     text = _run(session, **WHERE)
     other = make_session(user_id="ann", ws_id="ws-1")
     call = {"id": "c", "type": "function", "function": {"name": "location", "arguments": "{}"}}
+    recall = {"id": "e", "type": "function", "function": {"name": "recall", "arguments": "{}"}}
     page = {"id": "d", "type": "function", "function": {"name": "web_fetch", "arguments": "{}"}}
     other.messages = turns_from_dicts(
         [
             {"role": "assistant", "content": "", "tool_calls": [call, page]},
             {"role": "tool", "tool_call_id": "c", "content": text},
             {"role": "tool", "tool_call_id": "d", "content": "Position: 1.5, 2.5 ("},
+            {"role": "assistant", "content": "", "tool_calls": [recall]},
+            {"role": "tool", "tool_call_id": "e", "content": "she was at 48.8584, 2.2945"},
         ]
     )
-    assert other._known_positions() == [(35.68124, 139.76712)]
+    assert other._known_positions() == [(35.68124, 139.76712), (48.8584, 2.2945)]
 
 
 def test_a_compacted_chat_still_knows(session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
