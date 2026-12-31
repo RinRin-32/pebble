@@ -19,7 +19,8 @@ Then set **Settings → tools → browser_url** to `http://browser-gateway:8000`
 | `BROWSER_MAX_SESSIONS` | `1` | Browsers open at once. Each takes 300 MB or more; the container stops at 2 GB. |
 
 With all browsers taken, a chat may take over one that was idle for 2 minutes.
-A browser unused for 10 minutes is closed. Nothing is kept, unless a person
+A browser unused for 10 minutes is closed, and
+one that was left running without a chat is ended after about a minute. Nothing is kept, unless a person
 switched on [saved logins](#saved-logins).
 
 ## Watching it
@@ -72,7 +73,8 @@ logins** in the console. The page lists their saved sites, each with **Forget**.
   tick or not. Only cookies of saved sites are kept; the rest of the browser's
   profile is still thrown away, downloads included.
 - Switched on while a browser is open, it counts for that one too, as long as no
-  site is saved yet. Later it counts from the next browser.
+  site is saved yet. Later it counts from the next browser. While a person uses a
+  browser that keeps no logins, the live window says so.
 - They are used only in chats the person has to themselves, and only in turns
   they started: not where somebody else wrote, nor in a project others can see,
   nor by watches, schedules or coordinators. If one of those uses the chat's

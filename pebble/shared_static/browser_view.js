@@ -407,6 +407,7 @@ export class BrowserView {
   renderOffer(feed) {
     const sites = feed.owner && !feed.held.on ? feed.offer : [];
     this.offerEl.hidden = !sites.length;
+    this.root.dataset.offer = String(!!sites.length);
     if (this.offered === sites.join(" ")) return; // the ticks stay
     this.offered = sites.join(" ");
     const boxes = sites.map((site) => {
@@ -454,7 +455,8 @@ export class BrowserView {
           ? "Taking over is not set up: PEBBLE_BROWSER_TOKEN is missing."
           : ""
         : ready
-          ? "You are using the browser. The agent waits."
+          ? "You are using the browser. The agent waits." +
+            (feed.held.private ? "" : " Logins are not kept in this browser.")
           : "Waiting for the agent to finish its step…";
     this.noteEl.hidden = !on && !blank && !feed.refused;
     this.root.dataset.blank = String(blank);

@@ -1276,6 +1276,9 @@ eq(sent(1).map((m) => m.text || m.type), ["a", "b", "release"], "then all, in or
             """
 const { view, say, sent } = await using();
 eq(view.windowBtn.hidden, true, "one window");
+const kept = () => !view.noteEl.textContent.includes("Logins are not kept in this browser.");
+eq(kept(), false, "says that a login would be lost"); say({ type: "held", on: true, ready: true, private: true });
+eq([kept(), view.noteEl.textContent.length > 0], [true, true], "and not where it is saved");
 say({ type: "windows", count: 2 }); eq(view.windowBtn.hidden, false, "two");
 view.windowBtn.click(); eq(sent(), [{ type: "window" }], "asks for the other");
 say({ type: "renew" }); say({ type: "held", on: true, ready: true });
@@ -1309,10 +1312,11 @@ eq(held({ private: true }), ["false", true], "the owner watches");
             """
 const { view, say, sent } = await using(false);
 const offer = view.offerEl;
-eq(offer.hidden, true, "nothing to offer");
+eq([offer.hidden, view.root.dataset.offer], [true, "false"], "nothing to offer");
 say({ type: "offer", sites: ["a.example", "b.example"] });
 const boxes = () => offer.children.filter((c) => c.tagName === "LABEL").map((l) => l.children[0]);
 eq([offer.hidden, boxes().map((b) => !!b.checked)], [false, [false, false]], "nothing is ticked");
+eq(view.root.dataset.offer, "true", "the styles make room for it");
 boxes()[1].checked = true; say({ type: "windows", count: 1 });
 eq(!!boxes()[1].checked, true, "ticks stay");
 offer.children.at(-2).click(); offer.children.at(-1).click();

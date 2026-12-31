@@ -223,7 +223,18 @@
   flex-direction: row;
 }
 .live-window[data-form="small"]
-  :is(.live-bar, .browser-button, .browser-title, .browser-offer) {
+  :is(.live-bar, .browser-button, .browser-title) {
+  display: none;
+}
+/* Only its question, as a hint; a tap shows the rest. */
+.live-window[data-form="small"] .browser-offer {
+  flex: 1 1 0;
+  align-self: center;
+  max-height: none;
+  padding: 0 6px;
+  border: 0;
+}
+.live-window[data-form="small"] .browser-offer > :not(:first-child) {
   display: none;
 }
 .live-window[data-form="small"] :is(.browser-view, .computer-view) {
@@ -242,6 +253,20 @@
   min-width: 0;
   background: none;
   border: 0;
+}
+/* Little room: the choice comes before the address. */
+.live-window:is([data-form="small"], [data-form="half"])
+  .browser-view[data-offer="true"]
+  .browser-bar {
+  display: none;
+}
+.live-window[data-form="half"] .browser-offer {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: none;
+}
+.live-window[data-form="half"] .browser-stage {
+  min-height: 24px;
 }
 /* Why there is no picture is worth the room. */
 .live-window[data-form="small"] .browser-view:not([data-blank="true"]) .browser-note {
