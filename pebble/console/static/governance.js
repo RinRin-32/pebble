@@ -3009,7 +3009,7 @@ function renderJudgeSettings() {
   let html = "";
   for (let i = 0; i < _judgeSettings.length; i++) {
     const s = _judgeSettings[i];
-    // Model-role pickers live in Models → Roles, not here, so the judge
+    // Model-role pickers live in the settings, Models, not here, so the judge
     // model and the output-guard judge model are skipped on this tab.
     if (s.key === "judge.model" || s.key === "judge.output_guard_model")
       continue;

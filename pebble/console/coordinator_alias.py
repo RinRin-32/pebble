@@ -15,7 +15,7 @@ Tiers, in priority order:
   1. **Explicit pin** — per-call ``model_alias`` arg (factory only) or
      the ``coordinator.model_alias`` ConfigStore setting.
   2. **System default** — ``model.default_alias`` ConfigStore setting,
-     admin-managed in the Models tab.  Validated against
+     admin-managed in the settings, Models.  Validated against
      ``registry.has_alias()`` — a stale or typo'd value falls through
      with a logged warning rather than 503ing.
   3. **Registry default** — ``registry.default`` (config.toml

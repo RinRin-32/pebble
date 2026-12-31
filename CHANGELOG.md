@@ -95,6 +95,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Models in the settings.** The list, a page for each model and what each is used for are
+  in the settings now, in plain words, also on a phone; the old page is gone. New: xAI can be
+  chosen as the provider, the page names the nodes that did not take a change, and values the
+  page does not know are kept when you save.
 - **Users and roles in the settings.** Each person has a page with everything an admin can
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;

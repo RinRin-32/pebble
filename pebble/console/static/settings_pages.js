@@ -431,6 +431,7 @@
       lead: "Which models there are, and what each is used for.",
       icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
       tabs: { models: "Models" },
+      load: "loadModels",
     },
     {
       id: "activity",
@@ -589,11 +590,15 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role)-([\w-]+)$/.exec(id);
-      if (one && mayOpen(one[1] + "s"))
-        return one[1] === "user"
-          ? window.personPage(id, one[2])
-          : window.rolePage(id, one[2]);
+      const one = /^(user|role|model)-([\w-]+)$/.exec(id);
+      if (one) {
+        const page = {
+          user: window.personPage,
+          role: window.rolePage,
+          model: window.modelPage,
+        }[one[1]];
+        return mayOpen(one[1] + "s") ? page(id, one[2]) : null;
+      }
       if (id === EVERYONES_VOICES.id)
         return holds("admin.models") ? EVERYONES_VOICES : null;
       const pages = this.groups().flatMap((g) => g.pages);

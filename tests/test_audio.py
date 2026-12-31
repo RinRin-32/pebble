@@ -112,14 +112,6 @@ class TestModelSupportsRole:
     def test_unknown_role(self):
         assert not audio.model_supports_role(_Cfg("whisper-1"), "vision_eval")
 
-    def test_hint_seed_lists_are_pinned(self):
-        # Mirrored verbatim in admin.js AUDIO_MODEL_HINTS — if these change,
-        # update the JS dropdown gate too (this pin makes the change deliberate).
-        assert audio._AUDIO_MODEL_HINTS == {
-            "stt": ("transcribe", "whisper", "-asr"),
-            "tts": ("tts-", "-tts"),
-        }
-
 
 # ---------------------------------------------------------------------------
 # Role resolution

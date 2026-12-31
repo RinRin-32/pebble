@@ -3522,7 +3522,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
     if coord_mgr is None:
         registry_err = getattr(request.app.state, "coord_registry_error", "") or ""
         msg = "Coordinator subsystem not initialized. " + (
-            registry_err or "Add a model definition in the admin Models tab."
+            registry_err or "Add a model in the settings, under Models."
         )
         return None, JSONResponse({"error": msg}, status_code=503)
     if config_store is None:
@@ -3553,7 +3553,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
             {
                 "error": (
                     f"{hint} does not resolve: {exc}. "
-                    "Add or enable a model in the admin Models tab."
+                    "Add or switch on a model in the settings, under Models."
                 )
             },
             status_code=503,
@@ -10034,7 +10034,7 @@ def _emit_models_changed(request: Request) -> None:
 
 # Settings whose change should refresh the model dropdown / Roles UI in
 # every connected browser — covers the global default plus the per-role
-# overrides surfaced in the admin Models → Roles sub-tab.  Additions
+# overrides surfaced in the settings, Models.  Additions
 # here are purely additive (e.g. future ``perception.*.model`` keys).
 _MODEL_AFFECTING_SETTING_KEYS: frozenset[str] = frozenset(
     {
