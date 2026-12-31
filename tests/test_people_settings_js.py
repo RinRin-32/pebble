@@ -223,6 +223,55 @@ def test_roles_new_ones_first() -> None:
     assert len(out["sent"]) == 1 and out["said"] == ["No, not this"]
 
 
+_BOSS = _ROLES[1] | {"role_id": "boss", "display_name": "Boss", "effective": ["admin.users"]}
+_TOKENS = [
+    {"name": "laptop", "token_prefix": "ts_1", "expires": None},
+    {"name": "gone", "token_prefix": "ts_2", "expires": "2001-01-01T00:00:00"},
+]
+_LINKS = [{"channel_type": "discord", "channel_user_id": "123"}]
+
+
+def _give(role: str, yes: bool = True, **answers: Any) -> dict[str, Any]:
+    known = _ANSWERS["/v1/api/admin/roles"]
+    _ANSWERS["/v1/api/admin/roles"] = {"roles": [*_ROLES, _BOSS]}
+    ask = f"globalThis.confirm = (t) => {{ said.push(t); return {json.dumps(yes)}; }};"
+    try:
+        return _run(
+            "user-ben",
+            ask + f"await press('Change: Roles'); tick('{role}'); await press('Save');",
+            **({"tokens": {"tokens": _TOKENS}, "channels": {"channels": _LINKS}} | answers),
+        )
+    finally:
+        _ANSWERS["/v1/api/admin/roles"] = known
+
+
+def test_an_administration_role_first_shows_who_else_gets_it() -> None:
+    out = _give("Boss")
+    assert "API token: laptop\nDiscord: 123\n" in out["said"][0] and "gone" not in out["said"][0]
+    assert out["sent"] == [["POST", f"{_BEN}/roles", {"role_id": "boss"}]]
+    out = _give("Boss", yes=False)
+    assert len(out["said"]) == 1 and out["sent"] == []
+
+
+def test_nothing_to_ask_about() -> None:
+    assert _give("Own")["said"] == ["Roles saved"]  # no administration
+    out = _give("Boss", tokens={"tokens": []}, channels={"channels": []})
+    assert out["said"] == ["Roles saved"]
+    has = {"roles": [{"role_id": "boss", "display_name": "Boss"}]}
+    assert _give("Own", roles=has)["said"] == ["Roles saved"]  # has it already
+
+
+def test_an_unknown_answer_about_tokens_gives_no_role() -> None:
+    assert _give("Boss", channels={})["sent"] == []
+
+
+def test_an_extra_right_the_page_does_not_offer_is_kept() -> None:
+    state = _ANSWERS[f"{_BEN}/capabilities"] | {"capabilities": ["code", "other"]}
+    steps = "await press('Change: Extra rights'); tick('full'); await press('Save');"
+    out = _run("user-ben", steps, capabilities=state)
+    assert out["sent"][0][2] == {"capabilities": ["code", "full", "other"]}
+
+
 @pytest.mark.parametrize(
     ("who", "why"),
     [
