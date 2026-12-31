@@ -1138,3 +1138,18 @@ def test_popup_menu_shared_helper() -> None:
     assert 'prefer: "up"' in shell, (
         "the footer chip sits at the viewport bottom — the menu pops upward"
     )
+
+
+def test_every_launcher_kind_has_its_own_highlight() -> None:
+    """Each kind on the home page wears a colour of its own when it is picked."""
+    page = (_ROOT / "pebble/console/static/index.html").read_text(encoding="utf-8")
+    css = _SHELL_CSS.read_text(encoding="utf-8")
+    kinds = re.findall(r'class="kind-btn (kind-btn--\w+)', page)
+    assert len(kinds) == 4
+    colours = []
+    for kind in kinds:
+        rule = re.search(rf"\.{kind}\.active \{{[^}}]*?\n  color: (var\(--\w+\));", css)
+        assert rule, f"{kind} has no highlight"
+        assert f".{kind}.active .kind-led {{" in css
+        colours.append(rule.group(1))
+    assert len(set(colours)) == len(colours)
