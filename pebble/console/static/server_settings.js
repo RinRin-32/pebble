@@ -188,10 +188,11 @@
           ? "empty"
           : String(value);
 
-  /** Draws one setting into `box`.  After a save only this one is drawn again,
+  /** Draws one setting into `box`; `s` may bring a name, a warning and the
+      address it is saved at.  After a save only this one is drawn again,
       so that what somebody typed into another one stays. */
   function drawSetting(box, s, aliases) {
-    const name = NAMES[s.key] || s.key;
+    const name = s.name || NAMES[s.key] || s.key;
     const again = (now) => drawSetting(box, { ...s, ...now }, aliases).focus();
     const about = [
       s.description,
@@ -210,7 +211,7 @@
     }
     const before = i.type === "checkbox" ? i.checked : i.value;
 
-    const [bad, warning] = DANGER[s.key] || [];
+    const [bad, warning] = s.danger || DANGER[s.key] || [];
     /** False when somebody thinks better of it. */
     const sure = (value) =>
       !warning || value !== bad || window.confirm(warning + " Save it?");
@@ -220,7 +221,11 @@
     problem.setAttribute("role", "alert");
     const send = (b, method, body) => {
       b.disabled = true;
-      return ask(SETTINGS + "/" + encodeURIComponent(s.key), method, body)
+      return ask(
+        (s.url || SETTINGS) + "/" + encodeURIComponent(s.key),
+        method,
+        body,
+      )
         .then((d) => {
           showToast(
             (method === "PUT" ? "Saved" : "Back to the usual value") +
@@ -369,5 +374,6 @@
     );
   }
 
+  window.SettingsUI.drawSetting = drawSetting;
   window.loadServerSettings = loadServerSettings;
 })();

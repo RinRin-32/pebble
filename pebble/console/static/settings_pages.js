@@ -510,6 +510,7 @@
       lead: "How pebble judges a step before it runs.",
       icon: "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4",
       tabs: { judge: "Safety check" },
+      load: "loadSafety",
     },
     {
       id: "models",
@@ -525,6 +526,7 @@
       lead: "What was used, who did what, and what is remembered.",
       icon: "M4 20V10M10 20V4M16 20v-7M21 20H3",
       tabs: { usage: "Usage", audit: "Activity log", memories: "Memories" },
+      loads: { usage: "loadUsage", audit: "loadActivity", memories: "loadMemories" },
     },
     {
       id: "server",
@@ -716,7 +718,7 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model|skill|mcp|project|persona|note)-([\w-]+)$/.exec(
+      const one = /^(user|role|model|skill|mcp|project|persona|note|safety|memory)-([\w-]+)$/.exec(
         id,
       );
       if (one) {
@@ -729,6 +731,8 @@
           project: ["projects", window.projectPage],
           persona: ["personas", window.personaPage],
           note: ["knowledge", window.notePage],
+          safety: ["judge", window.safetyPage],
+          memory: ["memories", window.memoryPage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;
       }

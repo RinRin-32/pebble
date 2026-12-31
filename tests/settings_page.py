@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 def open_page(
-    code: Path,
+    code: Path | tuple[Path, ...],
     page: str,
     steps: str = "",
     *,
@@ -21,10 +21,11 @@ def open_page(
     refuse: str = "",
     agree: bool = True,
 ) -> dict[str, Any]:
-    """Opens *page* of *code*, does *steps*; what was sent, said, opened and is shown.
+    """Opens *page* of *code* (one file or some in their order), does *steps*; what was sent, said, opened and is shown.
 
     *refuse* is a part of the requests the server says no to, *agree* the
     answer to each question of the page."""
+    files = code if isinstance(code, tuple) else (code,)
     return _node(  # type: ignore[no-any-return]
         f"""
         globalThis.window = globalThis;
@@ -52,7 +53,7 @@ def open_page(
         {_menu()}
         window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
-        {code.read_text("utf-8")}
+        {"".join(f.read_text("utf-8") for f in files)}
         const wait = (ms = 5) => new Promise((done) => setTimeout(done, ms));
         const root = new El("div");
         const visible = (e) => e.hidden ? [] : [e, ...e.kids.flatMap((k) => (k.all ? visible(k) : []))];
