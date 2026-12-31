@@ -27,8 +27,43 @@
 // ---------------------------------------------------------------------------
 // PEM private key blocks (multiline, whole-block replacement)
 // ---------------------------------------------------------------------------
-const _RE_PRIVATE_KEY_BLOCK =
-  /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/g;
+// Searched in steps, like connection strings and env lines below: one pattern
+// over the whole of it goes through the rest of a long line again for every
+// possible start, and the tab stands still meanwhile.  The server's
+// output_guard.py does the same.
+const _RE_PRIVATE_KEY_BEGIN =
+  /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/g;
+const _RE_PRIVATE_KEY_END =
+  /-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/g;
+
+function _search(re, text, at) {
+  re.lastIndex = at;
+  return re.exec(text);
+}
+
+/** Where private keys are, each from its BEGIN line to the next END line. */
+function* _privateKeys(text) {
+  let at = 0;
+  let begin;
+  while ((begin = _search(_RE_PRIVATE_KEY_BEGIN, text, at))) {
+    const from = begin.index + begin[0].length;
+    const end = _search(_RE_PRIVATE_KEY_END, text, from);
+    if (!end) return;
+    at = end.index + end[0].length;
+    yield [begin.index, at];
+  }
+}
+
+/** Put `label` in the place of each of `places`. */
+function _cut(text, places, label) {
+  let kept = "";
+  let at = 0;
+  for (const [start, end] of places) {
+    kept += text.slice(at, start) + label;
+    at = end;
+  }
+  return kept + text.slice(at);
+}
 
 // ---------------------------------------------------------------------------
 // Connection strings — preserves protocol + user, redacts only the password
@@ -40,13 +75,27 @@ const _RE_PRIVATE_KEY_BLOCK =
 // shape isn't.  Schemes are case-insensitive per RFC 3986 (/i):
 // POSTGRESQL:// leaks the same password postgresql:// does.
 // ---------------------------------------------------------------------------
-const _RE_CONNECTION_STRING =
-  /(?:postgresql|mysql|mongodb|rediss?|amqps?|sqlite|https?)(?:\+[a-z0-9]*)?:\/\/[^:@\s]+:[^@\s]+@/gi;
+const _RE_CONNECTION_USER =
+  /(?:postgresql|mysql|mongodb|rediss?|amqps?|sqlite|https?)(?:\+[a-z0-9]*)?:\/\/[^:@\s]+:/gi;
+const _RE_PASSWORD_END = /[@\s]/g;
 
-const _RE_CONN_USERINFO = /:\/\/([^:@\s]+):([^@\s]+)@/;
-
-function _redactConnPassword(match) {
-  return match.replace(_RE_CONN_USERINFO, "://$1:[REDACTED:password]@");
+/** Where the passwords in scheme://user:password@host are. */
+function* _connectionPasswords(text) {
+  let at = 0;
+  let end = -1;
+  let user;
+  while ((user = _search(_RE_CONNECTION_USER, text, at))) {
+    at = user.index + user[0].length;
+    if (end < at) {
+      const stop = _search(_RE_PASSWORD_END, text, at);
+      if (!stop) return;
+      end = stop.index;
+    }
+    if (text[end] === "@" && end > at) {
+      yield [at, end];
+      at = end + 1;
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -121,18 +170,16 @@ const _RE_JSON_SECRET_SQ =
 //   DATABASE_URL=postgres://…   →   DATABASE_URL=[REDACTED:secret]
 //   FOO=bar                     →   not redacted (no secret-bearing key name)
 // ---------------------------------------------------------------------------
-const _RE_ENV_SECRET_LINE = /[A-Z][A-Z_0-9]+=\S+/g;
+// Starts only where such a word starts, and leaves digits and "_" before the
+// first letter out of the name.
+const _RE_ENV_SECRET_LINE = /(?<![A-Z_0-9])([0-9_]*)([A-Z][A-Z_0-9]+)=\S+/g;
 const _RE_ENV_SECRET_KEY =
   /(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|DSN)(?:_|$)|(?:^|_)KEY(?:_|$)|^(?:DATABASE_URL|PEBBLE_DB_URL|DB_URL)$/i;
 
-function _redactEnvLine(match) {
-  const eqIdx = match.indexOf("=");
-  if (eqIdx < 0) return match;
-  const key = match.slice(0, eqIdx);
-  if (_RE_ENV_SECRET_KEY.test(key)) {
-    return key + "=[REDACTED:secret]";
-  }
-  return match;
+function _redactEnvLine(match, before, key) {
+  return _RE_ENV_SECRET_KEY.test(key)
+    ? before + key + "=[REDACTED:secret]"
+    : match;
 }
 
 // ---------------------------------------------------------------------------
@@ -178,10 +225,10 @@ export function redactCredentials(text) {
   if (!_RE_PREFILTER.test(result)) return result;
 
   // 1. PEM private key blocks (whole-block removal)
-  result = result.replace(_RE_PRIVATE_KEY_BLOCK, "[REDACTED:private_key]");
+  result = _cut(result, _privateKeys(result), "[REDACTED:private_key]");
 
   // 2. Connection string passwords (preserve user)
-  result = result.replace(_RE_CONNECTION_STRING, _redactConnPassword);
+  result = _cut(result, _connectionPasswords(result), "[REDACTED:password]");
 
   // 3. Well-known API key / token formats
   for (const [re, replacement] of _CREDENTIAL_REPLACEMENTS) {
