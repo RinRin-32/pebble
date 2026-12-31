@@ -19,8 +19,8 @@ Then set **Settings → tools → browser_url** to `http://browser-gateway:8000`
 | `BROWSER_MAX_SESSIONS` | `1` | Browsers open at once. Each takes 300 MB or more; the container stops at 2 GB. |
 
 With all browsers taken, a chat may take over one that was idle for 2 minutes.
-A browser unused for 10 minutes is closed. Nothing is kept: no logins, cookies
-or downloads.
+A browser unused for 10 minutes is closed. Nothing is kept, unless a person
+switched on [saved logins](#saved-logins).
 
 ## Watching it
 
@@ -28,7 +28,8 @@ The chat shows the page live beside the conversation. Pictures go from the
 container through the gateway, a node and the console to the page:
 `WS /v1/{session}/watch` here, `/v1/api/workstreams/{ws_id}/browser` on a node.
 
-- Everyone who may read the chat may watch, nobody else. Login and access are
+- Everyone who may read the chat may watch, nobody else; with saved logins in
+  the browser, only the chat's owner. Login and access are
   checked when a view opens and again every 2 minutes.
 - Viewers get JPEG frames, the address, the title and where the agent clicked.
   agent-browser's stream also carries every command with its text; that never
@@ -59,6 +60,40 @@ or touch, for a login or a captcha, and **Hand back** when done.
   page's text, labels, title and address. A page that shows it in another form,
   or cut into pieces, can still give it away.
 
+## Saved logins
+
+Off until a person switches them on for themselves under **System → Browser
+logins** in the console. The page lists their saved sites, each with **Forget**. It needs
+`PEBBLE_SECRET_KEY` on the console and the nodes.
+
+- To save one: **Take over**, log in, **Hand back**. Saved are the `https` sites
+  its owner typed on while they had the browser. Other sites that look signed in,
+  such as the one behind "Sign in with ...", are listed after the hand-back, to
+  tick or not. Only cookies of saved sites are kept; the rest of the browser's
+  profile is still thrown away, downloads included.
+- Switched on while a browser is open, it counts for that one too, as long as no
+  site is saved yet. Later it counts from the next browser.
+- They are used only in chats the person has to themselves, and only in turns
+  they started: not where somebody else wrote, nor in a project others can see,
+  nor by watches, schedules or coordinators. If one of those uses the chat's
+  browser, the browser with the logins is closed first.
+- With any site saved, opening an address asks the owner or follows "Always" and
+  full access; Auto never decides it alone.
+- On a saved site every click and all typing asks the chat's owner, whatever is
+  set to approve by itself, "Always" and full access included. Opening and
+  reading pages follows the usual rules, so an agent can read there what the
+  person can. What it reads becomes part of the chat.
+- One file per person on the volume `browser-logins`, which only `browser`
+  mounts, encrypted. The key is made from `PEBBLE_SECRET_KEY` and sent along
+  with each call, never stored here. With a new `PEBBLE_SECRET_KEY` everybody
+  has to log in again.
+- One person's logins are open in one browser at a time.
+- The check looks at the page's own address. A page of another site that shows a
+  saved site inside a frame does not count as that site.
+- Any page can send the browser on to a saved site, which then sees the login.
+  This is not stopped, because ordinary sign-ins work the same way.
+- Files of deleted users are deleted, and those unused for 6 months.
+
 ## What keeps it shut in
 
 - **Network.** `browser` is only on `browser-net`, which has no route out.
@@ -75,7 +110,8 @@ or touch, for a login or a captcha, and **Hand back** when done.
   for it. Closing and listing windows is denied; opening one is part of
   `navigate`, and the server never does it.
 - **Commands.** `policy.json` allows moving around, reading, clicking and
-  typing. Running scripts, downloads, uploads, and cookies are denied.
+  typing. Running scripts, downloads, uploads, and cookies are denied. For saved
+  logins the server itself reads and sets cookies, past agent-browser.
 
 None of this stops a page from *telling* the agent to do something. That is why
 clicks and typing wait for a person.

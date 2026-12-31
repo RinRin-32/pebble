@@ -163,7 +163,7 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     close()
 
 
-FREE = {"type": "held", "on": False, "ready": False}
+FREE = {"type": "held", "on": False, "ready": False, "private": False}
 
 
 def test_a_viewer_gets_pictures_and_nothing_else(box: Any) -> None:
@@ -765,6 +765,8 @@ def test_a_move_says_which_button_is_down() -> None:
         ('{"type":"command","params":{"value":"hunter2"}}', None),
         ('{"type":"closed","extra":1}', {"type": "closed"}),
         ('{"type":"windows","count":2}', {"type": "windows", "count": 2}),
+        ('{"type":"offer","sites":["a.example"],"x":1}', {"type": "offer", "sites": ["a.example"]}),
+        ('{"type":"offer","sites":"a"}', {"type": "offer", "sites": []}),
         ('{"type":"pointer","x":1,"y":"2"}', {"type": "pointer", "x": 1.0, "y": 0.0}),
         ('{"type":"size","width":1e9,"height":5}', {"type": "size", "width": 0.0, "height": 5.0}),
         ('{"type":"page","url":"u","html":"x"}', {"type": "page", "url": "u", "title": ""}),
@@ -836,7 +838,7 @@ def test_a_viewer_can_only_watch(node: Any, container: Any) -> None:
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
         assert sock.receive_json() == FREE
         assert sock.receive_bytes() == JPEG
-        for kind in ("take", "window", "mouse", "text", "input_mouse", "config"):
+        for kind in ("take", "window", "mouse", "text", "keep", "input_mouse", "config"):
             sock.send_json({"type": kind})
         sock.send_text("x" * 20_000)
         sock.send_text('{"type":"ack","more":1}')
@@ -905,15 +907,16 @@ def test_nobody_owns_a_chat_without_an_owner(node: Any) -> None:
         assert sock.receive_json() == FREE  # no "owner" before it
 
 
-def test_others_do_not_see_what_the_owner_does(node: Any, container: Any) -> None:
+@pytest.mark.parametrize("why", ['"on":true,"ready":true', '"on":false,"private":true'])
+def test_others_do_not_see_what_is_the_owners(node: Any, container: Any, why: str) -> None:
     page = '{"type":"page","url":"https://bank.example/","title":"Bank"}'
     pointer = '{"type":"pointer","x":1,"y":1}'
-    held = '{"type":"held","on":true,"ready":true}'
-    free = '{"type":"held","on":false,"ready":false}'
-    container["first"] = [held, page, JPEG, pointer, free]
+    held = f'{{"type":"held",{why}}}'
+    offer = '{"type":"offer","sites":["bank.example"]}'
+    container["first"] = [held, page, JPEG, pointer, offer, json.dumps(FREE), offer]
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
-        assert sock.receive_json()["on"] is True
-        assert sock.receive_json() == json.loads(free)
+        assert sock.receive_json()["type"] == "held"
+        assert sock.receive_json() == FREE
         # The skipped frame was answered, so new ones follow.
         assert sock.receive_json() == {"type": "closed"}
     assert container["got"] == ['{"type":"ack"}']
@@ -1289,6 +1292,35 @@ say({ type: "refused" });
 ok(!view.noteEl.hidden && view.noteEl.textContent.includes("PEBBLE_BROWSER_TOKEN"), "says what is missing");
 """,
             id="taking over that is not set up",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0);
+const held = (m) => { sockets[0].onmessage({ data: JSON.stringify({ type: "held", on: false, ready: false, ...m }) }); return [view.root.dataset.blank, view.noteEl.hidden]; };
+eq(held({ private: true }), ["true", false], "not for others while it has the owner's logins");
+ok(view.noteEl.textContent.includes("logins"), "and says why");
+eq(held({ private: false }), ["false", true], "again when it has not");
+sockets[0].onmessage({ data: JSON.stringify({ type: "owner" }) });
+eq(held({ private: true }), ["false", true], "the owner watches");
+""",
+            id="a browser with the owner's logins",
+        ),
+        pytest.param(
+            """
+const { view, say, sent } = await using(false);
+const offer = view.offerEl;
+eq(offer.hidden, true, "nothing to offer");
+say({ type: "offer", sites: ["a.example", "b.example"] });
+const boxes = () => offer.children.filter((c) => c.tagName === "LABEL").map((l) => l.children[0]);
+eq([offer.hidden, boxes().map((b) => !!b.checked)], [false, [false, false]], "nothing is ticked");
+boxes()[1].checked = true; say({ type: "windows", count: 1 });
+eq(!!boxes()[1].checked, true, "ticks stay");
+offer.children.at(-2).click(); offer.children.at(-1).click();
+eq(sent().map((m) => m.sites), [["b.example"], []], "what was ticked, or none");
+say({ type: "held", on: true, ready: true }); eq(offer.hidden, true, "not while they use it");
+say({ type: "held", on: false, ready: false }); say({ type: "offer", sites: [] }); eq(offer.hidden, true, "answered");
+""",
+            id="other logins are offered",
         ),
         pytest.param(
             """

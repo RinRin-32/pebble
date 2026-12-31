@@ -8,12 +8,14 @@ that were shown for approval and the container refuses if either changed.
 
 from __future__ import annotations
 
+import base64
 import re
 from typing import Any
 from urllib.parse import unquote, unquote_plus, urlsplit
 
 import httpx
 
+from pebble.core import secret_cipher
 from pebble.core.config import get_browser_headers, get_browser_url
 
 VIEW_ACTIONS = ("open", "look", "read", "scroll", "back", "close")
@@ -41,31 +43,69 @@ class BrowserUnavailableError(Exception):
         self.status = status
 
 
+def _post(url: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+    try:
+        resp = httpx.post(url, json=body, headers=get_browser_headers(), timeout=timeout)
+        data = resp.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise BrowserUnavailableError(f"the browser is not reachable ({type(e).__name__})") from e
+    if not isinstance(data, dict):
+        raise BrowserUnavailableError("the browser gave no answer")
+    if resp.status_code != 200:
+        raise BrowserUnavailableError(
+            str(data.get("error") or f"HTTP {resp.status_code}"), resp.status_code
+        )
+    return data
+
+
+def logins_of(user_id: str) -> dict[str, str] | None:
+    """What opens a user's saved logins in the container; None without a secret key.
+
+    Both parts come from pebble's secret key, so no other service can name or
+    read somebody's logins.
+    """
+    profile = secret_cipher.derive(f"browser-logins:profile:{user_id}") if user_id else None
+    key = secret_cipher.derive(f"browser-logins:key:{user_id}")
+    if profile is None or key is None:
+        return None
+    return {"profile": profile.hex(), "key": base64.urlsafe_b64encode(key).decode()}
+
+
+def call_logins(base_url: str, logins: dict[str, str], action: str, site: str) -> dict[str, Any]:
+    """``status``, ``on``, ``off`` or ``forget`` (one site): the user's saved logins."""
+    return _post(f"{base_url.rstrip('/')}/logins/{action}", {**logins, "site": site}, 20)
+
+
 class BrowserClient:
-    def __init__(self, base_url: str, session: str, timeout: float = 90) -> None:
+    """One chat's browser.  *logins* (``logins_of``) only when it is the owner's alone."""
+
+    def __init__(
+        self,
+        base_url: str,
+        session: str,
+        timeout: float = 90,
+        logins: dict[str, str] | None = None,
+    ) -> None:
+        self._base = base_url
         self._url = f"{base_url.rstrip('/')}/v1/{session}"
         self._timeout = timeout
+        self._logins = {"logins": logins} if logins else {}
 
     def call(self, action: str, **body: Any) -> dict[str, Any]:
+        return _post(f"{self._url}/{action}", {**body, **self._logins}, self._timeout)
+
+    def signed_in(self) -> bool:
+        """Whether this browser has saved logins, also before its first page.
+
+        When that cannot be told, it has.
+        """
+        if not self._logins:
+            return False
         try:
-            resp = httpx.post(
-                f"{self._url}/{action}",
-                json=body,
-                headers=get_browser_headers(),
-                timeout=self._timeout,
-            )
-            data = resp.json()
-        except (httpx.HTTPError, ValueError) as e:
-            raise BrowserUnavailableError(
-                f"the browser is not reachable ({type(e).__name__})"
-            ) from e
-        if not isinstance(data, dict):
-            raise BrowserUnavailableError("the browser gave no answer")
-        if resp.status_code != 200:
-            raise BrowserUnavailableError(
-                str(data.get("error") or f"HTTP {resp.status_code}"), resp.status_code
-            )
-        return data
+            saved = call_logins(self._base, self._logins["logins"], "status", "")
+        except BrowserUnavailableError:
+            return True
+        return bool(saved.get("on") and saved.get("sites"))
 
     def personal(self) -> bool:
         """Whether the open page may know who is using it: somebody typed there.

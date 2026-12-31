@@ -1282,6 +1282,25 @@
               </div>
             </div>
 
+            <!-- Browser logins Tab (every user) -->
+            <div
+              id="admin-browser-logins"
+              class="admin-panel"
+              style="display: none"
+            >
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0"
+                  >BROWSER LOGINS</span
+                >
+              </div>
+              <div
+                id="admin-browser-logins-content"
+                class="voice-settings-section"
+              >
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
             <!-- Devices Tab (every user) -->
             <div id="admin-devices" class="admin-panel" style="display: none">
               <div class="admin-toolbar">
@@ -4421,6 +4440,7 @@
     <script src="/static/approval_settings.js"></script>
     <script src="/static/voice_settings.js"></script>
     <script src="/static/devices.js"></script>
+    <script src="/static/browser_logins.js"></script>
     <script src="/static/app.js"></script>
     <!-- L-shell (ES module) — deferred, so it runs after the classic scripts
          above and drives window.TS_APP.boot().  It imports the coordinator +
