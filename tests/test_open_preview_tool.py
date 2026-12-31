@@ -266,7 +266,7 @@ class TestExecOpenPreview:
         )
         monkeypatch.setattr(
             "pebble.core.memory.attachment_referenced_in_ws",
-            lambda aid, ws: False,
+            lambda aid, ws, **_: False,
         )
         item = s._prepare_open_preview("c1", {"target": "attachment:deadbeef"})
         _, msg = s._exec_open_preview(item)
@@ -280,7 +280,7 @@ class TestExecOpenPreview:
         )
         monkeypatch.setattr(
             "pebble.core.memory.attachment_referenced_in_ws",
-            lambda aid, ws: True,
+            lambda aid, ws, **_: True,
         )
         item = s._prepare_open_preview("c1", {"target": "attachment:deadbeef"})
         _, msg = s._exec_open_preview(item)
@@ -305,7 +305,7 @@ class TestExecOpenPreview:
         )
         monkeypatch.setattr(
             "pebble.core.memory.attachment_referenced_in_ws",
-            lambda aid, ws: True,
+            lambda aid, ws, **_: True,
         )
         item = s._prepare_open_preview("c1", {"target": "attachment:deadbeef"})
         _, msg = s._exec_open_preview(item)

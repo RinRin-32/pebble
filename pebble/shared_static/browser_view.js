@@ -274,6 +274,13 @@ function feedFor(ctx) {
   return feed;
 }
 
+/** Whether this person holds a browser they see: what they type is for its page. */
+export function holdsBrowser() {
+  return [...feeds.values()].some(
+    (feed) => feed.owner && feed.held.on && feed.views.size,
+  );
+}
+
 /**
  * One place that shows a chat's browser.  It watches only while its picture is
  * on screen, so a hidden panel, another tab or a scrolled-away card costs
@@ -351,7 +358,10 @@ export class BrowserView {
       size: () => this.feed && this.feed.size,
       send,
       leave: () => this.takeBtn.focus(),
+      // Who still types must not end up in an approval card.
+      ended: () => this.root.focus({ preventScroll: true }),
     });
+    this.root.tabIndex = -1;
     this.input.field.hidden = true;
     this.root.insertBefore(this.input.field, this.stage);
   }

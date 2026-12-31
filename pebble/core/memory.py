@@ -196,15 +196,19 @@ def get_attachment(attachment_id: str) -> dict[str, Any] | None:
         return None
 
 
-def attachment_referenced_in_ws(attachment_id: str, ws_id: str) -> bool:
+def attachment_referenced_in_ws(
+    attachment_id: str, ws_id: str, *, mac_pictures: bool = False
+) -> bool:
     """True iff some conversations row in ``ws_id`` references ``attachment_id``.
 
     The committed-attachment ownership gate for ``get_content`` (the per-row
     ws/user scope columns are gone — scope rebases onto referencing-row
-    ownership).
+    ownership).  Results of ``computer`` count only with *mac_pictures*.
     """
     try:
-        return get_storage().attachment_referenced_in_ws(attachment_id, ws_id)
+        return get_storage().attachment_referenced_in_ws(
+            attachment_id, ws_id, mac_pictures=mac_pictures
+        )
     except Exception:
         log.warning("Failed to check attachment reference id=%s", attachment_id, exc_info=True)
         return False

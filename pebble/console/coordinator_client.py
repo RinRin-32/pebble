@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import httpx
 
 from pebble.core.auth import JWT_AUD_CONSOLE, create_jwt
+from pebble.core.computer import hide_pictures
 from pebble.core.log import get_logger
 from pebble.core.memory import LAST_ERROR_CONFIG_KEY
 from pebble.core.workstream import WorkstreamKind
@@ -1897,7 +1898,7 @@ class CoordinatorClient:
             # child's history in the tree UI).  The LLM-context repair
             # pass would strip trailing partial turns the operator is
             # watching.
-            all_msgs = self._storage.load_messages(ws_id, repair=False)
+            all_msgs = hide_pictures(self._storage.load_messages(ws_id, repair=False))
             if message_limit and message_limit > 0:
                 messages = all_msgs[-message_limit:]
             else:

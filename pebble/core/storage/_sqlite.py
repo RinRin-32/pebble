@@ -153,6 +153,7 @@ from pebble.core.storage._utils import (
 )
 from pebble.core.storage._utils import (
     find_orphan_conversations,
+    not_of_the_mac,
     parse_checkpoint_watermark,
     prepare_provider_data_for_save,
     purge_orphan_conversations,
@@ -1352,7 +1353,9 @@ class SQLiteBackend:
             ).fetchone()
             return dict(row._mapping) if row else None
 
-    def attachment_referenced_in_ws(self, attachment_id: str, ws_id: str) -> bool:
+    def attachment_referenced_in_ws(
+        self, attachment_id: str, ws_id: str, *, mac_pictures: bool = False
+    ) -> bool:
         """True iff some conversations row in ``ws_id`` references ``attachment_id``.
 
         The committed-attachment ownership gate: the ``ws_id``/``user_id``
@@ -1372,6 +1375,7 @@ class SQLiteBackend:
                         conversations.c.ws_id == ws_id,
                         conversations.c.attachments.is_not(None),
                         conversations.c.attachments.like(needle, escape=_LIKE_ESCAPE),
+                        sa.true() if mac_pictures else not_of_the_mac(),
                     )
                 )
                 .limit(1)

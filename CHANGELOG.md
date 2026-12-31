@@ -18,6 +18,16 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A new approval card no longer takes the keys from somebody who types.** A card that
+  arrived while you typed into the browser you had taken over took the focus: the rest of
+  a password went into its feedback field, and Enter approved it. The focus now stays in
+  the browser, in a message you are writing and in any other field, and a card takes no
+  key in its first half second.
+- **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
+  copy of a chat gave them to anybody who may read the chat. Others now get a short text
+  in their place.
+- A copy of a chat with files or pictures in it is saved. Before, it was empty after a
+  restart. The files themselves are not copied.
 - **`publish_work` pushes only the approved branch.** The card names it, the push goes to
   the registered address, hooks of the worktree do not run, and the default branch is
   refused.
