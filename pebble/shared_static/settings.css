@@ -338,6 +338,137 @@ label.set-row {
 .set-input[aria-invalid] {
   border-color: var(--err);
 }
+.set-state {
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.set-state--wait {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+/* ----- a map: notes or skills, and what links them ----- */
+.set-note + .map,
+.set-note + .set-card,
+.map + .set-card {
+  margin-top: 14px;
+}
+.map-scroll {
+  overflow-x: auto;
+}
+.map svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+}
+.map text {
+  fill: var(--ink-2);
+  font-size: 13px;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.map .map-group-name {
+  font-weight: 600;
+  text-anchor: start;
+}
+.map-group {
+  fill: none;
+  stroke-dasharray: 3 5;
+  opacity: 0.6;
+}
+.map-line {
+  stroke: var(--edge);
+}
+.map-line--missing {
+  stroke-dasharray: 5 4;
+}
+.map-node[role] {
+  cursor: pointer;
+}
+.map-node:focus-visible {
+  outline: none;
+}
+.map-node:focus-visible circle,
+.map-node[role]:hover circle {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+.map-node--missing circle,
+.map-node--alone circle,
+.map-node--doomed circle,
+.map-node--archived circle {
+  fill: var(--bg);
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+.map-node--missing circle {
+  stroke: var(--ink);
+  stroke-dasharray: 4 3;
+}
+.map-node--doomed circle {
+  stroke: var(--err);
+  stroke-dasharray: 2 3;
+}
+.map-node--archived circle {
+  stroke-dasharray: 2 4;
+}
+.map-node--fading circle {
+  opacity: 0.45;
+}
+.map-node--archived text {
+  text-decoration: line-through;
+}
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--hair);
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.map-key::before {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  content: "";
+}
+.map-key--note::before,
+.map-key--fading::before {
+  background: var(--ink-3);
+}
+.map-key--fading::before {
+  opacity: 0.45;
+}
+.map-key--missing::before {
+  border: 1.5px dashed var(--ink);
+}
+.map-key--doomed::before {
+  border: 1.5px dashed var(--err);
+}
+.map-key--archived::before {
+  border-style: dotted;
+}
+.map-text {
+  padding: 14px 16px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.settings .map-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--moss);
+  text-align: left;
+  text-decoration: underline;
+}
+
 .set-row[hidden],
 .settings .set-btn[hidden] {
   display: none;
