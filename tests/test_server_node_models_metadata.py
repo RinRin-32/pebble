@@ -246,6 +246,7 @@ def test_model_reload_endpoint_rewrites_models_metadata(monkeypatch, tmp_path):
     loader to return a registry with a different alias set so the
     publish-cache invalidation is exercised end-to-end.
     """
+    from pebble.core.auth import AuthResult
     from pebble.core.storage._sqlite import SQLiteBackend
     from pebble.server import internal_model_reload
 
@@ -280,7 +281,10 @@ def test_model_reload_endpoint_rewrites_models_metadata(monkeypatch, tmp_path):
         config_store=None,
         node_id="node-a",
     )
-    request = SimpleNamespace(app=SimpleNamespace(state=app_state))
+    admin = AuthResult("ann", frozenset({"approve"}), "jwt", frozenset({"admin.models"}))
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=app_state), state=SimpleNamespace(auth_result=admin)
+    )
 
     # Patch the loader and storage accessors used inside the endpoint.
     # ``internal_model_reload`` does ``from pebble.core.storage._registry

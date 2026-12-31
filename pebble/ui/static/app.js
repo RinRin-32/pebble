@@ -1669,9 +1669,6 @@ function connectGlobalSSE() {
         );
       }
       if (!Object.keys(workstreams).length) showDashboard();
-    } else if (data.type === "settings_changed") {
-      // Re-load interface settings and apply immediately
-      loadInterfaceSettings();
     }
   };
   globalEvtSource.onerror = function () {
@@ -2278,7 +2275,6 @@ function boot() {
   _initSavedWsTable(); // substrate modules have evaluated by boot time
   initLogin();
   pollHealth();
-  loadInterfaceSettings();
   initWorkstreams();
   loadPendingConsents();
   // The Dashboard pane (#main) is already mounted — populate its lists.
@@ -2345,34 +2341,6 @@ document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible") _reconnectDeadSSEs();
 });
 window.addEventListener("focus", _reconnectDeadSSEs);
-
-function loadInterfaceSettings() {
-  authFetch("/v1/api/admin/settings")
-    .then(function (r) {
-      return r.json();
-    })
-    .then(function (data) {
-      const settings = data.settings || [];
-      for (let i = 0; i < settings.length; i++) {
-        const s = settings[i];
-        // Light or dark is each person's own choice (theme.js).
-        if (s.key === "interface.theme") continue;
-        if (s.key && s.key.indexOf("interface.") === 0) {
-          const lsKey = "turnstone_" + s.key;
-          try {
-            // Only write server value if no local value exists: each node
-            // may return a different default.
-            if (!localStorage.getItem(lsKey) && s.source === "storage") {
-              localStorage.setItem(lsKey, s.value);
-            }
-          } catch (_) {}
-        }
-      }
-    })
-    .catch(function (err) {
-      // Silently ignore — settings are optional on load
-    });
-}
 
 // Back/forward button: retrace dashboard -> tab navigation.
 window.addEventListener("popstate", function (e) {

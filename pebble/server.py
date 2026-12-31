@@ -3723,12 +3723,16 @@ async def mcp_oauth_clear_all_pending(request: Request) -> Response:
 def list_interface_settings(request: Request) -> JSONResponse:
     """GET /v1/api/admin/settings — return interface settings from ConfigStore.
 
-    This lightweight endpoint mirrors the console's admin settings endpoint
-    so that the main UI can load interface preferences (theme, close_tab_action)
-    when accessed directly or through the console proxy.  Only returns the
-    ``interface.*`` settings — full admin management is on the console.
+    For holders of ``admin.settings``, like the console's route of the same
+    name.  Only returns the ``interface.*`` settings — full admin management
+    is on the console.
     """
+    from pebble.core.auth import require_permission
     from pebble.core.settings_registry import SETTINGS
+
+    err = require_permission(request, "admin.settings")
+    if err:
+        return err
 
     cs = getattr(request.app.state, "config_store", None)
     settings: list[dict[str, Any]] = []
@@ -3760,10 +3764,15 @@ async def update_interface_setting(request: Request, key: str = "") -> JSONRespo
     Writes with ``node_id=""`` (global scope) so the console admin page
     and all nodes see the same value.
     """
+    from pebble.core.auth import require_permission
     from pebble.core.log import get_logger
     from pebble.core.settings_registry import SETTINGS, serialize_value, validate_value
     from pebble.core.storage import get_storage as _get_storage
     from pebble.core.web_helpers import read_json_or_400
+
+    err = require_permission(request, "admin.settings")
+    if err:
+        return err
 
     log = get_logger(__name__)
     key = request.path_params.get("key", "")
@@ -3813,8 +3822,19 @@ async def update_interface_setting(request: Request, key: str = "") -> JSONRespo
     return JSONResponse({"status": "ok", "key": key, "value": typed_value})
 
 
+# The console passes a change on with the rights of the person who made it, and
+# saves of settings, judge rules and models all end here.
+_CONFIG_RELOAD_RIGHTS = ("admin.settings", "admin.judge", "admin.models")
+
+
 def config_reload(request: Request) -> JSONResponse:
     """POST /v1/api/_internal/config-reload — invalidate config cache."""
+    from pebble.core.auth import require_any_permission
+
+    err = require_any_permission(request, _CONFIG_RELOAD_RIGHTS)
+    if err:
+        return err
+
     cs = getattr(request.app.state, "config_store", None)
     gq = getattr(request.app.state, "global_queue", None)
     if not cs:
@@ -3838,7 +3858,12 @@ def config_reload(request: Request) -> JSONResponse:
 
 def internal_mcp_reload(request: Request) -> JSONResponse:
     """POST /v1/api/_internal/mcp-reload — re-read mcp_servers table and reconcile."""
+    from pebble.core.auth import require_permission
     from pebble.core.storage._registry import get_storage
+
+    err = require_permission(request, "admin.mcp")
+    if err:
+        return err
 
     storage = get_storage()
     mcp_mgr = getattr(request.app.state, "mcp_client", None)
@@ -3884,7 +3909,7 @@ def _strip_server_status(full: dict[str, Any]) -> dict[str, Any]:
     callers (refresh/reconnect) get the verbose ``error`` text so an
     operator triaging a failure sees the underlying exception.
 
-    Read-scope callers must use :func:`_strip_server_status_for_read`
+    ``mcp-status`` must use :func:`_strip_server_status_for_read`
     instead — error strings can carry stdio binary paths
     (``FileNotFoundError: ... '/usr/local/bin/...'``) or internal MCP
     URLs (``httpx.ConnectError: ... 'https://internal/...'``) and
@@ -3894,7 +3919,7 @@ def _strip_server_status(full: dict[str, Any]) -> dict[str, Any]:
 
 
 def _strip_server_status_for_read(full: dict[str, Any]) -> dict[str, Any]:
-    """Project a status dict for read-scope callers.
+    """Project a status dict for ``mcp-status``.
 
     Drops the verbose ``error`` text and replaces it with a coarse
     ``has_error: bool`` so dashboards can light up a failure indicator
@@ -3918,30 +3943,23 @@ def _public_server_status(mcp_mgr: Any, name: str) -> dict[str, Any]:
 def internal_mcp_status(request: Request) -> JSONResponse:
     """GET /v1/api/_internal/mcp-status — return MCP server status.
 
-    Read-scoped. The full set of configured MCP server names is
-    enumerated to any caller with ``read`` scope: that is the
-    intentional trust boundary so dashboards can render per-server
-    indicators without admin scope. Verbose ``error`` text is dropped
-    in favour of ``has_error`` (see :func:`_strip_server_status_for_read`)
-    because error strings can carry stdio binary paths or internal
-    MCP URLs. Per-server error detail and ``command``/``url`` remain
-    on the approve-scoped ``mcp-refresh``/``mcp-reconnect`` endpoints.
+    For holders of ``admin.mcp``. The text of an error is left out in favour
+    of ``has_error``: it can carry the paths of programs or internal MCP URLs.
+    It is in the answers of ``mcp-refresh`` and ``mcp-reconnect``.
     """
+    from pebble.core.auth import require_permission
+
+    err = require_permission(request, "admin.mcp")
+    if err:
+        return err
+
     mcp_mgr = getattr(request.app.state, "mcp_client", None)
     if mcp_mgr is None:
         return JSONResponse({"servers": {}})
 
-    # Scope oauth_user server status to the requesting user — their per-user pool
-    # catalog (and its existence) must not leak to other read-scoped callers.
-    # _auth_user_id returns "" when unauthenticated, which the manager treats as
-    # "no user context" (oauth_user servers then report not-connected). Callers
-    # holding admin.mcp (the console cluster-health view, whose proxy forwards
-    # the admin's permissions) get the cross-user aggregate instead — they are
-    # already trusted to see consent counts + server config, so it is no new
-    # disclosure and it keeps the operator "in use by anyone" pill working.
-    auth_result = getattr(getattr(request, "state", None), "auth_result", None)
-    is_admin = auth_result is not None and auth_result.has_permission("admin.mcp")
-    all_status = mcp_mgr.get_all_server_status(_auth_user_id(request), aggregate=is_admin)
+    # An admin sees each server as "in use by anyone", not only their own
+    # sign-in to it.
+    all_status = mcp_mgr.get_all_server_status(_auth_user_id(request), aggregate=True)
     return JSONResponse(
         {
             "servers": {
@@ -3953,6 +3971,12 @@ def internal_mcp_status(request: Request) -> JSONResponse:
 
 def internal_mcp_refresh_one(request: Request) -> JSONResponse:
     """POST /v1/api/_internal/mcp-refresh/{name} — refresh a single MCP server's catalog."""
+    from pebble.core.auth import require_permission
+
+    err = require_permission(request, "admin.mcp")
+    if err:
+        return err
+
     name = request.path_params["name"]
     if "__" in name:
         return JSONResponse({"status": "error", "error": "invalid name"}, status_code=400)
@@ -3975,7 +3999,7 @@ def internal_mcp_refresh_one(request: Request) -> JSONResponse:
     # a skip as 200 "ok" told the caller the catalog is current when
     # nothing ran. The outcome is read from the manager directly — the
     # public status projection whitelists ``last_refresh_outcome`` out (it
-    # encodes the error class, which read-scope deliberately coarsens to
+    # encodes the error class, which ``mcp-status`` deliberately coarsens to
     # ``has_error``), so it cannot be recovered from the stripped dict.
     #
     # Error is checked BEFORE the skip: a live error pill (a server in a
@@ -3998,6 +4022,12 @@ def internal_mcp_refresh_one(request: Request) -> JSONResponse:
 
 def internal_mcp_reconnect_one(request: Request) -> JSONResponse:
     """POST /v1/api/_internal/mcp-reconnect/{name} — force-reconnect a single MCP server."""
+    from pebble.core.auth import require_permission
+
+    err = require_permission(request, "admin.mcp")
+    if err:
+        return err
+
     name = request.path_params["name"]
     if "__" in name:
         return JSONResponse({"status": "error", "error": "invalid name"}, status_code=400)
@@ -4125,8 +4155,13 @@ def _apply_routing_overrides(registry: Any, cs: Any) -> bool:
 
 def internal_model_reload(request: Request) -> JSONResponse:
     """POST /v1/api/_internal/model-reload — rebuild registry from DB + config."""
+    from pebble.core.auth import require_permission
     from pebble.core.model_registry import load_model_registry
     from pebble.core.storage._registry import get_storage
+
+    err = require_permission(request, "admin.models")
+    if err:
+        return err
 
     registry = getattr(request.app.state, "registry", None)
     cli_args = getattr(request.app.state, "cli_model_args", None)
@@ -4210,6 +4245,12 @@ def internal_model_reload(request: Request) -> JSONResponse:
 
 def internal_model_status(request: Request) -> JSONResponse:
     """GET /v1/api/_internal/model-status — return this node's model aliases."""
+    from pebble.core.auth import require_permission
+
+    err = require_permission(request, "admin.models")
+    if err:
+        return err
+
     registry = getattr(request.app.state, "registry", None)
     if registry is None:
         return JSONResponse({"models": {}})
