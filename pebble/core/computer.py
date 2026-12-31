@@ -8,10 +8,16 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
+from dataclasses import dataclass
 from typing import Any
 
+from pebble.core import approval_text
+
 ACT_ACTIONS = ("open", "click", "type", "key")
-ACTIONS = ("list_apps", "observe", "scroll", "end", *ACT_ACTIONS)
+ACTIONS = ("list_apps", "observe", "scroll", "end", "steps", *ACT_ACTIONS)
+STEP_ACTIONS = ("click", "type", "key", "scroll")
+MAX_STEPS = 20
 
 _MAX_ELEMENTS = 400
 
@@ -65,6 +71,231 @@ def app_name(view: dict[str, Any]) -> str:
     if isinstance(app, dict):
         app = app.get("name") or app.get("bundle_id")
     return app if isinstance(app, str) else ""
+
+
+# -- one step, and several approved together -----------------------------------
+
+# Buttons that do something for good, or on somebody's behalf.  The Mac knows
+# more and judges too; the stricter of the two counts.
+_SENSITIVE = re.compile(
+    r"\b((re)?send|submit|(re)?post|publish|share|reply|forward|buy|pay|payment|order|purchase|subscribe"
+    r"|book|transfer|redeem|renew|upgrade|get|trial|delete|remove|erase|trash|bin|empty|discard|confirm"
+    r"|agree|accept|allow|authori[sz]e|approve|sign|log ?in|unlock|install|run|unsubscribe|reset|replace"
+    r"|overwrite|ok|yes)\b"
+    r"|送信|送る|転送|返信|投稿|ポスト|公開|共有|シェア|ツイート|購入|買う|課金|支払|注文|予約|申請|応募|振込|振り込"
+    r"|削除|消去|消す|捨てる|確認|同意|許可|承認|ログイン|サインイン|インストール|はい",
+    re.IGNORECASE,
+)
+# Keys that only move, look or write a character.  Any other may press a button.
+_PLAIN_KEYS = re.compile(
+    r"(shift\+)?(tab|up|down|left|right|home|end|pageup|pagedown|escape|\S)|cmd\+[ac]",
+    re.IGNORECASE,
+)
+_DIALOGS = ("sheet", "dialog")
+
+
+@dataclass
+class Step:
+    """One action in a window that was looked at."""
+
+    action: str
+    params: dict[str, Any]
+    shown: str
+    text: str = ""
+    element: dict[str, Any] | None = None
+
+    def sensitive(self) -> str:
+        """Why this may do something for good, by pebble's own rules, or ""."""
+        name = line((self.element or {}).get("name"), 400)
+        if self.action == "click" and _SENSITIVE.search(name):
+            return f'the label "{name[:80]}"'
+        if self.action == "key" and not _PLAIN_KEYS.fullmatch(self.params["keys"]):
+            return f"the key {self.params['keys']}"
+        if self.action == "type" and "\n" in self.text:
+            return "a line break in the text"
+        return ""
+
+
+def _text(args: dict[str, Any], key: str) -> str:
+    raw = args.get(key)
+    return raw if isinstance(raw, str) else ""
+
+
+def _whole(args: dict[str, Any], key: str, default: int, most: int) -> int:
+    raw = args.get(key)
+    return min(max(raw, 1), most) if isinstance(raw, int) and not isinstance(raw, bool) else default
+
+
+def plan_step(action: str, args: dict[str, Any], view: dict[str, Any]) -> Step:
+    """Check one action against *view*.  Raises ValueError with text for the model."""
+    ref = _text(args, "ref").strip().lstrip("@")
+    element = find_element(view, ref) if ref else None
+    if ref and element is None:
+        raise ValueError(f"no element {ref!r} in the last result, use action=observe")
+    target = describe_element(element) if element else ""
+    params: dict[str, Any] = {"ref": element.get("ref")} if element else {}
+    if action == "click":
+        if not element:
+            x, y = _number(args.get("x")), _number(args.get("y"))
+            if x is None or y is None:
+                raise ValueError("click needs a ref, or x and y")
+            params.update(x=args["x"], y=args["y"])
+            under = element_at(view, x, y)
+            target = f"at {x:g},{y:g} on " + (
+                describe_element(under) if under else "something without a label"
+            )
+        button = _text(args, "button") or "left"
+        if button not in ("left", "right"):
+            raise ValueError("button must be left or right")
+        count = _whole(args, "count", 1, 3)
+        params.update(button=button, count=count)
+        kind = ("" if button == "left" else "right-") + "click"
+        shown = f"{kind} {target}" + (f", {count} times" if count > 1 else "")
+        return Step(action, params, shown, element=element)
+    if action == "type":
+        text = _text(args, "text")
+        if not text:
+            raise ValueError("type needs text")
+        if approval_text.too_long(text):
+            raise ValueError(
+                f"text is too long to approve at once, at most {approval_text.MAX_LINES} lines"
+            )
+        params["text"] = text
+        shown = f"type into {target or 'the selected field'}"
+        return Step(action, params, shown, text, element)
+    if action == "key":
+        keys = line(_text(args, "keys"), 60)
+        if not keys:
+            raise ValueError("key needs keys, e.g. return")
+        if element:
+            raise ValueError("key takes no ref; click the element first")
+        return Step(action, {"keys": keys}, f"press {keys}")
+    direction = _text(args, "direction") or "down"
+    if direction not in ("up", "down", "left", "right"):
+        raise ValueError("direction must be up, down, left or right")
+    params.update(direction=direction, amount=_whole(args, "amount", 3, 50))
+    shown = f"scroll {direction}" + (f" over {target}" if target else "")
+    return Step(action, params, shown, element=element)
+
+
+def _label(element: dict[str, Any]) -> tuple[Any, Any]:
+    return element.get("role"), element.get("name")
+
+
+def _box(element: dict[str, Any]) -> list[Any]:
+    return [element.get(k) for k in ("x", "y", "w", "h")]
+
+
+def _place(view: dict[str, Any]) -> dict[str, Any]:
+    """What has to stay the same from one step to the next."""
+    dialogs = sum(e.get("role") in _DIALOGS for e in elements(view))
+    return {"app": view.get("app"), "window": view.get("window"), "dialogs": dialogs}
+
+
+def plan_steps(raw: Any, view: dict[str, Any], *, touch: bool, vision: bool) -> list[Step]:
+    """Check a list of steps the owner approves together.
+
+    The ``params`` name the target by role and name, not by ref: refs change with
+    every step.  :func:`resolve` finds it again.  *touch*: the Mac asks for the
+    sensitive ones itself; otherwise they cannot be in a list.
+    """
+    if not isinstance(raw, list) or not 2 <= len(raw) <= MAX_STEPS:
+        raise ValueError(f"steps must be a list of 2 to {MAX_STEPS} steps")
+    steps = []
+    for n, args in enumerate(raw, 1):
+        try:
+            action = _text(args, "action") if isinstance(args, dict) else ""
+            if action not in STEP_ACTIONS:
+                raise ValueError(f"action must be one of {', '.join(STEP_ACTIONS)}")
+            step = plan_step(action, args, view)
+            if step.element is None and action in ("click", "type"):
+                raise ValueError(f"{action} needs a ref here")
+            step.params.pop("ref", None)
+            if step.element is not None:
+                role, name = _label(step.element)
+                if not line(name):
+                    raise ValueError("this element has no name to find it by; do this one alone")
+                if sum(_label(e) == (role, name) for e in elements(view)) > 1:
+                    raise ValueError("several elements have this name; do this one alone")
+                step.params.update(role=role, name=name, box=_box(step.element))
+            if why := step.sensitive():
+                if not touch:
+                    raise ValueError(f"{why} may do something for good; do this one alone")
+                step.params.update(level="sensitive", reason=why)
+        except ValueError as e:
+            raise ValueError(f"step {n}: {e}") from None
+        step.params.update(_place(view), n=n, screenshot=vision and n == len(raw))
+        steps.append(step)
+    if approval_text.too_long("\n".join(s.text for s in steps)):
+        raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
+    return steps
+
+
+def describe_steps(steps: list[Step]) -> list[str]:
+    """The numbered list the owner approves, with names and texts in full."""
+    rows = []
+    for n, step in enumerate(steps, 1):
+        p, target = step.params, ""
+        if step.element is not None:
+            target = f'"{approval_text.visible(p["name"])}"'
+            role = line(p["role"], 30)
+            target += f" ({role})" if role not in ("", "button") else ""
+        if step.action == "click":
+            what = ("Click " if p["button"] == "left" else "Right-click ") + target
+            what += f", {p['count']} times" if p["count"] > 1 else ""
+        elif step.action == "type":
+            what = f"Type into {target}:"
+        elif step.action == "key":
+            what = f"Press {p['keys']}"
+        else:
+            what = f"Scroll {p['direction']}" + (f" over {target}" if target else "")
+        rows.append(f"{n}. {what}" + ("  [needs Touch ID on the Mac]" if "level" in p else ""))
+        if step.text:
+            rows[-1] += "\n" + approval_text.typed(step.text)
+    return rows
+
+
+def resolve(step: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]:
+    """The request for one approved step, in the window as the Mac last sent it.
+
+    Raises ValueError when it is not clearly the place and the element that were
+    approved.  Nothing is guessed.
+    """
+    if view is None:
+        raise ValueError("the window is not known any more")
+    now = _place(view)
+    if now["app"] != step.get("app"):
+        raise ValueError("this is another app")
+    if now["window"] != step.get("window"):
+        raise ValueError(f'this is another window, "{line(now["window"])}"')
+    if now["dialogs"] != step.get("dialogs"):
+        raise ValueError("a dialog opened or closed")
+    keep = (
+        "screenshot",
+        "button",
+        "count",
+        "text",
+        "keys",
+        "direction",
+        "amount",
+        "level",
+        "reason",
+    )
+    params = {k: step[k] for k in keep if k in step} | {"capture_id": view.get("capture_id")}
+    if "name" in step:
+        found = [e for e in elements(view) if _label(e) == (step.get("role"), step["name"])]
+        if len(found) != 1:
+            raise ValueError(f"{len(found) or 'no'} elements have the name of the next target")
+        # The Mac left elements out, so another one may have this name too.
+        if view.get("more") is True and _box(found[0]) != step.get("box"):
+            raise ValueError(
+                "the next target moved, and the window has more elements than are known"
+            )
+        params["ref"] = found[0].get("ref")
+    return params
+
+
+# -- text for the model --------------------------------------------------------
 
 
 def format_apps(data: dict[str, Any], device: str) -> str:

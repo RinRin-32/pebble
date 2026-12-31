@@ -27,6 +27,7 @@ from pebble.core.auth import (
     AuthMiddleware,
     create_jwt,
 )
+from pebble.core.computer import plan_steps
 from pebble.core.devices import DeviceClient, DeviceError, step_hash
 from tests._fake_device import HELLO, STATUS_OFF, VIEW, ok, refused
 from tests.conftest import serve_until_exit
@@ -522,6 +523,117 @@ def test_a_device_gets_only_the_time_that_is_left(server: _Console) -> None:
     mac.sock.send(json.dumps(refused(mac.requests()[1], "failed")))
     first.join(10)
     second.join(10)
+
+
+def _calculator(request: dict[str, Any]) -> dict[str, Any]:
+    """A Mac whose refs change with every look."""
+    _calculator.count += 1  # type: ignore[attr-defined]
+    n = _calculator.count  # type: ignore[attr-defined]
+    buttons = [{"ref": f"r{n}-{b}", "role": "button", "name": b} for b in ("1", "2")]
+    return ok(request, {**VIEW, "capture_id": f"cap{n}", "elements": buttons})
+
+
+def _approved(server: _Console, *names: str) -> list[dict[str, Any]]:
+    """Look, and approve a click on each of *names*."""
+    _calculator.count = 0  # type: ignore[attr-defined]
+    _observe()
+    view = _calculator({"id": "x"})["data"]
+    _calculator.count = 1  # type: ignore[attr-defined]
+    raw = [{"action": "click", "ref": f"r2-{name}"} for name in names]
+    steps = [{"step": s.params} for s in plan_steps(raw, view, touch=False, vision=False)]
+    for step in steps:
+        server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "click", step))] = "ann"
+    return steps
+
+
+def _do(step: dict[str, Any]) -> dict[str, Any]:
+    return DeviceClient("ws-ann", "ann").request(_device_id(), "click", step, call_id="c1")
+
+
+def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -> None:
+    mac = _Mac(server, _calculator)
+    for step in _approved(server, "1", "1", "2"):
+        _do(step)
+    clicks = [r["params"] for r in mac.requests()[1:]]
+    assert [(c["capture_id"], c["ref"]) for c in clicks] == [
+        ("cap1", "r1-1"),
+        ("cap2", "r2-1"),
+        ("cap3", "r3-2"),
+    ]
+    # The Mac gets a plain click, as in the protocol.
+    assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot"}
+
+
+def test_an_approved_step_is_good_for_nothing_else(server: _Console) -> None:
+    mac = _Mac(server, _calculator)
+    step = _approved(server, "1", "1")[0]
+    other = {"step": {**step["step"], "name": "2"}}
+    for wrong in (other, {"step": {**step["step"], "n": 3}}):
+        with pytest.raises(DeviceError, match="nobody approved"):
+            _do(wrong)
+    _do(step)
+    with pytest.raises(DeviceError, match="nobody approved"):
+        _do(step)
+    assert len(mac.requests()) == 2
+
+
+def test_a_step_that_fits_nowhere_is_not_sent(server: _Console) -> None:
+    mac = _Mac(server, _calculator)
+    steps = _approved(server, "1", "2")
+    mac.answer = lambda r: ok(r, {**VIEW, "window": "Save?", "capture_id": "x"})
+    _do(steps[0])
+    with pytest.raises(DeviceError, match="another window") as e:
+        _do(steps[1])
+    assert e.value.undone and len(mac.requests()) == 2
+    for bad in ({"step": 5}, {"step": {}}):
+        with pytest.raises(DeviceError):
+            _do(bad)
+    assert len(mac.requests()) == 2
+
+
+def test_a_step_needs_the_window_of_its_own_chat(server: _Console) -> None:
+    server.storage.chats["ws-2"] = {"user_id": "ann"}
+    _Mac(server, _calculator)
+    step = _approved(server, "1", "1")[0]
+    with pytest.raises(DeviceError, match="not known"):
+        DeviceClient("ws-2", "ann").request(_device_id(), "click", step, call_id="c1")
+
+
+def test_the_model_learns_what_a_mac_is_missing(server: _Console) -> None:
+    client = DeviceClient("ws-ann", "ann")
+    assert not client.offers("computer") and "no Mac is connected" in client.why_not_computer()
+    mac = _Mac(server)
+
+    def after(**status: Any) -> str:
+        mac.sock.send(json.dumps({**STATUS_OFF, **status}))
+        time.sleep(0.1)
+        assert client.find("computer") is None and client.offers("computer")
+        return client.why_not_computer()
+
+    assert "My Mac is connected, but computer use is switched off" in after()
+    said = after(enabled=True, permissions={"screen": True, "accessibility": False})
+    assert "Accessibility" in said and "Screen Recording" not in said and 'with "-"' in said
+    said = after(enabled=True, permissions={"screen": False, "accessibility": False})
+    assert "Accessibility and Screen Recording" in said
+    assert "not ready" in after(enabled=True)
+    assert client.list(fresh=True)[0]["permissions"] == {"screen": True, "accessibility": True}
+
+
+def test_a_phone_does_not_bring_the_computer_tool(server: _Console) -> None:
+    _Mac(server, platform="ios", capabilities=["calendar"])
+    assert not DeviceClient("ws-ann", "ann").offers("computer")
+
+
+def test_a_lost_device_list_is_a_warning_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pebble.core import devices
+
+    said: list[str] = []
+    monkeypatch.setattr(devices.log, "warning", lambda *a, **k: said.append(k["error"]))
+    monkeypatch.setattr(devices, "_console_url", lambda: "")
+    client = DeviceClient("ws-ann", "ann")
+    client.list(fresh=True)
+    client.list(fresh=True)
+    assert len(said) == 1 and "no console is running" in said[0]
 
 
 def test_a_grant_names_the_device(server: _Console) -> None:

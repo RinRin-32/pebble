@@ -70,7 +70,7 @@ from pebble.core.browser import (
     format_page,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
-from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
+from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, drop_grants, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -11289,11 +11289,6 @@ class ChatSession:
             raw = args.get(key)
             return raw if isinstance(raw, str) else ""
 
-        def whole(key: str, default: int, most: int) -> int:
-            raw = args.get(key)
-            ok = isinstance(raw, int) and not isinstance(raw, bool)
-            return min(max(raw, 1), most) if ok else default  # type: ignore[type-var,return-value]
-
         action = text("action").strip().lower()
         if action not in computer.ACTIONS:
             return refuse(f"action must be one of {', '.join(computer.ACTIONS)}")
@@ -11317,7 +11312,7 @@ class ChatSession:
         if action in ("list_apps", "observe", "open"):
             device = devices.find("computer")
             if device is None:
-                return refuse("no Mac is connected with computer use switched on")
+                return refuse(devices.why_not_computer())
             name = computer.line(device.get("name"))
             item.update(device_id=str(device.get("device_id")), device=name)
             what = "list apps"
@@ -11353,77 +11348,53 @@ class ChatSession:
         view = seen["view"]
         if view is None:
             return refuse("the last result was already used, look again with action=observe")
-        params: dict[str, Any] = {
-            "capture_id": view.get("capture_id"),
-            "screenshot": bool(self._get_capabilities().supports_vision),
-        }
-        ref = text("ref").strip().lstrip("@")
-        element = computer.find_element(view, ref) if ref else None
-        if ref and element is None:
-            return refuse(f"no element {ref!r} in the last result, use action=observe")
-        target = computer.describe_element(element) if element else ""
-        if element:
-            params["ref"] = element.get("ref")
-        shown = typed = ""
-        if action == "click":
-            if not element:
-                x, y = args.get("x"), args.get("y")
-                if (
-                    not isinstance(x, int | float)
-                    or not isinstance(y, int | float)
-                    or isinstance(x, bool)
-                    or isinstance(y, bool)
-                ):
-                    return refuse("click needs a ref, or x and y")
-                params.update(x=x, y=y)
-                under = computer.element_at(view, x, y)
-                target = f"at {x:g},{y:g} on " + (
-                    computer.describe_element(under) if under else "something without a label"
-                )
-            button = text("button") or "left"
-            if button not in ("left", "right"):
-                return refuse("button must be left or right")
-            count = whole("count", 1, 3)
-            params.update(button=button, count=count)
-            kind = ("" if button == "left" else "right-") + "click"
-            shown = f"{kind} {target}" + (f", {count} times" if count > 1 else "")
-        elif action == "type":
-            typed = text("text")
-            if not typed:
-                return refuse("type needs text")
-            if approval_text.too_long(typed):
-                return refuse(
-                    f"text is too long to approve at once, at most {approval_text.MAX_LINES} lines"
-                )
-            params["text"] = typed
-            shown = f"type into {target or 'the selected field'}"
-        elif action == "key":
-            keys = computer.line(text("keys"), 60)
-            if not keys:
-                return refuse("key needs keys, e.g. return")
-            if element:
-                return refuse("key takes no ref; click the element first")
-            params["keys"] = keys
-            shown = f"press {keys}"
-        else:
-            direction = text("direction") or "down"
-            if direction not in ("up", "down", "left", "right"):
-                return refuse("direction must be up, down, left or right")
-            params.update(direction=direction, amount=whole("amount", 3, 50))
-            shown = f"scroll {direction}" + (f" over {target}" if target else "")
         place = computer.describe_place(view, seen["device"])
-        acting = action in computer.ACT_ACTIONS
+        vision = bool(self._get_capabilities().supports_vision)
+        item["touch"] = devices.approves(seen["device_id"])
+        try:
+            if action == "steps":
+                steps = computer.plan_steps(
+                    args.get("steps"), view, touch=item["touch"], vision=vision
+                )
+                return self._prepare_steps(item, steps, computer.app_name(view), place)
+            step = computer.plan_step(action, args, view)
+        except ValueError as e:
+            return refuse(str(e))
         item.update(
-            header=f"\u2699 computer: {computer.line(shown, 100)} in {computer.app_name(view)[:60]}",
-            preview=f"    in {place}\n    {shown}",
-            params=params,
-            judge_args={"action": action, "step": shown, "where": place},
+            header=f"\u2699 computer: {computer.line(step.shown, 100)}"
+            f" in {computer.app_name(view)[:60]}",
+            preview=f"    in {place}\n    {step.shown}",
+            params={"capture_id": view.get("capture_id"), "screenshot": vision, **step.params},
+            judge_args={"action": action, "step": step.shown, "where": place},
         )
-        if typed:
-            item["preview"] += "\n" + approval_text.typed(typed)
-            item["judge_args"]["text"] = typed
-        if acting:
+        if step.text:
+            item["preview"] += "\n" + approval_text.typed(step.text)
+            item["judge_args"]["text"] = step.text
+        if action in computer.ACT_ACTIONS:
             item.update(self._acting(item))
+        return item
+
+    def _prepare_steps(
+        self, item: dict[str, Any], steps: list[computer.Step], app: str, place: str
+    ) -> dict[str, Any]:
+        """One card for a list of steps, and a grant for each of them."""
+        rows = computer.describe_steps(steps)
+        lines = [f"in {place}", f"{len(steps)} steps, one after the other:", *rows]
+        if item["touch"]:
+            lines.append("The Mac may ask for Touch ID for others, too.")
+        item.update(
+            header=f"\u2699 computer: {len(steps)} steps in {app[:60]}",
+            preview="\n".join(f"    {row}" for row in lines),
+            steps=steps,
+            execute=self._exec_steps,
+            judge_args={"action": "steps", "steps": "\n".join(rows), "where": place},
+        )
+        item.update(self._acting(item))
+        item["grant"] = [
+            step_hash(item["device_id"], step.action, {"step": step.params})
+            for step in steps
+            if step.action in computer.ACT_ACTIONS
+        ]
         return item
 
     @staticmethod
@@ -19366,12 +19337,7 @@ class ChatSession:
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:
-            unclear = (
-                acting
-                and not e.undone
-                and e.code in ("timeout", "disconnected", "cancelled", "failed")
-                and not (failed_is_no and e.code == "failed")
-            )
+            unclear = acting and e.unclear and not (failed_is_no and e.code == "failed")
             msg = f"Error: {e}"
             if unclear:
                 msg += ". It may or may not have happened: look before trying again"
@@ -19395,7 +19361,8 @@ class ChatSession:
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
         # The Mac may first ask the person whether this app is fine.
-        timeout = 120 if action in ("observe", "open") else 30
+        # For a step it judges sensitive, a Mac with Touch ID asks them too.
+        timeout = 120 if action in ("observe", "open") or item.get("touch") else 30
         data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data
@@ -19425,6 +19392,80 @@ class ChatSession:
                     {"type": "image_url", "image_url": {"url": image}},
                 ]
         self._report_tool_result(call_id, "computer", output)
+        return call_id, output
+
+    def _exec_steps(self, item: dict[str, Any]) -> tuple[str, str | list[dict[str, Any]]]:
+        """Run approved steps one after the other, and stop at the first doubt.
+
+        The console finds each target in the window that the step before led to.
+        """
+        self._check_cancelled()
+        call_id, device, steps = item["call_id"], item["device"], item["steps"]
+        view: dict[str, Any] | None = None
+        done, error, before = 0, None, None
+        try:
+            for step in steps:
+                devices = self._devices()
+                if devices is None:
+                    raise DeviceError("not_owner", "somebody else writes in this chat", undone=True)
+                if self._cancel_event.is_set():
+                    raise DeviceError("cancelled", "the chat was stopped", undone=True)
+                before = self._computer_seen
+                if before:
+                    self._computer_seen = {**before, "view": None}
+                view = devices.request(
+                    item["device_id"],
+                    step.action,
+                    {"step": step.params},
+                    timeout=120 if item["touch"] else 30,
+                    call_id=call_id,
+                    cancelled=self._cancel_event,
+                )
+                done += 1
+                self._computer_seen = {
+                    "device_id": item["device_id"],
+                    "device": device,
+                    "app": step.params["app"],
+                    "view": {k: v for k, v in view.items() if k != "screenshot"},
+                }
+        except DeviceError as e:
+            error = e
+            if e.undone and before:
+                self._computer_seen = before  # nothing was sent, so this is still the window
+        finally:
+            # What was approved is used once, or not at all.
+            drop_grants(self._ws_id, [item])
+
+        rows = [row.split("\n")[0] for row in computer.describe_steps(steps)]
+        status = None
+        if error is None:
+            output = f"All {done} steps done."
+        else:
+            output = (
+                f"Stopped: {done} of {len(steps)} steps done. Not done: {rows[done]}\nWhy: {error}."
+            )
+            status = EffectStatus.PARTIAL if done else None
+            if error.unclear:
+                status = EffectStatus.UNKNOWN
+                output += " This step may or may not have happened."
+            output += " None of the later steps were tried."
+        seen = self._computer_seen
+        if seen and seen["view"] is not None:
+            output += "\n\n" + computer.format_view(seen["view"], device)
+        else:
+            output += " Look again with action=observe before you go on."
+        output = self._truncate_output(output)
+        self._report_tool_result(
+            call_id, "computer", output, is_error=error is not None, status=status
+        )
+        image = None
+        if error is None and view and self._get_capabilities().supports_vision:
+            image = computer.screenshot(view, _IMAGE_SIZE_CAP)
+        if image:
+            return call_id, [
+                {"type": "text", "text": output},
+                {"type": "image_url", "image_url": {"url": image}},
+            ]
         return call_id, output
 
     def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:

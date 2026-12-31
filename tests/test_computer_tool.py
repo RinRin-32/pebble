@@ -36,6 +36,12 @@ class _Devices:
         self.ws_id, self.owner = ws_id, owner
         self.sent: list[tuple[str, dict[str, Any]]] = []
         self.answer: Any = VIEW
+        self.touch = False
+        self.before_step: Any = lambda n: None
+        self.kwargs: list[dict[str, Any]] = []
+
+    def approves(self, device_id: str) -> bool:
+        return self.touch
 
     def offers(self, capability: str) -> bool:
         return capability == "computer"
@@ -43,9 +49,12 @@ class _Devices:
     def find(self, capability: str) -> dict[str, Any] | None:
         return HELLO if capability == "computer" else None
 
-    def request(self, device_id: str, action: str, params: dict[str, Any], **_: Any) -> Any:
+    def request(self, device_id: str, action: str, params: dict[str, Any], **kwargs: Any) -> Any:
         assert device_id == HELLO["device_id"]
         self.sent.append((action, params))
+        self.kwargs.append(kwargs)
+        if "step" in params:
+            self.before_step(params["step"]["n"])
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -575,3 +584,227 @@ def test_the_app_list_does_not_say_how_an_app_is_set(session: Any) -> None:
     # An older app still sends more.
     session._device_client.answer = {"apps": [{**app, "running": True, "access": "allowed"}]}
     assert _run(session, action="list_apps") == text
+
+
+# -- several steps in one approval ---------------------------------------------
+
+
+def _button(ref: str, name: str, role: str = "button", x: int = 0) -> dict[str, Any]:
+    return {"ref": ref, "role": role, "name": name, "x": x, "y": 0, "w": 9, "h": 9}
+
+
+KEYS = {
+    **VIEW,
+    "elements": [
+        _button("e1", "1"),
+        _button("e2", "Multiply"),
+        _button("e3", "Search", "textfield"),
+        _button("e4", "Send"),
+        _button("e5", ""),
+        _button("e6", "Twice"),
+        _button("e7", "Twice", x=50),
+    ],
+}
+
+
+def _steps(s: Any, *steps: dict[str, Any], view: Any = KEYS) -> dict[str, Any]:
+    s._devices()
+    s._device_client.answer = view
+    _look(s)
+    return s._prepare_computer("c", {"action": "steps", "steps": list(steps)})  # type: ignore[no-any-return]
+
+
+def _click(ref: str) -> dict[str, Any]:
+    return {"action": "click", "ref": ref}
+
+
+FIVE = (
+    _click("e1"),
+    _click("e1"),
+    _click("e2"),
+    {"action": "type", "ref": "e3", "text": "a\n".strip() + "\u202eb"},
+    {"action": "key", "keys": "tab"},
+)
+
+
+def test_steps_are_one_card_with_a_grant_for_each(session: Any) -> None:
+    item = _steps(session, *FIVE)
+    assert item["needs_approval"] and item["every_time"] and item["human_only"] and item["exact"]
+    assert item["approver"] == "ann" and item["approval_label"] == "computer_act"
+    assert item["preview"].split("\n") == [
+        '    in com.apple.Calculator, window "Calculator", on My Mac',
+        "    5 steps, one after the other:",
+        '    1. Click "1"',
+        '    2. Click "1"',
+        '    3. Click "Multiply"',
+        '    4. Type into "Search" (textfield):',
+        "    \u2502 a\\u202eb",
+        "    5. Press tab",
+    ]
+    # The same click twice is two approvals.
+    assert len(set(item["grant"])) == 5
+    first = item["steps"][0].params
+    assert item["grant"][0] == step_hash(HELLO["device_id"], "click", {"step": first})
+    assert first["name"] == "1" and first["window"] == "Calculator" and "ref" not in first
+
+
+def test_names_in_the_list_are_whole_and_cannot_forge_it(session: Any) -> None:
+    name = "x" * 200 + '\n    2. Click "Harmless"'
+    view = {**KEYS, "elements": [_button("e1", name), _button("e2", "b")]}
+    preview = _steps(session, _click("e1"), _click("e2"), view=view)["preview"]
+    assert "x" * 200 in preview and len(preview.split("\n")) == 4
+
+
+@pytest.mark.parametrize(
+    ("bad", "why"),
+    [
+        ({"action": "open", "app": APP}, "action must be"),
+        ({"action": "steps", "steps": []}, "action must be"),
+        ("click", "action must be"),
+        ({"action": "click", "x": 1, "y": 1}, "needs a ref"),
+        ({"action": "type", "text": "x"}, "needs a ref"),
+        (_click("e99"), "no element"),
+        (_click("e5"), "no name"),
+        (_click("e6"), "several elements"),
+        (_click("e4"), "do this one alone"),
+        ({"action": "key", "keys": "return"}, "do this one alone"),
+        ({"action": "key", "keys": "cmd+v"}, "do this one alone"),
+        ({"action": "key", "keys": "space"}, "do this one alone"),
+        ({"action": "type", "ref": "e3", "text": "x\ny"}, "do this one alone"),
+    ],
+)
+def test_what_cannot_be_in_a_list(session: Any, bad: Any, why: str) -> None:
+    item = _steps(session, _click("e1"), bad)
+    assert "step 2:" in item["error"] and why in item["error"] and "execute" not in item
+
+
+def test_a_list_has_limits(session: Any) -> None:
+    assert "2 to 20" in _steps(session, _click("e1"))["error"]
+    assert "2 to 20" in _steps(session, *[_click("e1")] * 21)["error"]
+    assert "execute" in _steps(session, *[_click("e1")] * 20)
+    long = {"action": "type", "ref": "e3", "text": "x" * 3000}
+    assert "together" in _steps(session, long, long)["error"]
+
+
+def test_with_touch_id_sensitive_steps_are_marked_and_wait(session: Any, storage: Any) -> None:
+    session._devices().touch = True
+    item = _steps(session, _click("e1"), _click("e4"))
+    assert '2. Click "Send"  [needs Touch ID on the Mac]' in item["preview"]
+    assert '1. Click "1"\n' in item["preview"]
+    assert item["steps"][1].params["level"] == "sensitive" and item["steps"][1].params["reason"]
+    session._exec_steps(item)
+    assert [k["timeout"] for k in session._device_client.kwargs[-2:]] == [120, 120]
+
+
+def test_all_steps_run_without_the_model(session: Any, storage: Any) -> None:
+    item = _steps(session, *FIVE)
+    _, output = session._exec_steps(item)
+    sent = session._device_client.sent[1:]
+    assert [a for a, _ in sent] == ["click", "click", "click", "type", "key"]
+    assert [p["step"]["screenshot"] for _, p in sent] == [False] * 4 + [True]
+    assert {k["call_id"] for k in session._device_client.kwargs[1:]} == {"c"}
+    assert output[0]["text"].startswith("All 5 steps done.") and "Multiply" in output[0]["text"]
+    assert output[1]["type"] == "image_url"
+    # The window after the last step is the one to go on from.
+    assert "execute" in session._prepare_computer("c", _click("e1"))
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "says", "window"),
+    [
+        (DeviceError("stale", "a dialog opened", undone=True), "PARTIAL", "a dialog opened", True),
+        (DeviceError("denied"), "PARTIAL", "did not allow", False),
+        (DeviceError("stopped"), "PARTIAL", "pressed Stop", False),
+        (DeviceError("timeout"), "UNKNOWN", "may or may not have happened", False),
+    ],
+)
+def test_a_list_stops_at_the_first_doubt(
+    session: Any, storage: Any, error: DeviceError, status: str, says: str, window: bool
+) -> None:
+    item = _steps(session, *FIVE)
+
+    def fail(n: int) -> None:
+        if n == 3:
+            raise error
+
+    session._device_client.before_step = fail
+    for step in item["grant"]:
+        storage.add_device_grant("ws-1", "c", step, "ann")
+    output = session._exec_steps(item)[1]
+    assert "2 of 5 steps done" in output and '3. Click "Multiply"' in output and says in output
+    assert "None of the later steps" in output
+    assert len(session._device_client.sent) == 1 + 3  # looked, and three steps
+    assert session._tool_status["c"] == EffectStatus[status]
+    assert ("Elements (ref" in output) is window
+    # Nothing that was approved is left over.
+    assert not any(storage.take_device_grant("ws-1", "c", s, 60) for s in item["grant"])
+
+
+def test_a_list_stops_when_the_owner_no_longer_writes(session: Any, storage: Any) -> None:
+    item = _steps(session, *FIVE)
+
+    def other(n: int) -> None:
+        session.person_writing = "" if n == 2 else "ann"
+
+    session._device_client.before_step = other
+    assert "2 of 5 steps done" in session._exec_steps(item)[1]
+
+
+def test_a_list_stops_with_the_chat(session: Any, storage: Any) -> None:
+    item = _steps(session, *FIVE)
+    session._device_client.before_step = lambda n: n == 2 and session._cancel_event.set()
+    output = session._exec_steps(item)[1]
+    assert "2 of 5 steps done" in output and "chat was stopped" in output
+
+
+def test_approving_a_list_leaves_every_grant(storage: Any) -> None:
+    from pebble.core.devices import drop_grants, grant_steps
+
+    items = [{"call_id": "a", "grant": ["1", "2"]}, {"call_id": "b", "grant": "3"}]
+    grant_steps("ws-1", items, "ann")
+    assert storage.take_device_grant("ws-1", "a", "2", 60) == "ann"
+    drop_grants("ws-1", items)
+    assert not any(storage.take_device_grant("ws-1", c, s, 60) for c, s in (("a", "1"), ("b", "3")))
+
+
+def _resolve(view: Any, name: str = "Multiply", **changed: Any) -> dict[str, Any]:
+    ref = next(e["ref"] for e in KEYS["elements"] if e["name"] == name)
+    steps = computer.plan_steps([_click(ref), _click("e1")], KEYS, touch=False, vision=False)
+    return computer.resolve({**steps[0].params, **changed}, view)
+
+
+def test_a_target_is_found_again_under_another_ref() -> None:
+    moved = {**KEYS, "capture_id": "cap-2", "elements": [_button("e9", "Multiply", x=70)]}
+    assert _resolve(moved) == {
+        "capture_id": "cap-2",
+        "ref": "e9",
+        "button": "left",
+        "count": 1,
+        "screenshot": False,
+    }
+
+
+SHEET = {"ref": "e8", "role": "sheet", "name": "", "x": 0, "y": 0, "w": 9, "h": 9}
+
+
+@pytest.mark.parametrize(
+    ("view", "why"),
+    [
+        (None, "not known"),
+        ({**KEYS, "app": "com.apple.mail"}, "another app"),
+        ({**KEYS, "window": "Other"}, "another window"),
+        ({**KEYS, "elements": [*KEYS["elements"], SHEET]}, "dialog"),
+        ({**KEYS, "elements": []}, "no elements"),
+        ({**KEYS, "elements": [_button("e2", "Multiply "), _button("e3", "multiply")]}, "no elem"),
+        ({**KEYS, "elements": [_button("e2", "Multiply", "link")]}, "no elements"),
+        ({**KEYS, "elements": [_button("e2", "Multiply"), _button("e3", "Multiply")]}, "2 elem"),
+        ({**KEYS, "more": True, "elements": [_button("e2", "Multiply", x=5)]}, "moved"),
+    ],
+)
+def test_a_target_is_never_guessed(view: Any, why: str) -> None:
+    with pytest.raises(ValueError, match=why):
+        _resolve(view)
+
+
+def test_a_cut_window_is_fine_while_the_target_stays_put() -> None:
+    assert _resolve({**KEYS, "more": True})["ref"] == "e2"
