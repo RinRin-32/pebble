@@ -401,13 +401,27 @@ def test_many_addresses_of_one_site_ask(calls: list[Any]) -> None:
     assert not _asks(prepare(1, more + "2"), more + "2")
 
 
+def test_a_yes_to_web_fetch_counts_from_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(*_a: Any, **_k: Any) -> Any:
+        raise httpx.ConnectError("x")
+
+    monkeypatch.setattr("pebble.core.session.fetch_with_ssrf_guard", gone)
+    s = make_session()
+    for i in range(browser.MAX_PER_SITE + 1):
+        item = s._prepare_web_fetch("c", {"url": f"https://a.example/{i}", "question": "?"})
+    assert item["often"]
+    s._exec_web_fetch(item)
+    assert not s._prepare_web_fetch("c", {"url": "https://a.example/x", "question": "?"})["often"]
+
+
 def test_the_count_ends_with_the_turn_and_spares_large_sites() -> None:
     opened = browser.Opened()
     for i in range(50):
         assert not opened.often(f"https://en.wikipedia.org/wiki/{i}")
         assert not opened.often(f"https://shop{i}.co.jp/")  # each its own site
-    hits = [opened.often(f"https://x{i}.shop.co.jp/") for i in range(browser.MAX_PER_SITE + 1)]
-    assert hits == [False] * browser.MAX_PER_SITE + [True]
+    for site in ("shop.co.jp", "abc.io", "shop.com.au"):
+        hits = [opened.often(f"https://x{i}.{site}/") for i in range(browser.MAX_PER_SITE + 1)]
+        assert hits == [False] * browser.MAX_PER_SITE + [True], site
     assert not opened.often("https://[broken/")
     s = make_session()
     before = s._opened
