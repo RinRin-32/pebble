@@ -224,7 +224,7 @@ def test_roles_new_ones_first() -> None:
 
 
 _BOSS = _ROLES[1] | {"role_id": "boss", "display_name": "Boss", "effective": ["admin.users"]}
-_TOKENS = [
+_BENS_TOKENS = [
     {"name": "laptop", "token_prefix": "ts_1", "expires": None},
     {"name": "gone", "token_prefix": "ts_2", "expires": "2001-01-01T00:00:00"},
 ]
@@ -239,7 +239,7 @@ def _give(role: str, yes: bool = True, **answers: Any) -> dict[str, Any]:
         return _run(
             "user-ben",
             ask + f"await press('Change: Roles'); tick('{role}'); await press('Save');",
-            **({"tokens": {"tokens": _TOKENS}, "channels": {"channels": _LINKS}} | answers),
+            **({"tokens": {"tokens": _BENS_TOKENS}, "channels": {"channels": _LINKS}} | answers),
         )
     finally:
         _ANSWERS["/v1/api/admin/roles"] = known
