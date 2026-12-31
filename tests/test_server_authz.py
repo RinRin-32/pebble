@@ -270,6 +270,7 @@ class _FakeSession:
         attachment_ids: Any = None,
         queue_msg_id: str | None = None,
         interjector_user_id: str = "",
+        typed_by: str = "",
     ) -> tuple[str, str, str]:
         self.queue_calls.append(text)
         if self.queue_raises is not None:

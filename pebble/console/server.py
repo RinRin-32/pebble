@@ -96,6 +96,7 @@ from pebble.core.skill_kind import SkillKind
 from pebble.core.skill_parser import MAX_SKILL_DESCRIPTION_LEN
 from pebble.core.web_helpers import (
     UIFiles,
+    person_id,
     read_json_or_400,
     require_storage_or_503,
 )
@@ -4024,6 +4025,7 @@ async def _coord_create_post_install(
         attachments=resolved_atts or None,
         send_id=send_id if resolved_atts else None,
         acting_user_id=uid,
+        person=person_id(request),
     )
     return {}
 

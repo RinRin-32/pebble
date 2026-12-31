@@ -256,17 +256,20 @@ def set_armed(
     """
     from pebble.core.audit import record_audit
 
-    before = _config(storage, ws_id) or {}
+    config = _config(storage, ws_id)
+    before = config or {}
     was_armed = before.get(KEY_ARMED) == _ARMED
     change = {
         KEY_ARMED: _ARMED if armed else _DISARMED,
         KEY_BY: actor,
         KEY_AT: datetime.now(UTC).isoformat(timespec="seconds"),
     }
-    if armed:
+    if armed and before.get("approval_mode") == "auto":
         # Disarming promises that calls ask again, so an earlier choice of
-        # Auto (pebble.core.approval_mode) must not come back then.
+        # Auto (pebble.core.approval_mode) must not come back then.  Ask does.
         change["approval_mode"] = ""
+    elif armed and config is None:
+        change["approval_mode"] = "ask"  # unknown, so the careful one
     storage.save_workstream_config(ws_id, change)
     # Actor and surface only — the request's token never reaches the audit
     # row or the log.
