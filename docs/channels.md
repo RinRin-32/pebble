@@ -268,7 +268,8 @@ Passing both starts both adapters in the same process.
   turnstone `user_id`
 - Self-service linking via the `/link` slash command (modal input, not
   visible in Discord audit logs)
-- Admin can force-link or unlink in the console (Settings > Chat apps)
+- Admin can force-link or unlink in the console (your icon → Settings →
+  Chat apps)
 - Unlinked users' messages are silently dropped
 - A user can be linked across multiple platforms (e.g. Discord + Slack)
 

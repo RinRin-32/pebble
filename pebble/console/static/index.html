@@ -94,8 +94,7 @@
     </nav>
 
     <div id="main">
-      <!-- HOME — coordinator-first landing.  The console's primary
-       workflow on page load is "start / continue a coordinator task".
+      <!-- HOME — start a chat, a session or a coordinator task.
        Nodes are reached via the bottom-bar node picker; #view-filtered
        remains for state/node drill-down deep-links. -->
       <div id="view-home">
@@ -127,10 +126,10 @@
             <button
               type="button"
               id="kind-chat"
-              class="kind-btn kind-btn--chat"
+              class="kind-btn kind-btn--chat active"
               role="radio"
-              aria-checked="false"
-              tabindex="-1"
+              aria-checked="true"
+              tabindex="0"
               hidden
             >
               <span class="kind-led" aria-hidden="true"></span>
@@ -139,10 +138,10 @@
             <button
               type="button"
               id="kind-coordinator"
-              class="kind-btn kind-btn--coord active"
+              class="kind-btn kind-btn--coord"
               role="radio"
-              aria-checked="true"
-              tabindex="0"
+              aria-checked="false"
+              tabindex="-1"
             >
               <span class="kind-led" aria-hidden="true"></span>
               Coordinator
@@ -302,6 +301,13 @@
 
       <!-- ADMIN PANEL -->
       <div id="view-admin" style="display: none">
+        <button
+          type="button"
+          class="admin-back"
+          onclick="TS_SHELL.settings.open(TS_ADMIN.getActiveTab())"
+        >
+          ‹ Settings
+        </button>
         <div id="admin-layout" class="admin-layout hatch-host">
           <!-- Content area -->
           <div id="admin-content" class="admin-content">
