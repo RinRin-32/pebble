@@ -122,6 +122,10 @@ class TurnMeta:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+#: Stands in the text of a copied chat where a file was.
+FILE_NOT_COPIED = "[file, not copied]"
+
+
 @dataclass(slots=True)
 class Turn:
     """A single conversation turn — flat and role-discriminated.

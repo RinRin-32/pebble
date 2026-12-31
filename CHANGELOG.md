@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A long command no longer holds up all chats of a node.** Some built-in judge rules took
+  seconds on a long line, in every approval mode: 50 chained downloads were enough. They
+  match the same commands as before, in a few milliseconds. The same goes for the list of
+  blocked commands.
+- In a copied chat, Auto asks you when your newest message had a file that was not copied.
 - **A new approval card no longer takes the keys from somebody who types.** A card that
   arrived while you typed into the browser you had taken over took the focus: the rest of
   a password went into its feedback field, and Enter approved it. The focus now stays in
