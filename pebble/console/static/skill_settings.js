@@ -51,6 +51,7 @@
     ["search", "When an agent finds that it fits"],
     ["default", "In every new chat"],
   ];
+  const LONGEST = 32768; // the server cuts what is longer
   const EFFORTS = [
     ["", "As for the model"],
     ["low", "Low"],
@@ -70,10 +71,10 @@
       return [];
     }
   }
-  const split = (text) =>
+  const split = (text, between) =>
     text
-      .split(",")
-      .map((t) => t.trim())
+      .split(between)
+      .map((p) => p.trim())
       .filter(Boolean);
   const slotsIn = (text) => [
     ...new Set([...text.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1])),
@@ -172,7 +173,7 @@
       el("h3", "", "Files"),
       files,
       el("h3", "", "Safety check"),
-      checkCard(s, again),
+      checkCard(s),
       el("h3", "", "Delete"),
       card(
         row("Delete this skill", "Agents can no longer use it.", [
@@ -237,7 +238,16 @@
     return [card(...rows)];
   }
 
-  function checkCard(s, again) {
+  /** Only this card is drawn again, so that what somebody typed stays. */
+  function checkCard(s) {
+    const box = el("div");
+    const draw = (now) =>
+      box.replaceChildren(checkOf(now, (found) => draw({ ...now, ...found })));
+    draw(s);
+    return box;
+  }
+
+  function checkOf(s, checked) {
     let report = {};
     try {
       report = JSON.parse(s.scan_report || "{}") || {};
@@ -263,15 +273,20 @@
       row(
         riskOf(s) || "Not checked yet",
         s.risk_level
-          ? "Checked for risky commands and hidden instructions. It does not replace reading it."
+          ? "The saved text was checked for risky commands and hidden instructions. It does not replace reading it."
           : "",
         [
           button("Check again", (b) => {
             b.disabled = true;
             ask(at(s.template_id) + "/rescan", "POST")
-              .then((d) => showToast(riskOf(d) || "Checked"))
-              .catch(fail)
-              .finally(again);
+              .then((d) => {
+                showToast(riskOf(d) || "Checked");
+                checked(d);
+              })
+              .catch((err) => {
+                b.disabled = false;
+                fail(err);
+              });
           }),
         ],
       ),
@@ -370,6 +385,20 @@
         spellcheck: "false",
         ...more,
       });
+    /** `entry` is what a save sends of a list: nothing while it is untouched. */
+    const list = (key, more) => {
+      const lines = more.rows;
+      const stored = listOf(s[key]).join(lines ? "\n" : ", ");
+      const i = lines
+        ? input("area", stored, { spellcheck: "false", ...more })
+        : text(stored, more);
+      const before = i.value;
+      const entry = () =>
+        id && i.value === before
+          ? {}
+          : { [key]: JSON.stringify(split(i.value, lines ? "\n" : ",")) };
+      return [i, entry];
+    };
     const number = (value, more) =>
       input("number", value ?? "", { inputmode: "decimal", ...more });
 
@@ -412,15 +441,19 @@
       everyChat.row.hidden = use.value === "default";
     }
     drawUse();
-    const words = text(listOf(s.arguments).join(", "), {
+    const [words, wordsEntry] = list("arguments", {
       placeholder: "issue, branch",
     });
     const hint = text(s.argument_hint, {
       placeholder: "[issue]",
       maxlength: "128",
     });
-    const paths = text(listOf(s.paths).join(", "), { placeholder: "**/*.py" });
-    const tags = text(listOf(s.tags).join(", "));
+    // One per line: a pattern or a tool may have a comma in it.
+    const [paths, pathsEntry] = list("paths", {
+      rows: "2",
+      placeholder: "**/*.{ts,tsx}",
+    });
+    const [tags, tagsEntry] = list("tags", {});
     const author = text(s.author);
     const version = text(s.version, { placeholder: "1.0.0" });
     const license = text(s.license, { placeholder: "MIT" });
@@ -466,12 +499,13 @@
       Boolean(s.auto_approve),
       drawTools,
     );
-    const free = text(listOf(s.allowed_tools).join(", "), {
-      placeholder: "read_file, search",
+    const [free, freeEntry] = list("allowed_tools", {
+      rows: "3",
+      placeholder: "read_file\nsearch",
     });
     const freeRow = line(
       "Tools that may run without asking",
-      "Names, separated by commas.",
+      "Names, one per line.",
       free,
     );
     function drawTools() {
@@ -514,7 +548,7 @@
         token_budget: amount(budget) || 0,
         agent_max_turns: amount(turns),
         auto_approve: never.input.checked,
-        allowed_tools: JSON.stringify(split(free.value)),
+        ...freeEntry(),
         notify_on_complete: JSON.stringify(notify),
       };
     }
@@ -524,6 +558,15 @@
         throw wrong(description, "Say in a sentence what it is for");
       if (!content.value.trim())
         throw wrong(content, "The skill has no text yet");
+      const length = [...content.value.trim()].length;
+      if (length > LONGEST)
+        throw wrong(
+          content,
+          "The text is too long: " +
+            length.toLocaleString() +
+            " letters, at most " +
+            LONGEST.toLocaleString(),
+        );
       return {
         name: name.value.trim(),
         description: description.value.trim(),
@@ -532,10 +575,10 @@
         category: kind.value,
         activation: use.value,
         is_default: use.value === "default" || everyChat.input.checked,
-        arguments: JSON.stringify(split(words.value)),
+        ...wordsEntry(),
         argument_hint: hint.value.trim(),
-        paths: JSON.stringify(split(paths.value)),
-        tags: JSON.stringify(split(tags.value)),
+        ...pathsEntry(),
+        ...tagsEntry(),
         author: author.value.trim(),
         license: license.value.trim(),
         compatibility: needs.value.trim(),
@@ -610,7 +653,7 @@
             line("Shown behind its name", "A hint while typing.", hint),
             line(
               "Only for these files",
-              "Patterns, separated by commas.",
+              "Patterns, one per line. They are kept with the skill; pebble does not use them yet.",
               paths,
             ),
             line("Tags", "Separated by commas.", tags),
@@ -645,8 +688,8 @@
           [version, read.version],
           [license, read.license],
           [needs, read.compatibility],
-          [free, listOf(read.allowed_tools).join(", ")],
-          [paths, listOf(read.paths).join(", ")],
+          [free, listOf(read.allowed_tools).join("\n")],
+          [paths, listOf(read.paths).join("\n")],
           [words, listOf(read.arguments).join(", ")],
           [hint, read.argument_hint],
         ])

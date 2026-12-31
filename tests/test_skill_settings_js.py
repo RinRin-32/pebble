@@ -188,7 +188,37 @@ def test_in_every_chat_is_one_choice_and_leaves_with_it() -> None:
 def test_tools_without_asking_step_back_when_all_may() -> None:
     run = _run("skill-review1", "", _skill(auto_approve=True))
     assert "Tools that may run without asking" not in run["text"]
-    assert json.loads(_saved(_skill(auto_approve=True))["allowed_tools"]) == ["bash"]
+    assert "allowed_tools" not in _saved(_skill(auto_approve=True))
+
+
+def test_lists_are_only_sent_when_somebody_changed_them() -> None:
+    """A pattern or a tool may have a comma in it, and a save must not split it."""
+    lists = {
+        "paths": json.dumps(["src/**/*.{ts,tsx}"]),
+        "allowed_tools": json.dumps(["Bash(git add:*, git commit:*)", "bash"]),
+        "tags": ["a, b", "c"],
+    }
+    assert not {*lists, "arguments"} & set(_saved(_skill(**lists)))
+    more = """for (const l of ["Only for these files", "Tools that may run without asking"])
+                await set(l, named(l).value + "\\nsecond, one \\n");"""
+    body = _saved(_skill(**lists), more)
+    assert json.loads(body["paths"]) == ["src/**/*.{ts,tsx}", "second, one"]
+    assert json.loads(body["allowed_tools"]) == [
+        "Bash(git add:*, git commit:*)",
+        "bash",
+        "second, one",
+    ]
+    assert json.loads(_saved(_skill(), 'await set("Tags", "x, y,");')["tags"]) == ["x", "y"]
+    assert json.loads(_saved(_skill(), 'await set("Tags", "");')["tags"]) == []
+
+
+def test_a_text_the_server_would_cut_is_refused() -> None:
+    steps = 'await set("Text", " " + "%s".repeat(%d)); await press("Save");'
+    # Letters count as the server counts them, also those that are two for JavaScript.
+    run = _run("skill-review1", steps % ("\U0001f600", 32769), _skill())
+    assert "The text is too long: 32,769 letters, at most 32,768" in run["text"]
+    assert run["sent"] == []
+    assert len(_run("skill-review1", steps % ("a", 32768), _skill())["sent"]) == 1
 
 
 @pytest.mark.parametrize(
@@ -241,7 +271,7 @@ def test_a_pasted_skill_md_fills_in_what_is_still_empty() -> None:
         "content": "Body",
         "tags": ["t"],
         "license": "MIT",
-        "allowed_tools": ["bash"],
+        "allowed_tools": ["bash", "Bash(a, b)"],
         "arguments": ["issue"],
         "user_invocable": False,
     }
@@ -255,7 +285,28 @@ def test_a_pasted_skill_md_fills_in_what_is_still_empty() -> None:
     body = run["sent"][1][2]
     assert (body["name"], body["description"], body["content"]) == ("mine", "For x", "Body")
     assert body["license"] == "MIT" and body["hidden_from_menu"] is True
-    assert json.loads(body["allowed_tools"]) == ["bash"]
+    assert json.loads(body["allowed_tools"]) == ["bash", "Bash(a, b)"]
+
+
+def test_the_last_paste_counts() -> None:
+    """The answer to the first one comes last here, and changes nothing any more."""
+    steps = (
+        _PASTE
+        + """
+        const answers = [];
+        const server = globalThis.authFetch;
+        globalThis.authFetch = (url, o) => url.endsWith("/parse")
+          ? new Promise((done) => answers.push((read) => done({ ok: true, json: async () => read })))
+          : server(url, o);
+        await paste("---\\nname: first\\n---"); await paste("---\\nname: second\\n---");
+        answers[1]({ name: "second", content: "Second" }); await wait();
+        answers[0]({ name: "first", content: "First", license: "MIT" }); await wait();
+        out.now = ["Name", "Text", "License"].map((l) => named(l).value);
+        """
+    )
+    run = _run("skill-new", steps)
+    assert run["now"] == ["second", "Second", ""]
+    assert run["said"] == ["Filled in from the SKILL.md"]
 
 
 def test_other_text_is_pasted_as_always_and_a_bad_one_stays() -> None:
@@ -280,11 +331,25 @@ def test_the_check_says_what_it_found() -> None:
         }
     }
     skill = _skill(risk_level="medium", scan_report=json.dumps(found))
-    run = _run("skill-review1", 'await press("Check again");', skill)
-    assert "Some risk" in run["text"]
+    replies = {_SKILLS + "/review1/rescan": {"risk_level": "high"}}
+    run = _run("skill-review1", 'await press("Check again");', skill, replies=replies)
+    assert "High risk" in run["text"]
     assert "What it downloads|2.5 of 4, pipe to shell, unknown tool(read_file)" in run["text"]
     assert "Ways to misuse it" not in run["text"]
     assert run["sent"] == [["POST", _SKILLS + "/review1/rescan", None]]
+
+
+def test_checking_again_keeps_what_somebody_typed() -> None:
+    rescan = _SKILLS + "/review1/rescan"
+    steps = """await set("Text", "Typed"); await press("Check again");
+               out.typed = named("Text").value;"""
+    found = {"risk_level": "critical", "scan_report": "{}"}
+    run = _run("skill-review1", steps, _skill(), replies={rescan: found})
+    assert run["typed"] == "Typed" and run["said"] == ["Very high risk"]
+    assert "Very high risk|The saved text was checked" in run["text"]
+    assert run["read"].count(_SKILLS + "/review1") == 1
+    run = _run("skill-review1", steps + 'await press("Check again");', _skill(), refuse="rescan")
+    assert run["said"] == ["No, not this"] * 2 and "No risk found" in run["text"]
 
 
 def test_a_broken_report_does_not_break_the_page() -> None:
