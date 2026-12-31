@@ -75,7 +75,9 @@ def _safe_env(node: ast.expr, function: ast.AST) -> bool:
             for item in n.items
             if item.optional_vars is not None and ast.unparse(item.optional_vars) == access
         ]
-        given = f"{access}: GitAccess" in ast.unparse(getattr(function, "args", ast.arguments()))
+        # The outermost function is the module itself for code outside of any.
+        arguments = getattr(function, "args", None)
+        given = arguments is not None and f"{access}: GitAccess" in ast.unparse(arguments)
         return given or (
             bool(opened)
             and all(
