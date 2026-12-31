@@ -1609,10 +1609,8 @@ class SessionUIBase:
         # ``every_time``: a click or keystroke on the owner's own computer.
         # Nothing set up beforehand answers for it, except a policy that denies.
         must_ask = has_budget_override or any(it.get("every_time") for it in items)
-        # Full access also covers steps on the owner's Mac where that Mac asks with
-        # Touch ID for everything that is not routine.
         full_access_possible = not has_budget_override and all(
-            it.get("mac_guards") or not it.get("every_time") for it in items
+            map(approval_mode.full_access_covers, items)
         )
         # Auto has its own rule for ``every_time``: a tool may call one of its
         # calls routine (``approval_mode.may_run_in_auto``).

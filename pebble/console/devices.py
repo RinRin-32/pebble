@@ -31,6 +31,8 @@ from pebble.core.devices import (
     AUTO_ACTIONS,
     CAPABILITIES,
     GRANT_SECONDS,
+    LOCATION_ACTIONS,
+    LOCATION_SECONDS,
     LOOK_ACTIONS,
     PROTOCOL,
     DeviceError,
@@ -279,6 +281,8 @@ class DeviceRegistry:
         self._devices: dict[tuple[str, str], Device] = {}
         # Sent away by their owner, by name, until allowed again.
         self._blocked: dict[tuple[str, str], str] = {}
+        # (owner, chat, device) that may see where the owner is, and until when.
+        self.location: dict[tuple[str, str, str], float] = {}
         # Requests given up, by chat: a cancel can arrive before its request.
         self.given_up: deque[tuple[str, str]] = deque(maxlen=200)
 
@@ -330,15 +334,22 @@ class DeviceRegistry:
         if device is None:
             return False
         self._blocked[(user_id, device_id)] = device.name
+        self._forget_location(user_id, device_id)
         self.remove(device)
         await device.close(CLOSE_DISCONNECTED)
         return True
+
+    def _forget_location(self, user_id: str, device_id: str = "") -> None:
+        for key in list(self.location):
+            if key[0] == user_id and device_id in ("", key[2]):
+                self.location.pop(key, None)
 
     def allow(self, user_id: str, device_id: str) -> bool:
         return self._blocked.pop((user_id, device_id), None) is not None
 
     async def logged_out(self, user_id: str) -> None:
         """A login cannot be revoked one by one, so every device proves its own again."""
+        self._forget_location(user_id)
         for device in self.of(user_id):
             self.remove(device)
             await device.close(CLOSE_LOGIN)
@@ -542,8 +553,9 @@ async def for_node(request: Request) -> Response:
         target,
         action,
         params,
+        devices.location,
     ):
-        return _refused(DeviceError("not_approved"))
+        return _refused(DeviceError("not_approved", undone=True))
     if (ws_id, request_id) in devices.given_up:
         return _refused(DeviceError("cancelled", "the chat was stopped", undone=True))
     if action in _READS:
@@ -612,6 +624,8 @@ def _without_asking(
     """
     if action in AUTO_ACTIONS:
         return "auto" if approval_mode.chosen(storage, ws_id) == approval_mode.AUTO else ""
+    if action in LOCATION_ACTIONS:
+        return "full access" if full_access.is_armed(storage, ws_id) else ""
     if not device.approves or action not in computer.ACT_ACTIONS:
         return ""
     if "step" in params:  # one of a list; the app judges each when it arrives
@@ -636,8 +650,11 @@ def _may_run(
     device: Device,
     action: str,
     params: dict[str, Any],
+    location: dict[tuple[str, str, str], float],
 ) -> bool:
     """Whether this step may go to the device, written down either way."""
+    now = time.monotonic()
+    here = (owner, ws_id, device.id)
     step = step_hash(device.id, action, params)
     touch = params.get("level") == "sensitive" and "step" not in params
     if device.approves and action in computer.ACT_ACTIONS and touch:
@@ -645,6 +662,12 @@ def _may_run(
     elif storage.take_device_grant(ws_id, call_id, step, GRANT_SECONDS) == owner:
         how = "chat"
         device.checked.pop((ws_id, step), None)
+        if action in LOCATION_ACTIONS:
+            for key in [k for k, until in list(location.items()) if until < now]:
+                location.pop(key, None)
+            location[here] = now + LOCATION_SECONDS
+    elif action in LOCATION_ACTIONS and now < location.get(here, now):
+        how = "earlier in this chat"
     else:
         how = _without_asking(storage, ws_id, device, action, params)
     granted = bool(how)

@@ -136,6 +136,9 @@ Each item's `execute` callable is invoked:
 - `calendar` and `reminders` -- looking (`calendar`, `reminders`), and separately
   every change (`calendar_change`, `reminders_change`), which asks every time like
   `computer_act`
+- `location` -- the first look in a chat, for each device; see
+  [devices](devices.md#location). "Always", policies that allow and `auto_approve` do
+  not answer it
 - `open_preview` -- **URL targets only** (network access, gated like `web_fetch`);
   file-path and `attachment:` targets are local reads and run unprompted like
   `read_file`
@@ -176,6 +179,7 @@ Every tool defines a `primary_key`. The mapping is:
 | `computer` | `action`  |
 | `calendar` | `action`  |
 | `reminders` | `action`  |
+| `location` | `action`  |
 | `task_agent` | `prompt`    |
 | `memory`     | `name`      |
 | `recall`     | `query`     |
@@ -505,6 +509,25 @@ The chat owner's own reminders, with the same rules as `calendar`.
 | `due`     | string | no       | For `create`: time with offset, or a date. |
 | `done`    | boolean | no      | For `items` (default false) and `complete` (default true). |
 | `device`  | string | no       | As for `calendar`. |
+
+---
+
+### location
+
+Where the chat owner is, and places near them, from a connected
+[phone](devices.md#location) that shares its location. Not for sub-agents. The phone
+answers only while the pebble app is open in front.
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `here` or `nearby`. |
+| `query`   | string | no       | For `nearby`: what to look for. |
+| `radius_m` | number | no      | For `nearby`: 100 to 50000 metres, default 2000. |
+| `lat`, `lon` | number | no    | For `nearby`: search around this point, not near the user. |
+
+`here` gives the area only, unless "Exact position" is on in the app; the answer says
+which. `nearby` gives at most 20 places from Apple Maps, with distances but without
+coordinates.
 
 ---
 

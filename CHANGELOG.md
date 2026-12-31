@@ -90,6 +90,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;
   before, it said "Roles updated". The list of users in the API now has their roles.
+- **"Where am I" and "what is near me".** When your phone shares its location, the agent can
+  ask it for your position or for places near you. The first time in a chat you are asked,
+  in Auto too; after that the chat may look again for a day. Sending the position on to a
+  website, a search or a message asks you as well.
 - **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
   devices, GitHub and account in one place. Admins find the administration there too;
   for everybody else it is not shown. Voice, Approvals and Devices moved there from the
