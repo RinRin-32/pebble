@@ -215,6 +215,25 @@
     ];
   }
 
+  /** Tokens and chat accounts that are there already act as the person, so
+      they get new rights too.  True: there are none, or it is fine. */
+  async function knowsWhoElseGetsThem(id) {
+    const { tokens } = await ask(at(id) + "/tokens");
+    const { channels } = await ask(at(id) + "/channels");
+    const have = [
+      ...tokens.filter(isActive).map((t) => "API token: " + (t.name || t.token_prefix)),
+      ...channels.map((c) => chatApp(c.channel_type) + ": " + c.channel_user_id),
+    ];
+    return (
+      !have.length ||
+      window.confirm(
+        "These act as this person and get the new administration rights too:\n\n" +
+          have.join("\n") +
+          "\n\nIf the person does not know one of them, cancel and remove it first. Give the role now?",
+      )
+    );
+  }
+
   function rolesPart(id) {
     const load = async () => ({
       has: (await ask(at(id) + "/roles")).roles,
@@ -240,6 +259,14 @@
         const save = async () => {
           const now = list.chosen();
           try {
+            const rights = (ids) =>
+              all.filter((r) => ids.includes(r.role_id)).flatMap((r) => r.effective);
+            const held = rights(had);
+            if (
+              rights(now).some((p) => p.startsWith("admin.") && !held.includes(p)) &&
+              !(await knowsWhoElseGetsThem(id))
+            )
+              return;
             for (const role_id of now.filter((r) => !had.includes(r)))
               await ask(at(id) + "/roles", "POST", { role_id });
             for (const r of had.filter((r) => !now.includes(r)))
@@ -347,8 +374,12 @@
       const held = items.filter((i) => i.on).map((i) => i.label);
       return changeable("Extra rights", held.join(", ") || "None", (close) => {
         const list = ticks(items);
+        // What this page does not offer stays as it is.
+        const others = state.capabilities.filter(
+          (key) => !state.available.some((c) => c.key === key),
+        );
         const save = () =>
-          ask(url, "PUT", { capabilities: list.chosen() }).then(() =>
+          ask(url, "PUT", { capabilities: [...list.chosen(), ...others] }).then(() =>
             saved(again),
           );
         const parts = [list.box, ...saving("Save", save, close)];
@@ -421,11 +452,14 @@
     });
   }
 
+  const isActive = (token) =>
+    !token.expires || new Date(token.expires + "Z") > new Date();
+
+  const chatApp = (type) => type[0].toUpperCase() + type.slice(1);
+
   function tokensPart(id) {
     return part("API tokens", () => ask(at(id) + "/tokens"), ({ tokens }) => {
-      const active = tokens.filter(
-        (t) => !t.expires || new Date(t.expires + "Z") > new Date(),
-      ).length;
+      const active = tokens.filter(isActive).length;
       return [
         row("API tokens", active ? active + " active" : "None active", [
           show("API tokens", "tokens", id),
@@ -436,9 +470,7 @@
 
   function chatAppsPart(id) {
     return part("Chat apps", () => ask(at(id) + "/channels"), ({ channels }) => {
-      const types = [...new Set(channels.map((c) => c.channel_type))].map(
-        (t) => t[0].toUpperCase() + t.slice(1),
-      );
+      const types = [...new Set(channels.map((c) => c.channel_type))].map(chatApp);
       return [
         row("Chat apps", types.length ? types.join(", ") + " linked" : "None linked", [
           show("Chat apps", "channels", id),
