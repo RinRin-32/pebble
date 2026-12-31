@@ -469,6 +469,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   page and the map of skills blank. "Change it" on an installed skill no longer drops what
   you typed. The personas say that their choice of tools is no lock, and are not offered to
   people whom the server refuses there.
+- **A rule of the safety check with an unknown name in curly brackets is refused.** Until now
+  it was saved, and every step it fitted then failed.
 - **Dangerous server settings**, such as "Never ask before a tool runs", show what they mean
   and ask before they are saved. The default model can go back to the usual one, and 1.5 is
   refused where a whole number belongs instead of being cut to 1.

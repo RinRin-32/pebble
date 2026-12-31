@@ -13760,6 +13760,16 @@ _VALID_PATTERN_FLAGS = frozenset({"IGNORECASE", "MULTILINE", "DOTALL"})
 _FLAG_NAME_RE = re.compile(r"^[a-z][a-z_]*$")
 
 
+def _rule_text_error(text: str) -> str | None:
+    """Why the judge could not fill in *text*, or None.  It would fail at every
+    step the rule fits."""
+    try:
+        text.format(func_name="", arg_snippet="")
+    except (LookupError, ValueError, AttributeError):
+        return "Only {arg_snippet} and {func_name} may stand in curly brackets"
+    return None
+
+
 def _validate_regex_pattern(pattern: str, flags: int = 0) -> str | None:
     """Validate a regex pattern. Returns error message or None if valid.
 
@@ -14101,6 +14111,9 @@ async def admin_create_heuristic_rule(request: Request) -> JSONResponse:
     except (ValueError, TypeError):
         return JSONResponse({"error": "priority must be an integer"}, status_code=400)
 
+    if text_error := _rule_text_error(str(body.get("intent_template", ""))):
+        return JSONResponse({"error": text_error}, status_code=400)
+
     rule_id = uuid.uuid4().hex
     audit_uid, ip = _audit_context(request)
 
@@ -14242,6 +14255,8 @@ async def admin_update_heuristic_rule(request: Request) -> JSONResponse:
 
     if "intent_template" in body:
         fields["intent_template"] = str(body["intent_template"])
+        if text_error := _rule_text_error(fields["intent_template"]):
+            return JSONResponse({"error": text_error}, status_code=400)
     if "reasoning_template" in body:
         fields["reasoning_template"] = str(body["reasoning_template"])
     if "priority" in body:
