@@ -68,6 +68,7 @@ from pebble.core.browser import (
     describe_element,
     filter_elements,
     format_page,
+    logins_of,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import DeviceClient, DeviceError
@@ -2217,6 +2218,35 @@ class ChatSession:
     def _browser_url(self) -> str:
         """Address of the browser container, or "" when there is none."""
         return browser_url(getattr(self, "_config_store", None))
+
+    def _browser_logins(self) -> dict[str, str] | None:
+        """The owner's saved browser logins, or None in a chat they share.
+
+        Shared: somebody else wrote here, or the chat is in a project others can
+        see.  Unsure counts as shared.
+        """
+        owner = self._user_id
+        if not owner or (self._acting_user_id or owner) != owner or self._shared_workstream:
+            return None
+        if self._kind == WorkstreamKind.COORDINATOR:
+            return None
+        if self._project_id:
+            from pebble.core.storage._registry import get_storage
+
+            try:
+                storage = get_storage()
+                project = storage.get_project(self._project_id) or {}
+                members = storage.list_project_members(self._project_id)
+            except Exception:
+                log.warning("browser_logins.project_unknown ws=%s", self._ws_id)
+                return None
+            if (
+                project.get("owner_id") != owner
+                or project.get("visibility") != "private"
+                or any(m != owner for m in members)
+            ):
+                return None
+        return logins_of(owner)
 
     def _devices(self) -> DeviceClient | None:
         """The owner's devices, or None while anybody else is writing."""
@@ -11185,7 +11215,7 @@ class ChatSession:
         base = self._browser_url()
         if not base:
             return refuse("no browser is set up")
-        client = BrowserClient(base, self._ws_id)
+        client = BrowserClient(base, self._ws_id, logins=self._browser_logins())
         item: dict[str, Any] = {
             "call_id": call_id,
             "func_name": "browser",
@@ -11251,6 +11281,13 @@ class ChatSession:
                     "url": page_url,
                 },
             )
+            if state.get("login"):
+                # The person's own account: only they can say yes, each time.
+                item.update(
+                    every_time=True,
+                    approver=self._user_id,
+                    preview=f"{item['preview']}\n    with your saved login",
+                )
         return item
 
     def _prepare_computer(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:

@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
-from pebble.console import devices, voice_settings
+from pebble.console import browser_logins, devices, voice_settings
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
@@ -15298,6 +15298,8 @@ def create_app(
                         mcp_oauth_clear_pending,
                         methods=["DELETE"],
                     ),
+                    Route("/api/browser/logins", browser_logins.show),
+                    Route("/api/browser/logins", browser_logins.change, methods=["POST"]),
                     Route("/api/devices", devices.list_mine),
                     WebSocketRoute("/api/devices/connect", devices.connect),
                     Route(

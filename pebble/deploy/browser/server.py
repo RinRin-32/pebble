@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
 
-from browser_logins import Logins, chromium, host_of
+from browser_logins import Logins, chromium, host_of  # type: ignore[import-not-found]
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route, WebSocketRoute

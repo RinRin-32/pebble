@@ -371,7 +371,7 @@ Use a real web browser. Offered when `tools.browser_url` is set, see
 | `value`   | string | no       | Text for `fill`, option for `select`, key for `press`, direction for `scroll`. |
 | `find`    | string | no       | For `look`: list only elements containing this text. |
 
-Each chat has its own session, without saved logins. The approval names the
+Each chat has its own session. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
 
@@ -385,6 +385,11 @@ log in, and the agent waits until you press **Hand back**. On a phone, tap and
 drag as usual, pinch to enlarge, and use **Keyboard** to type. Shift+Esc takes
 the keyboard out of the page. What you type is not logged and not shown to the
 agent.
+
+The browser forgets everything when it closes. To stay logged in, switch on
+**System → Browser logins**: sites you log in to with **Take over** are then
+kept, for you alone and only in chats you do not share. On those sites you are
+asked before every click and all typing, whatever is set to approve by itself.
 
 ---
 

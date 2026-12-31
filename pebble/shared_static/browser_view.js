@@ -68,7 +68,7 @@ class BrowserFeed {
     this.tries = 0;
     this.timer = 0;
     this.owner = false;
-    this.held = { on: false, ready: false };
+    this.held = { on: false, ready: false, private: false };
     this.waiting = []; // input for the next connection
   }
 
@@ -172,11 +172,15 @@ class BrowserFeed {
       this.owner = true;
       this.render();
     } else if (msg.type === "held") {
-      this.held = { on: !!msg.on, ready: !!msg.ready };
+      this.held = {
+        on: !!msg.on,
+        ready: !!msg.ready,
+        private: !!msg.private,
+      };
       this.render();
       this.sendWaiting();
     } else if (msg.type === "closed") {
-      this.held = { on: false, ready: false };
+      this.held = { on: false, ready: false, private: false };
       this.set("closed");
       this.render();
     }
@@ -297,17 +301,20 @@ export class BrowserView {
 
   renderControls(feed) {
     const { on, ready } = feed.held;
+    // Somebody else's view stays blank while the owner is at it or logged in.
+    const blank = !feed.owner && (on || feed.held.private);
     const live = feed.state === "live" || feed.state === "waiting";
-    this.noteEl.textContent = !on
-      ? ""
-      : !feed.owner
+    this.noteEl.textContent = blank
+      ? on
         ? "The owner of this chat is using the browser."
+        : "Only the owner of this chat can watch: it has their logins."
+      : !on
+        ? ""
         : ready
           ? "You are using the browser. The agent waits."
           : "Waiting for the agent to finish its step…";
-    this.noteEl.hidden = !on;
-    // Somebody else's view stays blank while the owner is at it.
-    this.root.dataset.blank = String(on && !feed.owner);
+    this.noteEl.hidden = !on && !blank;
+    this.root.dataset.blank = String(blank);
     if (!this.input) return;
     this.takeBtn.hidden = !(feed.owner && (live || on));
     this.takeBtn.textContent = on ? "Hand back" : "Take over";

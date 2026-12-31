@@ -6,7 +6,8 @@ only the message types below pass, rebuilt field by field, and binary messages
 only if they are JPEGs.
 
 Everyone who may read the chat may watch.  Only its owner may take the browser
-over, and while they use it the others see no pictures: it may show a login.
+over.  The others see no pictures while they use it, nor of a browser that has
+the owner's saved logins.
 Input is never logged here.
 """
 
@@ -64,6 +65,7 @@ def clean(raw: str | bytes) -> dict[str, Any] | bytes | None:
             "type": "held",
             "on": message.get("on") is True,
             "ready": message.get("ready") is True,
+            "private": message.get("private") is True,
         }
     if kind == "closed":
         return {"type": "closed"}
@@ -99,12 +101,13 @@ async def relay(websocket: WebSocket, base_url: str, ws_id: str, *, owner: bool)
                 await upstream.send(message)
 
     async def down(upstream: Any) -> None:
-        private = False  # the owner is using it, and this is somebody else
+        # The owner is using it or it has their logins, and this is somebody else.
+        private = False
         skipped = False
         async for raw in upstream:
             message = clean(raw)
             if isinstance(message, dict) and message["type"] == "held":
-                private = message["on"] and not owner
+                private = (message["on"] or message["private"]) and not owner
                 if skipped and not private:
                     skipped = False
                     await upstream.send(ACK)

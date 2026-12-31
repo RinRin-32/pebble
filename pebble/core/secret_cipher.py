@@ -22,6 +22,8 @@ and reads with any, so a rotation is "prepend the new key, redeploy, re-save".
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
@@ -87,6 +89,17 @@ def cipher() -> MultiFernet | None:
                 f"secret key #{idx} is not a valid Fernet key. {KEY_HINT}"
             ) from exc
     return MultiFernet(fernets)
+
+
+def derive(purpose: str) -> bytes | None:
+    """32 bytes for *purpose* from the first key, or None without one.
+
+    For secrets another service keeps.  A new first key gives other bytes.
+    """
+    keys = _raw_keys()
+    if not keys:
+        return None
+    return hmac.new(keys[0].encode(), purpose.encode(), hashlib.sha256).digest()
 
 
 def is_configured() -> bool:

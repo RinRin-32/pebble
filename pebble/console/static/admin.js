@@ -152,6 +152,7 @@ const ADMIN_IA = [
       { tab: "models", label: "Models", perm: "admin.models" },
       { tab: "voice", label: "Voice", perm: null },
       { tab: "devices", label: "Devices", perm: null },
+      { tab: "browser-logins", label: "Browser logins", perm: null },
       { tab: "node-metadata", label: "Nodes", perm: null },
       { tab: "settings", label: "Settings", perm: "admin.settings" },
       { tab: "tls", label: "TLS", perm: "admin.settings" },
@@ -275,6 +276,7 @@ function switchAdminTab(tab) {
     "models",
     "voice",
     "devices",
+    "browser-logins",
     "skills-graph",
     "node-metadata",
     "settings",
@@ -319,6 +321,7 @@ function switchAdminTab(tab) {
   if (tab === "models") loadAdminModels();
   if (tab === "voice") loadVoiceSettings();
   if (tab === "devices") loadDevices();
+  if (tab === "browser-logins") loadBrowserLogins();
   if (tab === "node-metadata") loadAdminNodeMetadata();
   if (tab === "settings") loadSettings();
   if (tab === "tls") loadTlsCerts();

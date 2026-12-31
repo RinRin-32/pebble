@@ -116,7 +116,7 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     close()
 
 
-FREE = {"type": "held", "on": False, "ready": False}
+FREE = {"type": "held", "on": False, "ready": False, "private": False}
 
 
 def test_a_viewer_gets_pictures_and_nothing_else(box: Any) -> None:
@@ -208,8 +208,8 @@ def held(box: Any) -> Iterator[Any]:
             sock.receive_json()
         sock.receive_bytes()
         sock.send_json({"type": "take"})
-        assert sock.receive_json() == {"type": "held", "on": True, "ready": False}
-        assert sock.receive_json() == {"type": "held", "on": True, "ready": True}
+        assert sock.receive_json() == {**FREE, "on": True}
+        assert sock.receive_json() == {**FREE, "on": True, "ready": True}
         box.sock = sock
         yield box
 
@@ -445,15 +445,15 @@ def test_nobody_owns_a_chat_without_an_owner(node: Any) -> None:
         assert sock.receive_bytes() == JPEG  # no "owner" before it
 
 
-def test_others_do_not_see_what_the_owner_does(node: Any, container: Any) -> None:
+@pytest.mark.parametrize("why", ['"on":true,"ready":true', '"on":false,"private":true'])
+def test_others_do_not_see_what_is_the_owners(node: Any, container: Any, why: str) -> None:
     page = '{"type":"page","url":"https://bank.example/","title":"Bank"}'
     pointer = '{"type":"pointer","x":1,"y":1}'
-    held = '{"type":"held","on":true,"ready":true}'
-    free = '{"type":"held","on":false,"ready":false}'
-    container["first"] = [held, page, JPEG, pointer, free]
+    held = f'{{"type":"held",{why}}}'
+    container["first"] = [held, page, JPEG, pointer, json.dumps(FREE)]
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
-        assert sock.receive_json()["on"] is True
-        assert sock.receive_json() == json.loads(free)
+        assert sock.receive_json()["type"] == "held"
+        assert sock.receive_json() == FREE
         # The skipped frame was answered, so new ones follow.
         assert sock.receive_json() == {"type": "closed"}
     assert container["got"] == ['{"type":"ack"}']
