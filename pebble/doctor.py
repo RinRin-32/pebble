@@ -82,6 +82,7 @@ _RELEVANT_ENV_VARS: tuple[str, ...] = (
     "PEBBLE_DB_URL",
     "PEBBLE_DB_PATH",
     "PEBBLE_JWT_SECRET",
+    "PEBBLE_BROWSER_TOKEN",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
     "LLM_BASE_URL",

@@ -1693,7 +1693,8 @@ async def voice_socket(websocket: WebSocket) -> None:
 async def browser_view_socket(websocket: WebSocket) -> None:
     """WS /v1/api/workstreams/{ws_id}/browser — watch this chat's browser.
 
-    For anyone who may read the chat.  Messages: ``pebble.core.browser_view``.
+    For anyone who may read the chat; only its owner can take the browser over.
+    Messages: ``pebble.core.browser_view``.
     """
     from pebble.core.auth import authenticate_websocket
     from pebble.core.browser import browser_url
@@ -1718,7 +1719,25 @@ async def browser_view_socket(websocket: WebSocket) -> None:
         await websocket.close(1008)
         return
     await websocket.accept()
-    await relay(websocket, base, ws_id, auth_user_id(websocket))  # type: ignore[arg-type]
+    owner = await asyncio.to_thread(_owns_ws, websocket, ws_id, state.workstreams)
+    user_id = auth_user_id(websocket)  # type: ignore[arg-type]
+    await relay(websocket, base, ws_id, user_id, owner=owner)
+
+
+def _owns_ws(websocket: WebSocket, ws_id: str, mgr: SessionManager) -> bool:
+    """Whether the caller is the chat's recorded owner, in person.
+
+    Nobody owns an unowned one.  Taking over needs what approving a tool does.
+    """
+    from pebble.core.memory import get_workstream_row
+    from pebble.core.web_helpers import person_id
+
+    if not websocket.state.auth_result.has_scope("approve"):
+        return False
+
+    live = mgr.get(ws_id)
+    owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
+    return bool(owner) and owner == person_id(websocket)  # type: ignore[arg-type]
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
@@ -4477,6 +4496,10 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[None, None]:
     # Dedicated executor for SSE queue polling so it doesn't compete
     # with the default asyncio executor (which caps at ~32 workers).
     app.state.sse_executor = ThreadPoolExecutor(max_workers=200, thread_name_prefix="sse")
+    # Before anybody can push from a worktree made by an older version.
+    from pebble.core.workspace import separate_all_mirrors
+
+    await asyncio.to_thread(separate_all_mirrors)
     # Start global event fan-out thread
     fanout = threading.Thread(
         target=_global_fanout_thread,

@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import httpx
 import jwt
@@ -27,6 +28,7 @@ from pebble.core.auth import (
     AuthMiddleware,
     create_jwt,
 )
+from pebble.core.computer import plan_steps
 from pebble.core.devices import DeviceClient, DeviceError, step_hash
 from tests._fake_device import HELLO, STATUS_OFF, VIEW, ok, refused
 from tests.conftest import serve_until_exit
@@ -524,6 +526,177 @@ def test_a_device_gets_only_the_time_that_is_left(server: _Console) -> None:
     second.join(10)
 
 
+def _calculator(request: dict[str, Any]) -> dict[str, Any]:
+    """A Mac whose refs change with every look."""
+    _calculator.count += 1  # type: ignore[attr-defined]
+    n = _calculator.count  # type: ignore[attr-defined]
+    buttons = [{"ref": f"r{n}-{b}", "role": "button", "name": b} for b in ("1", "2")]
+    return ok(request, {**VIEW, "capture_id": f"cap{n}", "elements": buttons})
+
+
+def _approved(server: _Console, *names: str) -> list[dict[str, Any]]:
+    """Look, and approve a click on each of *names*."""
+    _calculator.count = 0  # type: ignore[attr-defined]
+    _observe()
+    view = _calculator({"id": "x"})["data"]
+    _calculator.count = 1  # type: ignore[attr-defined]
+    raw = [{"action": "click", "ref": f"r2-{name}"} for name in names]
+    steps = [{"step": s.params} for s in plan_steps(raw, view, vision=False)]
+    for step in steps:
+        server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "click", step))] = "ann"
+    return steps
+
+
+def _do(step: dict[str, Any]) -> dict[str, Any]:
+    return DeviceClient("ws-ann", "ann").request(_device_id(), "click", step, call_id="c1")
+
+
+def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    for step in _approved(server, "1", "1", "2"):
+        _do(step)
+    clicks = [r["params"] for r in mac.requests()[1:]]
+    assert [(c["capture_id"], c["ref"]) for c in clicks] == [
+        ("cap1", "r1-1"),
+        ("cap2", "r2-1"),
+        ("cap3", "r3-2"),
+    ]
+    # The Mac gets a plain click, as in the protocol.
+    assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot"}
+
+
+def test_steps_need_a_mac_that_judges_them(server: _Console) -> None:
+    mac = _Mac(server, _calculator)
+    step = _approved(server, "1", "1")[0]
+    with pytest.raises(DeviceError, match="does not judge"):
+        _do(step)
+    assert len(mac.requests()) == 1
+
+
+def test_only_steps_go_the_way_of_steps(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    step = _approved(server, "1", "1")[0]
+    for action in ("open", "observe", "calendar_delete", "end"):
+        server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), action, step))] = "ann"
+        with pytest.raises(DeviceError, match="not a step"):
+            DeviceClient("ws-ann", "ann").request(_device_id(), action, step, call_id="c1")
+    assert len(mac.requests()) == 1
+
+
+def test_a_window_is_good_for_one_step(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    steps = _approved(server, "1", "1", "2")
+    mac.answer = lambda r: refused(r, "failed")
+    with pytest.raises(DeviceError):
+        _do(steps[0])
+    with pytest.raises(DeviceError, match="not known"):
+        _do(steps[1])
+    assert len(mac.requests()) == 2
+
+
+def test_the_console_remembers_only_so_many_windows() -> None:
+    device = console.Device(MagicMock(), "ann", HELLO)
+    for n in range(console.MAX_VIEWS + 5):
+        device.keep_view(f"ws-{n}", {**VIEW, "capture_id": str(n)})
+    assert device.view("ws-4") is None and len(device._views) == console.MAX_VIEWS
+    kept = device.view("ws-5")
+    assert kept and kept["capture_id"] == "5" and "screenshot" not in kept
+
+
+def test_touch_id_is_asked_about_for_the_right_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = DeviceClient("ws-ann", "ann")
+    rows = [{"device_id": "a", "approves": True}, {"device_id": "b", "approves": False}]
+    monkeypatch.setattr(client, "list", lambda fresh=False: rows)
+    assert client.approves("a") and not client.approves("b") and not client.approves("c")
+
+
+def test_the_log_names_the_app_and_the_step(server: _Console) -> None:
+    _Mac(server, _calculator, approves=True)
+    for step in _approved(server, "1", "2"):
+        _do(step)
+    rows = [d for _, what, d in server.storage.audit if what == "device.act"]
+    assert [(d["app"], d["step"], d["steps"]) for d in rows] == [
+        (VIEW["app"], n, 2) for n in (1, 2)
+    ]
+    params = {"app": "com.apple.Notes", "text": "secret"}
+    server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "open", params))] = "ann"
+    DeviceClient("ws-ann", "ann").request(_device_id(), "open", params, call_id="c1")
+    detail = server.storage.audit[-1][2]
+    assert detail["app"] == "com.apple.Notes" and "secret" not in str(detail)
+
+
+def test_an_approved_step_is_good_for_nothing_else(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    step = _approved(server, "1", "1")[0]
+    other = {"step": {**step["step"], "name": "2"}}
+    for wrong in (other, {"step": {**step["step"], "n": 3}}):
+        with pytest.raises(DeviceError, match="nobody approved"):
+            _do(wrong)
+    _do(step)
+    with pytest.raises(DeviceError, match="nobody approved"):
+        _do(step)
+    assert len(mac.requests()) == 2
+
+
+def test_a_step_that_fits_nowhere_is_not_sent(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    steps = _approved(server, "1", "2")
+    mac.answer = lambda r: ok(r, {**VIEW, "window": "Save?", "capture_id": "x"})
+    _do(steps[0])
+    with pytest.raises(DeviceError, match="another window") as e:
+        _do(steps[1])
+    assert e.value.undone and len(mac.requests()) == 2
+    for bad in ({"step": 5}, {"step": {}}):
+        with pytest.raises(DeviceError):
+            _do(bad)
+    assert len(mac.requests()) == 2
+
+
+def test_a_step_needs_the_window_of_its_own_chat(server: _Console) -> None:
+    server.storage.chats["ws-2"] = {"user_id": "ann"}
+    _Mac(server, _calculator, approves=True)
+    step = _approved(server, "1", "1")[0]
+    with pytest.raises(DeviceError, match="not known"):
+        DeviceClient("ws-2", "ann").request(_device_id(), "click", step, call_id="c1")
+
+
+def test_the_model_learns_what_a_mac_is_missing(server: _Console) -> None:
+    client = DeviceClient("ws-ann", "ann")
+    assert not client.offers("computer") and "no Mac is connected" in client.why_not_computer()
+    mac = _Mac(server)
+
+    def after(**status: Any) -> str:
+        mac.sock.send(json.dumps({**STATUS_OFF, **status}))
+        time.sleep(0.1)
+        assert client.find("computer") is None and client.offers("computer")
+        return client.why_not_computer()
+
+    assert "My Mac is connected, but computer use is switched off" in after()
+    said = after(enabled=True, permissions={"screen": True, "accessibility": False})
+    assert "Accessibility" in said and "Screen Recording" not in said and 'with "-"' in said
+    said = after(enabled=True, permissions={"screen": False, "accessibility": False})
+    assert "Accessibility and Screen Recording" in said
+    assert "not ready" in after(enabled=True)
+    assert client.list(fresh=True)[0]["permissions"] == {"screen": True, "accessibility": True}
+
+
+def test_a_phone_does_not_bring_the_computer_tool(server: _Console) -> None:
+    _Mac(server, platform="ios", capabilities=["calendar"])
+    assert not DeviceClient("ws-ann", "ann").offers("computer")
+
+
+def test_a_lost_device_list_is_a_warning_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pebble.core import devices
+
+    said: list[str] = []
+    monkeypatch.setattr(devices.log, "warning", lambda *a, **k: said.append(k["error"]))
+    monkeypatch.setattr(devices, "_console_url", lambda: "")
+    client = DeviceClient("ws-ann", "ann")
+    client.list(fresh=True)
+    client.list(fresh=True)
+    assert len(said) == 1 and "no console is running" in said[0]
+
+
 def test_a_grant_names_the_device(server: _Console) -> None:
     mac = _Mac(server)
     server.storage.grants[("ws-ann", "c1", step_hash("another Mac", "click", CLICK))] = "ann"
@@ -582,6 +755,13 @@ def test_an_error_says_whether_the_device_got_the_request(server: _Console) -> N
     assert not undone(_device_id(), timeout=0.3)  # sent, and no answer
 
 
+def test_a_device_that_is_off_was_not_asked(server: _Console) -> None:
+    mac = _Mac(server, enabled=False, capabilities=[])
+    with pytest.raises(DeviceError) as e:
+        _click()
+    assert e.value.code == "off" and e.value.undone and not mac.requests()
+
+
 def test_nothing_is_sent_when_the_time_is_up(
     server: _Console, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -607,7 +787,8 @@ def test_one_chat_cannot_call_off_anothers_request(server: _Console) -> None:
     assert first.is_alive() and not any(m["type"] == "cancel" for m in mac.seen)
     _internal(server, op="cancel", request_id=request_id)
     first.join(5)
-    assert {"type": "cancel", "id": request_id} in mac.seen
+    # The answer can be back before the Mac has read this.
+    _until(lambda: {"type": "cancel", "id": request_id} in mac.seen)
 
 
 def test_a_request_id_runs_only_once_at_a_time(server: _Console) -> None:

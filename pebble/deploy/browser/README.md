@@ -7,6 +7,11 @@ Sandboxed Chromium for the `browser` tool, driven by
 docker compose --profile browser up -d --build browser browser-gateway
 ```
 
+Set `PEBBLE_BROWSER_TOKEN` in `.env` first (`openssl rand -hex 32`; `run.sh`
+does it for new installations). The nodes send it with every call, and commands
+of agents do not get it. Without it the browser works, but any program on a node
+can use it too, and nobody can take it over.
+
 Then set **Settings → tools → browser_url** to `http://browser-gateway:8000`.
 
 | Variable | Default | |
@@ -35,6 +40,25 @@ container through the gateway, a node and the console to the page:
   a closed browser take no place in the total.
 - The last picture stays in the viewer's own page until it is reloaded.
 
+## Taking over
+
+The chat's owner can press **Take over** and use the page with mouse, keyboard
+or touch, for a login or a captcha, and **Hand back** when done.
+
+- The agent's calls wait up to 30 seconds, then answer that a person is using
+  the browser. Afterwards it has to look again before it can click or type, and
+  what was approved before does not run any more.
+- Other people who can read the chat see no pictures meanwhile. After the
+  hand-back they see the page again as it is then: address, title and pictures.
+- A window that a page opens, such as a sign-in, comes to the front, and the
+  page before it is back when it closes. **Other window** switches between them.
+- After 5 minutes without input the browser is handed back by itself.
+- What was typed is not logged. The container remembers it until the browser is
+  closed, to take it out of what the agent reads: fields come without their
+  contents, and typed text of 4 characters or more is replaced by `•••` in the
+  page's text, labels, title and address. A page that shows it in another form,
+  or cut into pieces, can still give it away.
+
 ## What keeps it shut in
 
 - **Network.** `browser` is only on `browser-net`, which has no route out.
@@ -46,6 +70,10 @@ container through the gateway, a node and the console to the page:
   refuses to work if it ever finds a Chromium without it. This needs user
   namespaces, which `seccomp.json` allows on top of Docker's default profile.
 - **Container.** No capabilities, read-only, not root.
+- **Windows.** `tab_switch` in `policy.json` is for the server alone, to bring an
+  open window to the front while a person uses the browser. Agents have no action
+  for it. Closing and listing windows is denied; opening one is part of
+  `navigate`, and the server never does it.
 - **Commands.** `policy.json` allows moving around, reading, clicking and
   typing. Running scripts, downloads, uploads, and cookies are denied.
 
