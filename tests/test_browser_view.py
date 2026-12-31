@@ -48,26 +48,27 @@ def serve_ws(handler: Callable[[Any], Any]) -> tuple[int, Callable[[], None]]:
     """Run a WebSocket server on a real port in a thread."""
     from websockets.asyncio.server import serve
 
-    loop, stop = asyncio.new_event_loop(), asyncio.Event()
-    ready, port = threading.Event(), [0]
+    ready = threading.Event()
+    box: dict[str, Any] = {}
 
     async def run() -> None:
-        async with serve(handler, "127.0.0.1", 0, close_timeout=0.5) as listening:
-            port[0] = next(iter(listening.sockets)).getsockname()[1]
-            ready.set()
-            await stop.wait()
-            for sock in listening.connections:
-                sock.transport.abort()
+        box["loop"], box["stop"] = asyncio.get_running_loop(), asyncio.Event()
+        server = await serve(handler, "127.0.0.1", 0, close_timeout=0.5)
+        box["port"] = next(iter(server.sockets)).getsockname()[1]
+        ready.set()
+        await box["stop"].wait()
+        # Not waiting for connections: asyncio.run cancels what is left of them.
+        server.server.close()
 
-    thread = threading.Thread(target=lambda: loop.run_until_complete(run()), daemon=True)
+    thread = threading.Thread(target=lambda: asyncio.run(run()), daemon=True)
     thread.start()
     assert ready.wait(5)
 
     def close() -> None:
-        loop.call_soon_threadsafe(stop.set)
+        box["loop"].call_soon_threadsafe(box["stop"].set)
         thread.join(5)
 
-    return port[0], close
+    return box["port"], close
 
 
 # -- container ----------------------------------------------------------------
