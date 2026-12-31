@@ -2715,6 +2715,8 @@ class TestProxyGetHeaderPassThrough:
                 "x-content-type-options": "nosniff",
                 "content-disposition": 'inline; filename="p"',
                 "cache-control": "private, no-store",
+                "accept-ranges": "bytes",
+                "content-range": "bytes 0-1/9",
                 "server": "upstream-internal",  # hop metadata: must NOT pass
             },
             request=httpx.Request("GET", "http://n:1/x"),
@@ -2728,12 +2730,16 @@ class TestProxyGetHeaderPassThrough:
         request = SimpleNamespace(
             app=SimpleNamespace(state=SimpleNamespace(proxy_client=proxy_client)),
             url=SimpleNamespace(query=""),
+            headers={"range": "bytes=0-1"},
         )
         monkeypatch.setattr(csrv, "_proxy_auth_headers", lambda r: {})
 
         resp = asyncio.run(csrv._proxy_get(request, "http://n:1", "v1/api/x"))
 
         assert resp.status_code == 200
+        # Media players ask for parts, and need the answer labelled as one.
+        assert proxy_client.get.call_args.kwargs["headers"]["Range"] == "bytes=0-1"
+        assert resp.headers["content-range"] == "bytes 0-1/9"
         assert resp.headers["content-security-policy"] == "sandbox"
         assert resp.headers["x-content-type-options"] == "nosniff"
         assert resp.headers["content-disposition"] == 'inline; filename="p"'

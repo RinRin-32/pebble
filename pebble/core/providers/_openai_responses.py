@@ -144,6 +144,10 @@ def convert_content_parts(parts: list[Any]) -> list[dict[str, Any]]:
             converted.append(
                 {"type": "input_text", "text": "[audio attachment — not supported by this model]"}
             )
+        elif ptype == "video_url":
+            converted.append(
+                {"type": "input_text", "text": "[video attachment — not supported by this model]"}
+            )
         else:
             converted.append(part)
     return converted

@@ -71,6 +71,7 @@ function _attachUrl(base, wsId, id, suffix) {
 export function kindIcon(kind) {
   if (kind === "image") return "🖼";
   if (kind === "audio") return "🎵";
+  if (kind === "video") return "🎥";
   return "📄"; // pdf + text
 }
 
@@ -103,19 +104,22 @@ export function buildAttachmentPreview(opts) {
     });
     return img;
   }
-  if (kind === "audio") {
-    var audio = document.createElement("audio");
-    audio.className = "attach-preview attach-preview-audio";
-    audio.controls = true;
-    audio.preload = "none";
-    audio.src = _attachUrl(base, wsId, id, "/content");
+  if (kind === "audio" || kind === "video") {
+    var media = document.createElement(kind);
+    media.className = "attach-preview attach-preview-" + kind;
+    if (kind === "video") media.playsInline = true;
+    media.controls = true;
+    media.preload = kind === "video" ? "metadata" : "none"; // a first picture
+    media.src = _attachUrl(base, wsId, id, "/content");
     // Native control is keyboard-focusable; name it so it isn't announced as a
     // bare "audio" with no indication of which attachment it plays.
-    audio.setAttribute(
+    media.setAttribute(
       "aria-label",
-      "Audio attachment: " + (opts.filename || "audio"),
+      (kind === "video" ? "Video" : "Audio") +
+        " attachment: " +
+        (opts.filename || kind),
     );
-    return audio;
+    return media;
   }
   if (kind === "text") {
     var snip = document.createElement("span");

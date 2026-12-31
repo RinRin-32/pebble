@@ -32,6 +32,23 @@ class UIFiles(StaticFiles):
         return response
 
 
+def byte_range(header: str, size: int) -> tuple[int, int] | None:
+    """The ``(start, stop)`` one ``Range`` header asks for, or ``None``.
+
+    ``None`` means "send everything", which HTTP allows for any range, so a
+    malformed, multiple or unsatisfiable one gets that.
+    """
+    match = re.fullmatch(r"bytes=([0-9]{0,15})-([0-9]{0,15})", header.strip())
+    if not match or not any(match.groups()):
+        return None
+    first, last = match.groups()
+    if not first:
+        start, stop = max(0, size - int(last)), size
+    else:
+        start, stop = int(first), min(size, int(last) + 1) if last else size
+    return (start, stop) if start < stop else None
+
+
 def latin1_safe_filename(name: str, *, fallback: str = "attachment") -> str:
     """A ``Content-Disposition`` ``filename`` value that is safe on the wire.
 

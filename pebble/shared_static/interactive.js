@@ -638,11 +638,7 @@ class Pane {
         nameEl.className = "msg-user-attach-name";
         nameEl.textContent =
           a.filename ||
-          (a.kind === "image"
-            ? "image"
-            : a.kind === "audio"
-              ? "audio"
-              : "document");
+          (["image", "audio", "video"].includes(a.kind) ? a.kind : "document");
         pill.appendChild(nameEl);
         const prev =
           typeof window.buildAttachmentPreview === "function"
@@ -2531,15 +2527,11 @@ class Pane {
         "/v1/api/workstreams/" +
         encodeURIComponent(this.wsId) +
         "/voice",
-      // Staged recordings, sent the ordinary way as one message.
-      onSay: (ids) =>
+      // Staged recordings and camera clips, sent the ordinary way as one message.
+      onSay: (attachments) =>
         this.sendMessage({
-          attachment_ids: ids,
-          attachments: ids.map((id) => ({
-            attachment_id: id,
-            kind: "audio",
-            filename: "voice.wav",
-          })),
+          attachment_ids: attachments.map((a) => a.attachment_id),
+          attachments,
         }),
       onInterrupt: () => this.cancelGeneration(),
     };

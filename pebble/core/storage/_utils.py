@@ -356,6 +356,9 @@ def attachment_to_content_part(att: dict[str, Any]) -> dict[str, Any] | None:
             "type": "input_audio",
             "input_audio": {"data": b64, "format": fmt},
         }
+    if kind == "video" and isinstance(raw, bytes):
+        b64 = base64.b64encode(raw).decode("ascii")
+        return {"type": "video_url", "video_url": {"url": f"data:{mime};base64,{b64}"}}
     return None
 
 
@@ -432,7 +435,7 @@ def _reconstruct_attachment_refs(
             # addressed by the tool turn's meta descriptor, and must never
             # become a content block a wire materialization could inline.
             continue
-        ref_kind = kind_str if kind_str in ("image", "pdf", "audio") else "document"
+        ref_kind = kind_str if kind_str in ("image", "pdf", "audio", "video") else "document"
         refs.append(
             AttachmentRef(
                 attachment_id=str(att.get("attachment_id") or ""),

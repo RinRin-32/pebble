@@ -554,6 +554,28 @@ class TestSendMessageAttachments:
         assert atts[0].attachment_id == aid
         assert atts[0].kind == "text"
 
+    @pytest.mark.parametrize(
+        ("asked", "status", "body"),
+        [
+            ("bytes=0-1", 206, b"01"),
+            ("bytes=4-", 206, b"4567"),
+            ("bytes=-3", 206, b"567"),
+            ("bytes=6-99", 206, b"67"),
+            ("bytes=99-", 200, b"01234567"),
+            ("bytes=0-1,3-4", 200, b"01234567"),
+            ("nonsense", 200, b"01234567"),
+        ],
+    )
+    def test_content_answers_byte_ranges(self, app_client, asked, status, body):
+        client, _ = app_client
+        aid = _upload(client, "ws-A", "userA", "n.md", b"01234567", "text/markdown")
+        r = client.get(
+            f"/v1/api/workstreams/ws-A/attachments/{aid}/content",
+            headers={**_auth("userA"), "Range": asked},
+        )
+        assert (r.status_code, r.content) == (status, body)
+        assert r.headers["accept-ranges"] == "bytes"
+
     def test_send_attachment_without_text(self, app_client):
         client, mgr = app_client
         captured, _ = self._wire_ws(mgr, "ws-A", "userA")

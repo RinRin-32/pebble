@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Camera in voice mode.** With a model that watches video (the new "Video
+  input" capability), a camera button sends a short clip along with what you
+  say. Attachments also answer range requests now, which iPhones need to play
+  recordings and clips.
 - **Voice settings.** A Voice page for every user: which engine speaks each
   language, and each engine's voice, with samples. Operators set the defaults
   for everyone, and which engines each user may use (Users → access). Japanese

@@ -334,6 +334,8 @@ class ModelCapabilities:
     # omni model has the former and lacks the latter (it has no /audio endpoint).
     supports_pdf: bool = False
     supports_audio_input: bool = False
+    # Video clips (``video_url``), as voice mode sends from the camera.
+    supports_video_input: bool = False
     # Audio I/O roles (STT / TTS) — not chat behavior; consumed by the audio
     # endpoints and the Models -> Roles capability gate (turnstone/core/audio.py).
     supports_transcription: bool = False

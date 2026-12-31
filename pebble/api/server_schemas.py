@@ -95,8 +95,8 @@ class AttachmentInfo(BaseModel):
     mime_type: str = Field(description="Canonicalized MIME type")
     size_bytes: int = Field(description="Payload size in bytes")
     kind: str = Field(
-        description="'image', 'text', 'pdf', or 'audio'",
-        examples=["image", "text", "pdf", "audio"],
+        description="'image', 'text', 'pdf', 'audio' or 'video'",
+        examples=["image", "text", "pdf", "audio", "video"],
     )
 
 

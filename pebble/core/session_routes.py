@@ -5197,7 +5197,7 @@ def make_attachment_handlers(cfg: SessionEndpointConfig) -> AttachmentHandlers:
     async def get_content(request: Request) -> Response:
         from starlette.responses import Response as _Response
 
-        from pebble.core.web_helpers import latin1_safe_filename
+        from pebble.core.web_helpers import byte_range, latin1_safe_filename
 
         resolved = await _resolve_served_blob(request)
         if not isinstance(resolved, tuple):
@@ -5216,8 +5216,17 @@ def make_attachment_handlers(cfg: SessionEndpointConfig) -> AttachmentHandlers:
             "Content-Security-Policy": "default-src 'none'; sandbox",
             "Content-Disposition": f'inline; filename="{safe_name}"',
             "Cache-Control": "private, no-store",
+            "Accept-Ranges": "bytes",
         }
-        return _Response(body, media_type=response_mime, headers=headers)
+        # iOS plays audio and video only from servers that answer ranges.
+        span = byte_range(request.headers.get("range", ""), len(body))
+        if span is None:
+            return _Response(body, media_type=response_mime, headers=headers)
+        start, stop = span
+        headers["Content-Range"] = f"bytes {start}-{stop - 1}/{len(body)}"
+        return _Response(
+            body[start:stop], status_code=206, media_type=response_mime, headers=headers
+        )
 
     async def get_preview(request: Request) -> Response:
         from starlette.responses import Response as _Response

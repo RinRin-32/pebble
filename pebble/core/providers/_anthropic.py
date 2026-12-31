@@ -777,6 +777,11 @@ class AnthropicProvider:
                     {"type": "text", "text": "[audio attachment — not supported by this model]"}
                 )
                 continue
+            if part.get("type") == "video_url":
+                converted.append(
+                    {"type": "text", "text": "[video attachment — not supported by this model]"}
+                )
+                continue
             if part.get("type") == "image_url":
                 url = part.get("image_url", {}).get("url", "")
                 if url.startswith("data:") and "," in url:

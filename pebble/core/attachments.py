@@ -71,7 +71,8 @@ AUDIO_MIME_TO_FORMAT: dict[str, str] = {
 class Attachment:
     """An attachment resolved from storage, ready for injection into a turn.
 
-    ``kind`` is ``"image"``, ``"text"``, ``"pdf"``, or ``"audio"``.  ``content``
+    ``kind`` is ``"image"``, ``"text"``, ``"pdf"``, ``"audio"`` or ``"video"``
+    (a camera clip pebble encoded itself; videos cannot be uploaded).  ``content``
     is raw bytes — text attachments are UTF-8 decoded at content-part
     construction; image/pdf/audio are base64-encoded at the wire boundary.
     """
@@ -97,6 +98,10 @@ class Attachment:
     @property
     def is_audio(self) -> bool:
         return self.kind == "audio"
+
+    @property
+    def is_video(self) -> bool:
+        return self.kind == "video"
 
 
 # ---------------------------------------------------------------------------
