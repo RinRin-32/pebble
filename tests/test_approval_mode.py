@@ -244,6 +244,54 @@ class TestGate:
         assert Gate(c, [item]).asks()
 
 
+def _on_the_mac(chat: Chat, **says: Any) -> dict[str, Any]:
+    says = {"routine": says.get("auto") or says.get("on_its_own"), **says}
+    return chat.call(
+        func_name="computer",
+        approval_label="computer_act",
+        judge_args={"action": "click", "step": 'click button "7"'},
+        every_time=True,
+        human_only=not says.get("on_its_own"),
+        mac_guards=True,
+        **says,
+    )
+
+
+class TestStepsOnTheMac:
+    """The table in docs/devices.md: who is asked about a routine step."""
+
+    @pytest.mark.parametrize(
+        ("mode", "allowed", "auto", "own"),
+        [
+            ("", "card", "card", "smart_approval"),
+            ("ask", "card", "card", "smart_approval"),
+            ("auto", "card", "auto_mode", "auto_mode"),
+            ("full_access", "full_access", "full_access", "full_access"),
+        ],
+    )
+    @pytest.mark.parametrize("sure", [True, False])
+    def test_the_table(
+        self, chat: Any, mode: str, allowed: str, auto: str, own: str, sure: bool
+    ) -> None:
+        for says, expected in (({}, allowed), ({"auto": True}, auto), ({"on_its_own": True}, own)):
+            c = chat(lambda p: APPROVE if sure else _good_verdict_json(confidence=0.3))
+            if mode == "full_access":
+                c.ui._full_access_armed = lambda: True
+            elif mode:
+                c.switch(mode)
+            gate = c.gate(_on_the_mac(c, **says))
+            want = "card" if not sure and mode != "full_access" else expected
+            assert gate.asks() is (want == "card"), (mode, says)
+            if want != "card":
+                assert gate.items[0]["auto_approve_reason"] == want
+
+    def test_the_budget_question_still_asks(self, chat: Any) -> None:
+        c = chat(lambda p: APPROVE)
+        c.ui._full_access_armed = lambda: True
+        budget = {**c.call(), "call_id": "c2", "func_name": "__budget_override__"}
+        assert c.gate(_on_the_mac(c, on_its_own=True), budget).asks()
+
+
 class TestSwitchingWhileItRuns:
     def test_to_auto_while_a_card_waits(self, chat: Any) -> None:
         c = chat()

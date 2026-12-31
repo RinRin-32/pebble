@@ -32,6 +32,7 @@ reason.
 | `full_access` | An operator **armed** this workstream. | At runtime, by a person holding the `full_access` capability | Database (`workstream_config`), read on every batch |
 | `auto_mode` | The chat is on **Auto**, and the judge found the whole batch harmless. | At runtime, by the owner | Database (`workstream_config`), read on every batch |
 | `smart_approval` | The chat has no choice of its own, Smart Approvals is on and the LLM judge recommended `approve` with confidence at or above `judge.confidence_threshold`. | Settings (`judge.smart_approvals`) | Settings, pushed on each turn |
+| `on_device` | Nothing here: the owner's Mac asks with Touch ID before it acts. See [devices](devices.md). | The Mac app or pebble calls the step sensitive | The call itself |
 
 `policy`, `skill`, `always` and `auto_approve_tools` clear individual tools.
 `blanket` and `full_access` clear **whatever is still pending**, whatever the
@@ -45,7 +46,7 @@ decided.
 
 | Choice | What happens |
 |---|---|
-| **Ask** | Every call that needs approval asks you, also when Smart Approvals is on for the server. |
+| **Ask** | Every call that needs approval asks you, also when Smart Approvals is on for the server. Except for apps on your Mac that you let work on their own, see [devices](devices.md). |
 | **Auto** | Calls the judge finds harmless run. Everything else asks you. |
 | **Full access** | Nothing asks, see below. Offered only to holders of the capability. |
 
@@ -107,7 +108,8 @@ A tool that always asks a person (`human_only` or `every_time` on its item) keep
 asking in Auto. If one of its calls is routine, its `_prepare_…` method can say
 so with `"routine": True` on the item. The judge still decides. The rule is in
 one place, `may_run_in_auto` in
-[`approval_mode.py`](../pebble/core/approval_mode.py). No tool uses it yet.
+[`approval_mode.py`](../pebble/core/approval_mode.py). Used for steps on
+the owner's Mac and for new calendar entries, see [devices](devices.md).
 
 ---
 
@@ -145,6 +147,8 @@ full-access row is not even read in that case. Behaviour for every existing
 - **A `deny` tool policy.** Policy is evaluated before anything else.
 - **Other workstreams.** Arming a coordinator does not arm its children. Each
   workstream is armed on its own `ws_id`.
+- **Clicks and typing on your devices**, unless the Mac asks with Touch ID for
+  whatever is not routine. See [devices](devices.md).
 - **Tool errors, output guards, the judge's verdicts.** Full access answers
   only one question, "may this run without asking?" Everything that happens
   around a tool call still happens, and the judge still records a verdict.

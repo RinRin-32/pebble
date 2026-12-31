@@ -68,7 +68,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   several steps with one approval. You are asked
   before every click and keystroke, whatever is set to approve by itself, and
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
-  log. Migration 086. The new Devices tab lists your devices and disconnects
+  log. A Mac with Touch ID asks for sensitive steps itself. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
 - **Your calendar and reminders.** With a phone or Mac connected that shares
   them, agents can look things up, add events and reminders, and change them.

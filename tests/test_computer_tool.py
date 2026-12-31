@@ -37,6 +37,7 @@ class _Devices:
         self.sent: list[tuple[str, dict[str, Any]]] = []
         self.answer: Any = VIEW
         self.touch = False
+        self.judged: dict[str, Any] = {"level": "routine"}  # answers "check"
         self.before_step: Any = lambda n: None
         self.kwargs: list[dict[str, Any]] = []
         self.apps: Any = []  # what the Mac says when pebble asks for the names itself
@@ -62,6 +63,8 @@ class _Devices:
         self.kwargs.append(kwargs)
         if "step" in params:
             self.before_step(params["step"]["n"])
+        if action == "check":
+            return self.judged
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -1002,3 +1005,247 @@ def test_no_acting_counts_as_looking() -> None:
     from pebble.core.devices import LOOK_ACTIONS
 
     assert not {*computer.ACT_ACTIONS, "steps"} & set(LOOK_ACTIONS)
+
+
+# -- a Mac with Touch ID -------------------------------------------------------
+
+
+def _judged(session: Any, args: dict[str, Any], name: str = "7", **said: Any) -> dict[str, Any]:
+    session._devices()
+    devices = session._device_client
+    devices.touch = True
+    devices.judged = {"level": "routine", "label": "Seven", "on_its_own": False, **said}
+    devices.answer = {**VIEW, "elements": [{**VIEW["elements"][1], "name": name}]}
+    _look(session)
+    return session._prepare_computer("c", args)  # type: ignore[no-any-return]
+
+
+CLICK = {"action": "click", "ref": "e2"}
+
+
+def test_the_mac_judges_before_anybody_is_asked(session: Any) -> None:
+    item = _judged(session, CLICK)
+    action, params = session._device_client.sent[-1]
+    assert action == "check" and params["action"] == "click" and params["level"] == "routine"
+    assert params["params"] == {
+        "capture_id": "cap-1",
+        "screenshot": True,
+        "ref": "e2",
+        "button": "left",
+        "count": 1,
+    }
+    assert "the Mac sees: Seven" in item["preview"] and item["params"]["level"] == "routine"
+    # Routine, and the app may not work on its own: the chat, every time.
+    assert item["needs_approval"] and item["human_only"] and item["every_time"]
+    assert not item.get("on_device") and not item.get("on_its_own")
+    assert item["grant"] == step_hash(HELLO["device_id"], "click", item["params"])
+
+
+@pytest.mark.parametrize(
+    ("name", "mac"), [("Send", "routine"), ("送信", "routine"), ("7", "sensitive"), ("7", "odd")]
+)
+def test_the_stricter_side_wins(session: Any, name: str, mac: str) -> None:
+    item = _judged(session, CLICK, name=name, level=mac, on_its_own=True)
+    assert item["params"]["level"] == "sensitive" and item["params"]["reason"]
+    assert item["on_device"] == "My Mac" and "Touch ID on My Mac" in item["header"]
+    assert item["human_only"] and not item.get("on_its_own")
+
+
+def test_opening_is_judged_too(session: Any) -> None:
+    item = _judged(session, {"action": "open", "app": APP}, level="sensitive")
+    assert item["on_device"] and item["params"]["level"] == "sensitive"
+
+
+def test_a_failed_check_stops_the_step(session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    session._devices()
+    devices = session._device_client
+    _look(session)
+    devices.touch = True
+
+    def stale(*a: Any, **k: Any) -> Any:
+        raise DeviceError("stale")
+
+    monkeypatch.setattr(devices, "request", stale)
+    for args in (CLICK, {"action": "open", "app": APP}):
+        item = session._prepare_computer("c", args)
+        assert "Look again" in item["error"] and "execute" not in item
+
+
+def test_the_chat_says_that_the_mac_is_asking(session: Any, monkeypatch: Any) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(session.ui, "on_tool_output_chunk", lambda call_id, text: said.append(text))
+    timeouts: list[Any] = []
+    item = _judged(session, CLICK, level="sensitive")
+    real = session._device_client.request
+    monkeypatch.setattr(
+        session._device_client,
+        "request",
+        lambda *a, **k: timeouts.append(k["timeout"]) or real(*a, **k),
+    )
+    session._exec_computer(item)
+    assert said == ["Waiting for Touch ID on My Mac\n"] and timeouts == [120]
+
+
+def _gate(item: dict[str, Any], sure: bool, **ui_state: Any) -> tuple[Any, bool]:
+    """The gate's item afterwards, and whether the chat was asked (it says no)."""
+    ui = NullUI()
+    ui.ws_id = "ws-1"
+    ui.smart_approvals_enabled = True
+    ui.smart_approval_threshold = 0.8
+    ui._full_access_armed = lambda: ui_state.get("full", False)  # type: ignore[method-assign]
+    ui.auto_approve = ui_state.get("blanket", False)
+    verdict = {"tier": "llm", "recommendation": "approve", "confidence": 0.99 if sure else 0.5}
+    judge = lambda needed, seconds: ui._llm_verdicts.update(c1=dict(verdict))  # noqa: E731
+    ui._await_llm_verdicts = judge  # type: ignore[method-assign]
+    item = {**_act_item(), "_heuristic_verdict": {"recommendation": "review"}, **item}
+    resolver = resolve_when_pending(ui, False, "no")
+    resolver.start()
+    approved, _ = ui.approve_tools([item])
+    resolver.cancel()
+    return item, not approved
+
+
+OWN = {"human_only": False, "on_its_own": True}
+
+
+def test_what_the_mac_asks_is_not_asked_in_the_chat(storage: Any) -> None:
+    item, asked = _gate({"on_device": "My Mac"}, sure=False)
+    assert not asked and item["auto_approve_reason"] == "on_device"
+
+
+def test_a_policy_against_it_still_holds(storage: Any) -> None:
+    with (
+        patch("pebble.core.storage._registry.get_storage", return_value=object()),
+        patch(
+            "pebble.core.policy.evaluate_tool_policies_batch",
+            return_value={"computer_act": "deny"},
+        ),
+    ):
+        item, _ = _gate({"on_device": "My Mac"}, sure=True)
+    assert item["denied"] and not item.get("auto_approved")
+
+
+def test_on_its_own_needs_a_sure_judge(storage: Any) -> None:
+    item, asked = _gate(OWN, sure=True)
+    assert not asked and item["auto_approve_reason"] == "smart_approval"
+    assert _gate(OWN, sure=False)[1]
+    assert _gate(OWN, sure=False, blanket=True)[1]
+    assert _gate({}, sure=True)[1]
+
+
+def test_full_access_covers_a_mac_that_guards_itself(storage: Any) -> None:
+    item, asked = _gate({"mac_guards": True}, sure=False, full=True)
+    assert not asked and item["auto_approve_reason"] == "full_access"
+    assert _gate({}, sure=False, full=True)[1]  # this one could not ask for a touch
+
+
+@pytest.mark.parametrize(
+    ("mac", "routine", "own"),
+    [
+        ({}, False, False),
+        ({"auto": True}, True, False),
+        ({"auto": 1}, False, False),
+        ({"on_its_own": True}, True, True),
+        ({"level": "sensitive", "auto": True, "on_its_own": True}, None, None),
+    ],
+)
+def test_what_the_mac_says_decides_what_may_run(
+    session: Any, mac: dict[str, Any], routine: Any, own: Any
+) -> None:
+    for args in (CLICK, {"action": "open", "app": APP}):
+        item = _judged(session, args, **mac)
+        assert (item.get("routine"), item.get("on_its_own")) == (routine, own)
+        assert item["mac_guards"] and "auto" not in item["params"]
+
+
+def test_without_touch_id_everything_is_asked(session: Any) -> None:
+    _look(session)
+    item = session._prepare_computer("c", CLICK)
+    assert not any(item.get(k) for k in ("mac_guards", "routine", "on_its_own", "on_device"))
+    assert "check" not in [a for a, _ in session._device_client.sent]
+
+
+def test_a_label_under_the_pointer_counts_too(session: Any) -> None:
+    e = VIEW["elements"][1]
+    at = {"action": "click", "x": e["x"] + 1, "y": e["y"] + 1}
+    assert _judged(session, at, name="Send")["params"]["level"] == "sensitive"
+    assert _judged(session, at)["params"]["level"] == "routine"
+
+
+def test_a_list_is_one_card_unless_the_chat_has_full_access(session: Any) -> None:
+    item = _steps(session, _click("e1"), _click("e2"))
+    assert item["mac_guards"] and not item.get("routine") and not item.get("on_its_own")
+
+
+def _in_auto(
+    session: Any, *answers: Any, yes: tuple[bool, Any] = (True, None), **said: Any
+) -> tuple[Any, list[Any], Any]:
+    """Run a step the judge cleared; the Mac gives *answers* in turn."""
+    item = _judged(session, CLICK, **{"auto": True, **said})
+    item.update(needs_approval=False, auto_approved=True, auto_approve_reason="auto_mode")
+    devices, left = session._device_client, list(answers)
+    devices.sent.clear()
+
+    def request(device_id: str, action: str, params: dict[str, Any], **_: Any) -> Any:
+        devices.sent.append((action, dict(params)))
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    devices.request = request
+    session.ui.approve_tools = MagicMock(return_value=yes)
+    session.ui.on_state_change = MagicMock()
+    output = session._exec_computer(item)[1]
+    del devices.request
+    assert not left
+    return output, [(a, p.get("auto")) for a, p in devices.sent], session.ui.approve_tools
+
+
+ROUTINE = {"level": "routine", "auto": False, "on_its_own": False}
+
+
+def test_a_step_that_runs_because_of_auto_says_so(session: Any) -> None:
+    _, sent, asked = _in_auto(session, VIEW)
+    assert sent == [("click", True)] and not asked.called
+
+
+def test_on_its_own_does_not_claim_auto(session: Any) -> None:
+    assert _in_auto(session, VIEW, on_its_own=True)[1] == [("click", None)]
+
+
+def test_a_stale_step_is_checked_and_sent_once_more(session: Any) -> None:
+    stale = DeviceError("stale")
+    _, sent, asked = _in_auto(session, stale, {**ROUTINE, "auto": True}, VIEW)
+    assert sent == [("click", True), ("check", None), ("click", True)] and not asked.called
+    output, sent, asked = _in_auto(session, stale, {**ROUTINE, "auto": True}, stale)
+    assert "may or may not" in output and len(sent) == 3 and not asked.called
+
+
+@pytest.mark.parametrize("now", [ROUTINE, {**ROUTINE, "level": "sensitive"}])
+def test_a_step_that_is_no_longer_auto_goes_to_the_gate(session: Any, now: Any) -> None:
+    _, sent, asked = _in_auto(session, DeviceError("stale"), now, VIEW)
+    assert sent == [("click", True), ("check", None), ("click", None)]
+    (item,) = asked.call_args[0][0]
+    assert item["needs_approval"] and not item.get("routine") and not item.get("auto_approved")
+    assert bool(item.get("on_device")) is (now["level"] == "sensitive")
+    assert item["grant"] == step_hash(HELLO["device_id"], "click", item["params"])
+
+
+def test_a_no_to_that_card_does_nothing(session: Any) -> None:
+    output, sent, _ = _in_auto(session, DeviceError("stale"), ROUTINE, yes=(False, "not now"))
+    assert output == "Denied by user: not now" and len(sent) == 2
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        (DeviceError("stale"), DeviceError("stale")),  # perhaps in the middle of the step
+        (DeviceError("failed"),),
+        (DeviceError("timeout"),),
+    ],
+)
+def test_a_step_in_auto_is_not_repeated_blindly(session: Any, answers: Any) -> None:
+    output, sent, asked = _in_auto(session, *answers)
+    assert "may or may not have happened" in output and not asked.called
+    assert [a for a, _ in sent].count("click") == 1

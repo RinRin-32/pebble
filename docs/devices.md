@@ -29,6 +29,34 @@ device out until you press *Allow again* or the console restarts.
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 
+## Approving on the Mac
+
+A Mac app that can ask with Touch ID judges every step of the `computer` tool
+too, and the stricter side wins:
+
+- **Sensitive** (sending, buying, deleting, signing in, anything that cannot be
+  placed): the Mac asks with Touch ID, every time. The chat does not ask as well,
+  it shows "Waiting for Touch ID". Away from the Mac these steps cannot be done.
+- **Routine**: depends on the chat and on how the app is set on the Mac.
+
+| Chat | App is Allowed | App works on its own |
+|---|---|---|
+| Ask | asked in the chat | runs |
+| Auto | what the Mac calls safe for Auto runs, the rest is asked | runs |
+| Full access | runs | runs |
+
+"Runs" needs a sure judge in Ask and Auto; otherwise you are asked. Safe for Auto
+is a small part: scrolling, tabs, search, Calculator, typing into Notes. The app
+decides that, see
+[APPROVALS.md](https://github.com/RinRin-32/pebble-macos/blob/main/docs/APPROVALS.md).
+If it changes its mind before the step arrives, you are asked. Without Touch ID
+in the app, every step is asked in the chat, with full access too.
+
+A list of steps is asked as a whole, except with full access. In Auto, new events and
+reminders may be added without asking; changing, completing and deleting is asked.
+
+All other tools keep the ordinary button.
+
 ## How it works
 
 The app opens a WebSocket to the console, `/v1/api/devices/connect`, with its
@@ -42,7 +70,9 @@ Everything but looking, scrolling and listing apps also needs a grant. Approving
 one in the database, for exactly that step in that chat, good for one use within
 10 minutes. The console uses it up before it passes the step on, and writes a row
 to the audit log (`device.act`, or `device.refused` without a grant). Typed text
-is not in the log. A list of steps leaves one grant for each step, tied to the
+is not in the log. For a step that runs without being asked about, the console looks
+up how the chat is set and what the app itself last said about this step; the log
+says which it was (`approved`). A list of steps leaves one grant for each step, tied to the
 app, the window and the role and name of its target. The console finds the target
 itself, in the window the device sent last. What is left when the list stops is
 taken back.

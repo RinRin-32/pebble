@@ -70,7 +70,14 @@ from pebble.core.browser import (
     format_page,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
-from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, drop_grants, step_hash
+from pebble.core.devices import (
+    AUTO_ACTIONS,
+    CAPABILITIES,
+    DeviceClient,
+    DeviceError,
+    drop_grants,
+    step_hash,
+)
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -11407,7 +11414,10 @@ class ChatSession:
                 judge_args={"action": action, "app": item["params"].get("app", ""), "device": name},
             )
             if action == "open":
-                item.update(self._acting(item))
+                try:
+                    self._ask_owner(devices, item, computer.judge(None, None))
+                except DeviceError as e:
+                    return refuse(str(e))
             return item
 
         if seen is None:
@@ -11447,7 +11457,10 @@ class ChatSession:
             item["preview"] += "\n" + approval_text.typed(step.text)
             item["judge_args"]["text"] = step.text
         if action in computer.ACT_ACTIONS:
-            item.update(self._acting(item))
+            try:
+                self._ask_owner(devices, item, computer.judge(step, view))
+            except DeviceError as e:
+                return refuse(str(e))
         return item
 
     def _mac_apps(self, devices: DeviceClient, device_id: str) -> dict[str, str]:
@@ -11477,6 +11490,7 @@ class ChatSession:
             steps=steps,
             execute=self._exec_steps,
             judge_args={"action": "steps", "steps": "\n".join(rows), "where": place},
+            mac_guards=True,
         )
         item.update(self._acting(item))
         item["grant"] = [
@@ -11496,6 +11510,41 @@ class ChatSession:
             "exact": True,
             "grant": step_hash(item["device_id"], item["action"], item["params"]),
         }
+
+    def _ask_owner(self, devices: DeviceClient, item: dict[str, Any], said: dict[str, Any]) -> None:
+        """Settle who is asked about this step: the chat, the judge, or the Mac.
+
+        A Mac with Touch ID judges the step as well, and the stricter side wins.
+        Sensitive: the Mac asks, not the chat.  Routine: the chat asks, unless its
+        mode or the Mac's settings allow it (see docs/devices.md) and the judge agrees.
+        """
+        for key in ("on_device", "on_its_own", "routine", "mac_guards"):
+            item.pop(key, None)
+        if item.setdefault("touch", devices.approves(item["device_id"])):
+            params = {k: v for k, v in item["params"].items() if k not in ("level", "reason")}
+            seen = devices.request(
+                item["device_id"],
+                "check",
+                {"action": item["action"], "params": params, **said},
+                cancelled=self._cancel_event,
+            )
+            label = computer.line(seen.get("label"), 200)
+            if label and "the Mac sees: " not in item["preview"]:
+                item["preview"] += f"\n    the Mac sees: {label}"
+            item["pebble_said"] = said
+            if seen.get("level") != "routine" and said["level"] == "routine":
+                said = {"level": "sensitive", "reason": "the Mac says so"}
+            item["params"] = {**params, **said}
+            item["mac_guards"] = True
+            if said["level"] == "sensitive":
+                item["on_device"] = item["device"]
+                item["header"] += f" (Touch ID on {item['device']})"
+            else:
+                own = seen.get("on_its_own") is True
+                item.update(on_its_own=own, routine=own or seen.get("auto") is True)
+        item.update(self._acting(item))
+        if item.get("on_its_own"):
+            item["human_only"] = False
 
     def _prepare_calendar(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         return self._prepare_agenda("calendar", call_id, args)
@@ -11553,6 +11602,7 @@ class ChatSession:
                 every_time=True,
                 exact=True,
                 grant=step_hash(item["device_id"], plan.action, plan.params),
+                routine=plan.action in AUTO_ACTIONS,
             )
         return item
 
@@ -19492,32 +19542,87 @@ class ChatSession:
         refusal_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
-        devices = self._devices()
         try:
-            if devices is None:
-                raise DeviceError("not_owner", "only the owner of this chat can use their devices")
-            return devices.request(
-                item["device_id"],
-                action,
-                item["params"],
-                timeout=timeout,
-                call_id=item["call_id"],
-                cancelled=self._cancel_event,
-            )
+            return self._send_to_device(item, action, timeout)
         except DeviceError as e:
-            unclear = acting and e.unclear and not (refusal_is_no and e.answered)
-            msg = f"Error: {e}"
-            if unclear:
-                msg += ". It may or may not have happened: look before trying again"
-            self._report_tool_result(
-                item["call_id"],
-                item["func_name"],
-                msg,
-                is_error=True,
-                status=EffectStatus.UNKNOWN if unclear else None,
-            )
-            self._check_cancelled()
+            return self._device_failed(item, e, acting=acting, refusal_is_no=refusal_is_no)
+
+    def _send_to_device(self, item: dict[str, Any], action: str, timeout: float) -> dict[str, Any]:
+        devices = self._devices()
+        if devices is None:
+            raise DeviceError("not_owner", "only the owner of this chat can use their devices")
+        return devices.request(
+            item["device_id"],
+            action,
+            item["params"],
+            timeout=timeout,
+            call_id=item["call_id"],
+            cancelled=self._cancel_event,
+        )
+
+    def _device_failed(
+        self, item: dict[str, Any], e: DeviceError, *, acting: bool, refusal_is_no: bool = False
+    ) -> str:
+        """Report *e* to the chat and return the text for the model."""
+        unclear = acting and e.unclear and not (refusal_is_no and e.answered)
+        msg = f"Error: {e}"
+        if unclear:
+            msg += ". It may or may not have happened: look before trying again"
+        self._report_tool_result(
+            item["call_id"],
+            item["func_name"],
+            msg,
+            is_error=True,
+            status=EffectStatus.UNKNOWN if unclear else None,
+        )
+        self._check_cancelled()
+        return msg
+
+    def _run_in_auto(
+        self, item: dict[str, Any], action: str, timeout: float
+    ) -> dict[str, Any] | str:
+        """Send a step that runs because the chat is on Auto.
+
+        The Mac answers ``stale`` if it would not call the step ``auto`` any more.
+        Then it is asked once more what the step is now.  If it cannot say that
+        either, the window changed, perhaps in the middle of the step.
+        """
+        for again in (True, False):
+            if item["routine"] and not item["on_its_own"]:
+                item["params"] = {**item["params"], "auto": True}
+            try:
+                return self._send_to_device(item, action, timeout)
+            except DeviceError as e:
+                devices = self._devices()
+                if not again or e.code != "stale" or e.undone or devices is None:
+                    return self._device_failed(item, e, acting=True)
+                item["params"].pop("auto", None)
+                try:
+                    self._ask_owner(devices, item, item["pebble_said"])
+                except DeviceError:
+                    return self._device_failed(item, e, acting=True)
+            if not item.get("routine"):
+                break
+        return self._ask_after_all(item, action, timeout)
+
+    def _ask_after_all(
+        self, item: dict[str, Any], action: str, timeout: float
+    ) -> dict[str, Any] | str:
+        """Ask about a step that was cleared before it changed."""
+        for key in ("auto_approved", "auto_approve_reason", "_llm_verdict", "_heuristic_verdict"):
+            item.pop(key, None)
+        item["needs_approval"] = True
+        self._emit_state("attention")
+        try:
+            approved, feedback = self.ui.approve_tools([item])
+        finally:
+            self._emit_state("running")
+        self._check_cancelled()
+        if not approved:
+            msg = "Denied by user" + (f": {feedback}" if feedback else "")
+            self._report_tool_result(item["call_id"], item["func_name"], msg, is_error=True)
             return msg
+        return self._ask_device(item, action, acting=True, timeout=timeout)
 
     def _exec_computer(self, item: dict[str, Any]) -> tuple[str, str | list[dict[str, Any]]]:
         """Run one step on the owner's Mac and return the window it leads to."""
@@ -19531,7 +19636,12 @@ class ChatSession:
         # The Mac may first ask the person whether this app is fine.
         # For a step it judges sensitive, a Mac with Touch ID asks them too.
         timeout = 120 if action in ("observe", "open") or item.get("touch") else 30
-        data = self._ask_device(item, action, acting=acting, timeout=timeout)
+        if item.get("on_device"):
+            self.ui.on_tool_output_chunk(call_id, f"Waiting for Touch ID on {item['device']}\n")
+        if item.get("auto_approve_reason") == "auto_mode" and item["params"].get("level"):
+            data = self._run_in_auto(item, action, timeout)
+        else:
+            data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data
 

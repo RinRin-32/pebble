@@ -3526,7 +3526,12 @@ class Pane {
     });
 
     if (autoApproved) {
-      block.appendChild(buildConvStatus({ auto: true }));
+      block.appendChild(
+        buildConvStatus({
+          auto: true,
+          onDevice: items.every((it) => it.auto_approve_reason === "on_device"),
+        }),
+      );
     } else {
       const alwaysNames = alwaysApproveNames(items);
       block.dataset.alwaysNames = JSON.stringify(alwaysNames);

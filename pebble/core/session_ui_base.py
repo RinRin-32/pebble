@@ -354,7 +354,7 @@ class AutoApproveReason:
     ``.value`` dance at every emit site, and no surprise behaviour
     if a consumer compares against the literal).
 
-    The six reasons reflect the disjoint set of paths that bypass
+    The reasons reflect the disjoint set of paths that bypass
     the operator approval gate:
 
     - :attr:`SKILL` — workstream's skill template populated
@@ -388,6 +388,8 @@ class AutoApproveReason:
       revocable arm by a named person.  Like blanket it never clears
       ``__budget_override__``.  Also applied to a batch already parked
       on an approval card when the session is armed mid-wait.
+    - :attr:`ON_DEVICE` — not approved here at all: the owner's Mac asks with
+      Touch ID before it acts.
     """
 
     SKILL = "skill"
@@ -400,6 +402,7 @@ class AutoApproveReason:
     #: The chat is on Auto and the judge cleared the call
     #: (:mod:`pebble.core.approval_mode`).
     AUTO_MODE = "auto_mode"
+    ON_DEVICE = "on_device"
 
     ALL: frozenset[str] = frozenset(
         {
@@ -411,6 +414,7 @@ class AutoApproveReason:
             SMART_APPROVAL,
             FULL_ACCESS,
             AUTO_MODE,
+            ON_DEVICE,
         }
     )
 
@@ -1605,6 +1609,11 @@ class SessionUIBase:
         # ``every_time``: a click or keystroke on the owner's own computer.
         # Nothing set up beforehand answers for it, except a policy that denies.
         must_ask = has_budget_override or any(it.get("every_time") for it in items)
+        # Full access also covers steps on the owner's Mac where that Mac asks with
+        # Touch ID for everything that is not routine.
+        full_access_possible = not has_budget_override and all(
+            it.get("mac_guards") or not it.get("every_time") for it in items
+        )
         # Auto has its own rule for ``every_time``: a tool may call one of its
         # calls routine (``approval_mode.may_run_in_auto``).
         auto_possible = not has_budget_override and all(
@@ -1686,6 +1695,15 @@ class SessionUIBase:
                 log.debug("Tool policy evaluation failed", exc_info=True)
         # -- End tool policy evaluation -------------------------------------------
 
+        # ``on_device``: the owner is asked on their own Mac, with Touch ID, before
+        # it does anything.  Asking here as well would be asking twice.
+        on_device = [it for it in pending if it.get("on_device")]
+        if on_device:
+            for it in on_device:
+                it["needs_approval"] = False
+            self._tag_auto_approved(on_device, AutoApproveReason.ON_DEVICE)
+            pending = [it for it in pending if not it.get("on_device")]
+
         # Per-tool auto-approve check (from workstream template or interactive "Always").
         # Suppressed when a budget-override item is present so the carve-out
         # at the next gate stays effective even if ``__budget_override__`` ever
@@ -1730,7 +1748,10 @@ class SessionUIBase:
         # has not already decided, so a session that never arms pays no
         # read on its auto-approved paths and blanket stays bit-identical.
         full_access_active = (
-            bool(pending) and not blanket_active and not must_ask and self._full_access_armed()
+            bool(pending)
+            and not blanket_active
+            and full_access_possible
+            and self._full_access_armed()
         )
 
         # -- Smart Approvals (judge.smart_approvals) -----------------------------
@@ -1744,12 +1765,17 @@ class SessionUIBase:
         #
         # The chat's own choice comes first: Auto works without the global
         # setting and is stricter, Ask switches the setting off for this chat.
+        # Steps in an app that its owner lets work on its own, on their Mac, only
+        # need the judge, whatever the chat is set to.
         if pending and not blanket_active and not full_access_active:
             choice = self._chosen_mode()
+            own = not has_budget_override and all(it.get("on_its_own") for it in pending)
             if choice == approval_mode.AUTO:
                 if auto_possible:
                     pending = self._apply_smart_approvals(pending, auto_mode=True)
-            elif choice != approval_mode.ASK and self.smart_approvals_enabled and not must_ask:
+            elif own or (
+                choice != approval_mode.ASK and self.smart_approvals_enabled and not must_ask
+            ):
                 pending = self._apply_smart_approvals(pending)
 
         if not pending or blanket_active or full_access_active:
@@ -1920,7 +1946,7 @@ class SessionUIBase:
         drained_by = ""
         try:
             decided, drained_by = self._wait_for_decision(
-                cycle, must_ask, pending if auto_possible else []
+                cycle, not full_access_possible, pending if auto_possible else []
             )
             if not decided:
                 # Approval timed out (e.g., user disconnected). Deny via

@@ -51,6 +51,7 @@ class _Storage:
         }
 
         self.grants: dict[tuple[str, str, str], str] = {}
+        self.config: dict[str, str] = {}
         self.audit: list[tuple[str, str, dict[str, Any]]] = []
 
     def take_device_grant(self, ws_id: str, call_id: str, step: str, max_age: float) -> str:
@@ -64,6 +65,12 @@ class _Storage:
 
     def get_workstream(self, ws_id: str) -> dict[str, Any] | None:
         return self.chats.get(ws_id)
+
+    def load_workstream_config(self, ws_id: str) -> dict[str, str]:
+        return self.config
+
+    def list_user_capabilities(self, user_id: str) -> list[str]:
+        return ["full_access"] if user_id == "ann" else []
 
 
 def _token(user: str = "ann", scopes: str = "read write") -> str:
@@ -466,7 +473,72 @@ def test_an_approved_step_runs_once_and_is_written_down(server: _Console) -> Non
         "device_id": _device_id(),
         "action": "click",
         "call_id": "c1",
+        "approved": "chat",
     }
+
+
+def _step(server: _Console, level: str, **extra: Any) -> str:
+    """Send a click without a grant; "" when it ran, else the error code."""
+    params = {**CLICK, "level": level, **extra}
+    body = {"device_id": _device_id(), "action": "click", "params": params, "timeout_ms": 1000}
+    answer = _internal(server, **body, request_id=str(time.monotonic_ns())).json()
+    return "" if answer["ok"] else str(answer["error"]["code"])
+
+
+def _check(level: str = "routine") -> None:
+    params = {"action": "click", "params": CLICK, "level": level}
+    DeviceClient("ws-ann", "ann").request(_device_id(), "check", params)
+
+
+def test_a_sensitive_step_needs_no_grant_where_the_mac_asks(server: _Console) -> None:
+    mac = _Mac(server, approves=True)
+    assert _step(server, "sensitive") == ""
+    assert mac.requests()[0]["params"]["level"] == "sensitive"
+    assert server.storage.audit[0][2]["approved"] == "device"
+    assert _step(server, "routine") == "not_approved"
+    mac.sock.send(json.dumps({**STATUS_OFF, "enabled": True, "capabilities": ["computer"]}))
+    _until(lambda: not DeviceClient("ws-ann", "ann").approves(_device_id()))
+    assert _step(server, "sensitive") == "not_approved"  # it no longer asks
+
+
+def test_on_its_own_is_good_for_the_checked_step_once(server: _Console) -> None:
+    said = {"level": "routine", "label": "7", "on_its_own": True}
+    _Mac(server, lambda r: ok(r, said if r["action"] == "check" else {}), approves=True)
+    assert _step(server, "routine") == "not_approved"
+    _check()
+    assert _step(server, "routine", ref="e3") == "not_approved"
+    assert _step(server, "routine") == ""
+    assert server.storage.audit[-1][2]["approved"] == "on its own"
+    assert _step(server, "routine") == "not_approved"
+
+
+def test_a_yes_in_the_chat_uses_up_what_the_check_allowed(server: _Console) -> None:
+    said = {"level": "routine", "on_its_own": True}
+    _Mac(server, lambda r: ok(r, said if r["action"] == "check" else {}), approves=True)
+    _check()
+    step = step_hash(_device_id(), "click", {**CLICK, "level": "routine"})
+    server.storage.grants[("ws-ann", "", step)] = "ann"
+    assert _step(server, "routine") == ""
+    assert server.storage.audit[-1][2]["approved"] == "chat"
+    assert _step(server, "routine") == "not_approved"
+
+
+@pytest.mark.parametrize(
+    ("asked", "said", "approves"),
+    [
+        ("routine", {"level": "routine", "on_its_own": False}, True),
+        ("routine", {"level": "sensitive", "on_its_own": True}, True),
+        ("sensitive", {"level": "routine", "on_its_own": True}, True),
+        ("routine", {"level": "routine", "on_its_own": True}, False),
+        ("routine", {}, True),
+    ],
+)
+def test_only_the_app_can_let_a_step_through(
+    server: _Console, asked: str, said: dict[str, Any], approves: bool
+) -> None:
+    _Mac(server, lambda r: ok(r, said), approves=approves)
+    _check(asked)
+    assert _step(server, "routine") == "not_approved"
 
 
 @pytest.mark.parametrize(
@@ -937,3 +1009,84 @@ def test_a_lost_answer_does_not_mean_nothing_was_done(
     with pytest.raises(DeviceError) as e:
         DeviceClient("ws-ann", "ann").request("x", "click", {})
     assert e.value.undone is undone
+
+
+# -- steps that run without a card ----------------------------------------------
+
+
+def _mode(server: _Console, mode: str) -> None:
+    armed = {"full_access": "1", "full_access_by": "ann"}
+    server.storage.config = armed if mode == "full" else {"approval_mode": mode}
+
+
+@pytest.mark.parametrize("mode", ["", "ask", "auto", "full"])
+@pytest.mark.parametrize(
+    "said", [{}, {"auto": True}, {"on_its_own": True}, {"level": "sensitive", "auto": True}]
+)
+def test_the_console_knows_the_table_itself(
+    server: _Console, mode: str, said: dict[str, Any]
+) -> None:
+    """Whatever the node claims, the app's own answer and the chat's mode count."""
+    says = {"level": "routine", **said}
+    _Mac(server, lambda r: ok(r, says if r["action"] == "check" else {}), approves=True)
+    _mode(server, mode)
+    routine = says["level"] == "routine"
+    _check()
+    plain = _step(server, "routine") == ""
+    assert plain is (routine and (mode == "full" or "on_its_own" in said))
+    _check()
+    claimed = _step(server, "routine", auto=True) == ""
+    assert claimed is (routine and mode == "auto" and "auto" in said)
+    if claimed:
+        assert server.storage.audit[-1][2]["approved"] == "auto"
+        assert _step(server, "routine", auto=True) == "not_approved"  # once
+
+
+def test_auto_ends_when_the_chat_is_switched_back(server: _Console) -> None:
+    says = {"level": "routine", "auto": True}
+    _Mac(server, lambda r: ok(r, says if r["action"] == "check" else {}), approves=True)
+    _mode(server, "auto")
+    _check()
+    _mode(server, "ask")
+    assert _step(server, "routine", auto=True) == "not_approved"
+
+
+def test_a_check_does_not_count_for_ever(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
+    says = {"level": "routine", "on_its_own": True}
+    _Mac(server, lambda r: ok(r, says if r["action"] == "check" else {}), approves=True)
+    monkeypatch.setattr(console, "GRANT_SECONDS", -1)
+    _check()
+    assert _step(server, "routine") == "not_approved"
+
+
+def test_a_list_runs_without_a_card_only_with_full_access(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    steps = _approved(server, "1", "1")
+    server.storage.grants.clear()
+    for mode in ("", "ask", "auto"):
+        _mode(server, mode)
+        with pytest.raises(DeviceError, match="nobody approved"):
+            _do(steps[0])
+    _mode(server, "full")
+    _do(steps[0])
+    assert server.storage.audit[-1][2]["approved"] == "full access"
+    assert len(mac.requests()) == 2
+
+
+@pytest.mark.parametrize(
+    ("action", "auto"),
+    [
+        ("calendar_create", True),
+        ("reminder_create", True),
+        ("calendar_update", False),
+        ("calendar_delete", False),
+        ("reminder_complete", False),
+    ],
+)
+def test_only_new_entries_run_in_auto(server: _Console, action: str, auto: bool) -> None:
+    _Mac(server, lambda r: ok(r, {}), approves=True)
+    body = {"device_id": _device_id(), "action": action, "params": {}, "timeout_ms": 1000}
+    for mode in ("", "ask", "full", "auto"):
+        _mode(server, mode)
+        answer = _internal(server, **body, request_id=mode or "none").json()
+        assert answer["ok"] is (auto and mode == "auto"), (mode, answer)
