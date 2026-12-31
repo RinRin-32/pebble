@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from pebble.core import approval_mode, auto_floor, browser
+from pebble.core.policy import invalidate_policy_cache
 from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage._registry import get_storage
 from pebble.core.tools import TASK_AGENT_TOOLS
@@ -227,3 +228,41 @@ def test_somebody_on_discord_is_asked_but_not_for_a_watch(
     chat.session._wake_source_tag = "system_nudge"
     assert "nobody is there" in chat.fetch(WITH_DATA)[0]
     assert chat.cards == [WITH_DATA]
+
+
+def _policy(chat: Chat, tool: str, action: str, priority: int = 0) -> None:
+    chat.storage.create_tool_policy(
+        policy_id=f"{tool}-{action}",
+        name=action,
+        tool_pattern=tool,
+        action=action,
+        priority=priority,
+        org_id="",
+        enabled=True,
+        created_by="admin",
+    )
+    invalidate_policy_cache()
+
+
+@pytest.mark.parametrize("mode", ["ask", "auto", "full_access"])
+def test_a_tool_an_admin_forbids_is_refused(
+    chat: Chat, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if mode == "full_access":
+        monkeypatch.setattr(chat.ui, "_full_access_armed", lambda: True)
+    else:
+        chat.mode(mode)
+    _policy(chat, "web_f*", "deny")
+    told = chat.agent(
+        ("web_fetch", {"url": LINK, "question": "?"}), ("web_search", {"query": "tides"})
+    )
+    assert chat.ran == ["tides"] and not chat.cards
+    assert "Blocked by tool policy" in told[0] and told[1] == "ok"
+
+
+def test_other_rules_of_an_admin_change_nothing(chat: Chat) -> None:
+    _policy(chat, "web_fetch", "ask")
+    _policy(chat, "web_search", "allow", priority=1)
+    _policy(chat, "web_*", "deny", priority=-1)  # the one with the highest priority counts
+    chat.agent(("web_fetch", {"url": LINK, "question": "?"}), ("web_search", {"query": "tides"}))
+    assert chat.ran == [LINK, "tides"] and not chat.cards
