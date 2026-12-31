@@ -495,6 +495,9 @@ export function buildConvRow(item, opts) {
 export function buildConvCmd(item) {
   item = item || {};
   const frag = document.createDocumentFragment();
+  // `exact`: a person approves this very text (typing, an address), so nothing
+  // in it may be masked.  The server has already spelled out hidden characters.
+  const clean = item.exact ? (s) => s : (s) => redactCredentials(stripAnsi(s));
   const headerText = stripAnsi(item.header || "");
   const cleaned = headerText.replace(/^[^\s]+\s+\w+:\s*/, "");
   const cmdText = cleaned || headerText;
@@ -505,9 +508,9 @@ export function buildConvCmd(item) {
       const dollar = document.createElement("span");
       dollar.className = "conv-row-cmd-dollar";
       dollar.textContent = "$ ";
-      cmd.append(dollar, redactCredentials(cmdText));
+      cmd.append(dollar, clean(cmdText));
     } else {
-      cmd.textContent = redactCredentials(cmdText);
+      cmd.textContent = clean(cmdText);
     }
     frag.appendChild(cmd);
   }
@@ -524,9 +527,7 @@ export function buildConvCmd(item) {
     // Redact credentials ONCE on the full text before splitting, rather than
     // running 7 regex sweeps per line (~2800 passes at 400 lines).
     const MAX_PREVIEW_LINES = 400;
-    const raw = stripAnsi(item.preview);
-    const redacted = redactCredentials(raw);
-    let lines = redacted.split("\n");
+    let lines = clean(item.preview).split("\n");
     const omitted = lines.length - MAX_PREVIEW_LINES;
     if (omitted > 0) lines = lines.slice(0, MAX_PREVIEW_LINES);
     lines.forEach((line, i) => {
