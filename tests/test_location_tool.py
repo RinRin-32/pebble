@@ -678,7 +678,8 @@ def test_the_next_device_tells_when_the_first_cannot(several: Any, why: DeviceEr
 
 def test_a_no_on_a_device_is_final(several: Any) -> None:
     client = several._device_client
-    for code in ("denied", "stopped", "timeout", "failed"):
+    # "disconnected" without *undone*: it had the request, so the person may have said no.
+    for code in ("denied", "stopped", "timeout", "failed", "disconnected"):
         client.says = {"phone": DeviceError(code)}
         assert _run(several, **WHERE).startswith("Error") and client.asked() == ["phone"]
         client.says = {"phone": DeviceError("off"), "ipad": DeviceError(code)}
@@ -689,6 +690,7 @@ def test_a_device_without_a_yes_is_asked_about_first(several: Any) -> None:
     client = several._device_client
     client.here = [PHONE, IPAD]
     client.says = {"phone": DeviceError("off"), "ipad": DeviceError("not_approved", undone=True)}
+    several._location_until["ipad"] = time.monotonic() + 60  # the console forgot it
     out = _run(several, **WHERE)
     assert out.startswith("Error: My iPhone gives") and "asked for My iPad" in out
     item = _prepare(several, **WHERE)
