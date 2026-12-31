@@ -18,6 +18,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Approve tools in voice mode.** The approval card appears there, with the
+  call, its safety rating and the buttons, instead of sending you to the chat.
 - **Camera in voice mode.** With a model that watches video (the new "Video
   input" capability), a camera button sends a short clip along with what you
   say. Attachments also answer range requests now, which iPhones need to play

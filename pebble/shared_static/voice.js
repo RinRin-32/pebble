@@ -17,6 +17,9 @@ const RECONNECT_TRIES = 4;
 const FRAME_MS = 1000;
 const FRAME_SIDE = 640;
 const MAX_FRAMES = 8;
+// A second tap meant for the last approval must not answer the next one.
+const APPROVAL_GUARD_MS = 600;
+const APPROVAL_FALLBACK_MS = 3000;
 const FRAMES_BEFORE_MS = 3000; // "what is this?" comes after showing it
 
 // Decides from loudness alone when someone starts and stops talking.  It
@@ -250,12 +253,18 @@ function buildView() {
   seen.className = "voice-seen";
   seen.hidden = true;
   seen.append(picture, flip);
+  const ask = document.createElement("div");
+  ask.className = "voice-ask";
+  ask.hidden = true;
+  ask.tabIndex = -1;
+  ask.setAttribute("role", "alertdialog");
+  ask.setAttribute("aria-label", "Tool approval required");
   const end = button("voice-end", "End voice mode");
   end.append(icon("voice-x"));
   const bar = document.createElement("div");
   bar.className = "voice-bar";
   bar.append(mute, camera, end);
-  root.append(chat, seen, orb, status, words, bar);
+  root.append(chat, seen, orb, status, words, ask, bar);
   return {
     root,
     chat,
@@ -267,6 +276,7 @@ function buildView() {
     flip,
     picture,
     seen,
+    ask,
     end,
   };
 }
@@ -285,7 +295,8 @@ function cameraError(err) {
   return "The camera could not be opened.";
 }
 
-// opts.session: { url, onSay(attachments), onInterrupt() }, or a promise of one when
+// opts.session: { url, onSay(attachments), onInterrupt(),
+// onApproval(show) }, or a promise of one when
 // the session is still being created (sound has to start inside the click).
 // opts.onClose()
 export function openVoiceMode(opts) {
@@ -310,7 +321,8 @@ export function openVoiceMode(opts) {
   let docked = false;
   let discarding = false; // audio of an interrupted reply is still arriving
   let sessionState = "idle";
-  let approval = false;
+  let approval = false; // the session waits for one
+  let approvalTimer = 0;
   let sending = 0; // recordings on their way to the server
   let unsent = []; // attachments waiting for the turn to end
   let silent = null; // a language the speech server has no voice for
@@ -331,7 +343,7 @@ export function openVoiceMode(opts) {
     if (!ready) return "connecting";
     if (recording) return "hearing";
     if (sending) return "sending";
-    if (approval) return "approval";
+    if (approval || !view.ask.hidden) return "approval";
     if (player.playing) return "speaking";
     if (sessionState !== "idle" && sessionState !== "error") return "thinking";
     return muted ? "muted" : "listening";
@@ -561,6 +573,21 @@ export function openVoiceMode(opts) {
     session.onSay(unsent.splice(0));
   }
 
+  // -- approvals ---------------------------------------------------------------
+
+  function showApproval(card) {
+    if (closed) return;
+    view.ask.replaceChildren(...(card ? [card] : []));
+    view.ask.hidden = !card;
+    view.root.classList.toggle("voice--asking", !!card);
+    if (card) {
+      card.inert = true;
+      setTimeout(() => (card.inert = false), APPROVAL_GUARD_MS);
+      if (!docked) view.ask.focus();
+    } else approval = false;
+    refresh();
+  }
+
   // -- socket ----------------------------------------------------------------
 
   function onMessage(msg) {
@@ -588,13 +615,13 @@ export function openVoiceMode(opts) {
       say();
     } else if (msg.type === "approval") {
       approval = msg.pending;
-      if (!approval) view.caption.textContent = "";
-      else {
-        view.caption.textContent = msg.tools.length
-          ? "Wants to use " + msg.tools.join(", ")
-          : "";
-        setDocked(true); // the approval card is in the chat
-      }
+      clearTimeout(approvalTimer);
+      // The card comes from the chat.  If it does not, show the chat itself.
+      if (approval)
+        approvalTimer = setTimeout(
+          () => !closed && approval && view.ask.hidden && setDocked(true),
+          APPROVAL_FALLBACK_MS,
+        );
     } else if (msg.type === "stopped") {
       discarding = false;
     } else if (msg.type === "no_voice") {
@@ -664,6 +691,8 @@ export function openVoiceMode(opts) {
     document.removeEventListener("keydown", onKey);
     stopMic();
     stopCamera();
+    clearTimeout(approvalTimer);
+    if (session) session.onApproval(null);
     player.stop();
     if (socket) socket.close();
     micCtx.close();
@@ -715,7 +744,11 @@ export function openVoiceMode(opts) {
       throw new Error(micError(err));
     }),
   ]).then(
-    () => !closed && connect(),
+    () => {
+      if (closed) return;
+      session.onApproval(showApproval);
+      connect();
+    },
     (err) => !closed && fail(err.message),
   );
   return { close };
