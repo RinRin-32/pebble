@@ -215,7 +215,7 @@
     /** False when somebody thinks better of it. */
     const sure = (value) =>
       !warning || value !== bad || window.confirm(warning + " Save it?");
-    const danger = el("p", "set-note set-danger", warning || "");
+    const danger = el("p", "set-note", warning || "");
 
     const problem = el("p", "set-note");
     problem.setAttribute("role", "alert");
@@ -283,6 +283,8 @@
 
     const changed = () => {
       const now = i.type === "checkbox" ? i.checked : i.value;
+      // Always there to read, and red while the dangerous value is chosen.
+      danger.className = "set-note" + (now === bad ? " set-danger" : "");
       save.hidden = cancel.hidden = now === before && !i.validity?.badInput;
     };
     changed();

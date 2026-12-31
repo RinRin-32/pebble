@@ -10028,7 +10028,7 @@ async def admin_get_memory(request: Request) -> JSONResponse:
     mem = storage.get_structured_memory(memory_id)
     if not mem:
         return JSONResponse({"error": "Memory not found"}, status_code=404)
-    return JSONResponse(mem)
+    return JSONResponse(_enrich_memory_scope_labels([mem], storage)[0])
 
 
 async def admin_delete_memory(request: Request) -> JSONResponse:

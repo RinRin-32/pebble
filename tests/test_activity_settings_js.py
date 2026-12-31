@@ -235,7 +235,8 @@ def test_memories_are_searched_and_narrowed() -> None:
     )
     assert _asked(run, _MEMORIES) == [{"limit": "200"}]
     asked = _asked(run, _MEMORIES + "/search")
-    assert asked[0] == {"q": "tea", "limit": "50"}
+    # Two letters typed quickly are one search.
+    assert len(asked) == 3 and asked[0] == {"q": "tea", "limit": "50"}
     assert asked[-1] == {"q": "tea", "limit": "50", "type": "feedback", "scope": "global"}
     assert "There are no memories here" in run["text"]
 

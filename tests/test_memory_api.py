@@ -430,6 +430,15 @@ class TestAdminListMemories:
         assert r.json()["total"] == 1
 
 
+class TestAdminGetMemory:
+    def test_it_names_the_person_it_is_for(self, admin_client, storage):
+        storage.create_user("u-tea", "ann", "Ann", "x")
+        _seed_memory(storage, "tea", "1", scope="user", scope_id="u-tea")
+        (listed,) = admin_client.get("/v1/api/admin/memories").json()["memories"]
+        one = admin_client.get("/v1/api/admin/memories/" + listed["memory_id"]).json()
+        assert one["scope_label"] == listed["scope_label"] == "ann"
+
+
 class TestAdminScopeScopeIdValidation:
     """Console admin: scope_id requires scope; global scope rejects scope_id."""
 

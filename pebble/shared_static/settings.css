@@ -368,6 +368,15 @@ label.set-row {
   margin: 0;
   padding: 0 18px 12px;
 }
+.set-card > .set-buttons + .set-note + * {
+  border-top: 1px solid var(--hair);
+}
+.set-part-gap {
+  margin-bottom: 16px;
+}
+.set-card + .set-card {
+  margin-top: 16px;
+}
 .set-card > .set-note:empty {
   display: none;
 }
@@ -377,7 +386,7 @@ label.set-row {
   min-width: 2px;
   margin-top: 6px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--moss);
 }
 .set-event + .set-event {
   border-top: 1px solid var(--hair);
@@ -599,6 +608,7 @@ label.set-row {
 }
 .set-seg {
   display: flex;
+  white-space: nowrap;
   padding: 3px;
   border: 1px solid var(--edge);
   border-radius: 11px;

@@ -489,7 +489,7 @@
     }
 
     // Drawn anew by itself, so that what is typed below stays.
-    const state = el("div");
+    const state = el("div", isNew ? "" : "set-part-gap");
     function drawState() {
       const on = toggle("Switched on", "", Boolean(r.enabled));
       on.input.addEventListener("change", () => {

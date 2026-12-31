@@ -282,6 +282,13 @@ def test_the_servers_no_stands_below_and_loses_nothing() -> None:
     assert "No, not this" in run["text"] and run["tool"] == "x" and run["said"] == []
 
 
+def test_an_error_of_the_server_points_at_its_field() -> None:
+    steps = """globalThis.authFetch = async () => ({ ok: false, json: async () => ({ error: "arg_patterns[0]: bad" }) });
+        await press("Save"); out.bad = named("Fits when one of these is found").attrs["aria-invalid"];"""
+    run = _run("safety-steps-rm-root", steps)
+    assert run["bad"] == "true" and "arg_patterns[0]: bad" in run["text"]
+
+
 # ----- one pattern -----
 
 

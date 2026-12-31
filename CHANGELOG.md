@@ -359,6 +359,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The safety check, usage, the activity log and memories are pages of the settings**, for
+  the computer and the phone. Every rule and pattern of the safety check has a page of its
+  own, the lists can be searched, and what takes a protection away asks first. The activity
+  log has plain words for every action, can be narrowed to each of them, and shows all that
+  is known about an entry.
 - **Nodes, server settings and certificates are pages of the settings**, for the computer and
   the phone. Server settings have names instead of keys, can be searched, and show what is
   wrong beside the field. "Voices for everyone" is under Models now.
