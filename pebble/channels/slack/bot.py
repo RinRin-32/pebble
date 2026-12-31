@@ -35,7 +35,7 @@ from slack_bolt.async_app import AsyncApp
 from slack_sdk.web.async_client import AsyncWebClient
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
-from pebble.channels._formatter import chunk_message
+from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message
 from pebble.channels._routing import (
     ChannelRouter,
     get_cycle_entry,
@@ -1247,6 +1247,11 @@ class TurnstoneSlackBot:
                 if raw_preview
                 else ""
             )
+            if item.get("exact"):
+                # What is typed is what gets approved, so never a shortened version.
+                preview = _sanitize_slack_preview(raw_preview, max_length=len(raw_preview) * 6)
+                if len(preview) > _APPROVAL_TEXT_BUDGET // 2:
+                    preview = TOO_LONG_TO_SHOW
 
             line = f"• *{name}*\n```{preview}```" if preview else f"• *{name}*"
             # +1 for the join newline
