@@ -265,6 +265,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.
+- **Other sites can no longer show pebble in a frame** and trick you into
+  clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.
