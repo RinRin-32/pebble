@@ -6,7 +6,10 @@ Nothing is transcribed: a recording is staged as an attachment, which the browse
 sends by itself through the ordinary ``/send`` route, to a model that hears audio.
 Tools, approvals and history work exactly as they do for typed chat.
 
-The model marks the language of its reply with ``[[lang:xx]]`` tags
+The language of each sentence is worked out from its words (``core/language.py``).
+Asking the model to begin its replies with a tag made some of them announce a
+tool call and stop there instead of making it, so it is not asked to mark
+anything; ``[[lang:xx]]`` tags
 (:data:`VOICE_MODE_PROMPT`), which pick the speech voice and are never shown.
 """
 
@@ -18,6 +21,7 @@ import threading
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.language import split_languages
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -36,11 +40,6 @@ VOICE_MODE_PROMPT = """\
 
 The user is talking to you, and your reply is read aloud as you write it.
 
-- Start every reply with a language tag, `[[lang:xx]]`, using the two-letter \
-code of the language you are writing (`en`, `ja`, `fr`, ...). Add another tag \
-wherever the language changes, even for one phrase: \
-`[[lang:en]]The word for cat is [[lang:ja]]ねこ。[[lang:en]]It is a short one.` \
-Tags are hidden from the user; never mention them.
 - Reply in the language the user speaks unless asked otherwise.
 - Talk the way a person does: short sentences, usually one to three of them. \
 Offer more detail instead of giving it all at once.
@@ -91,7 +90,8 @@ class SpeechChunker:
 
     def __init__(self) -> None:
         self._buf = ""
-        self._language = ""
+        self._language = ""  # of the sentence before
+        self._tagged = False  # this reply marks its languages itself
         self._in_code = False
 
     def feed(self, delta: str) -> list[Utterance]:
@@ -124,7 +124,10 @@ class SpeechChunker:
         return out
 
     def reset(self) -> None:
-        self.__init__()  # type: ignore[misc]
+        """Ready for the next reply, which is likely in the same language."""
+        self._buf = ""
+        self._tagged = False
+        self._in_code = False
 
     def _take(self, text: str, out: list[Utterance]) -> str:
         start = 0
@@ -148,10 +151,16 @@ class SpeechChunker:
         parts = _LANG_TAG.split(text)
         for i in range(0, len(parts), 2):
             if i:
-                self._language = parts[i - 1].lower()
+                self._language, self._tagged = parts[i - 1].lower(), True
             body = speakable(parts[i])
-            if _SPEAKABLE.search(body):
+            if not _SPEAKABLE.search(body):
+                continue
+            if self._tagged:
                 out.append(Utterance(self._language, body))
+                continue
+            runs = split_languages(body, self._language)
+            self._language = runs[0][0] or self._language or "en"
+            out += [Utterance(lang or self._language, run.strip()) for lang, run in runs]
 
 
 class VoiceSpeaker:

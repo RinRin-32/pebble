@@ -421,3 +421,10 @@ def test_effort_ladder_honors_responses_api_surface(storage: SQLiteBackend) -> N
     # Responses surface: flat param only — no "on+"/"off" toggle tokens.
     assert ladder["medium"] == "medium"
     assert ladder["none"] == "default"
+
+
+def test_speech_models_are_not_offered(storage: SQLiteBackend) -> None:
+    _seed_model(storage, definition_id="m1", alias="chat", model="qwen")
+    _seed_model(storage, definition_id="m2", alias="voice", model="gpt-4o-mini-tts")
+    body = _get_models(_make_client(storage))
+    assert [m["alias"] for m in body["models"]] == ["chat"]

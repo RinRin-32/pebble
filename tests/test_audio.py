@@ -535,3 +535,20 @@ class TestTranscribeStream:
         )
         assert list(gen) == ["full transcript"]
         client.chat.completions.create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("model", "caps", "chats"),
+    [
+        ("qwen", {}, True),
+        ("omni", {"supports_audio_input": True, "supports_speech_synthesis": True}, True),
+        ("kyutai", {"supports_speech_synthesis": True}, False),
+        ("whisper-large", {}, False),
+        ("gpt-4o-mini-tts", {}, False),
+        ("bge", {"supports_rerank": True}, False),
+    ],
+)
+def test_only_models_that_chat_are_offered_for_chat(
+    model: str, caps: dict[str, bool], chats: bool
+) -> None:
+    assert audio.can_chat(_Cfg(model, caps)) is chats

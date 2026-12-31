@@ -28,18 +28,13 @@ from pebble.core.audio import (
     synthesize,
     synthesize_stream,
 )
+from pebble.core.language import guess_language, split_languages
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
 _MAX_CHOICES = 64
-_SCRIPTS = (
-    ("ja", re.compile(r"[\u3040-\u30ff\uff66-\uff9f]")),
-    ("ko", re.compile(r"[\uac00-\ud7af]")),
-    ("th", re.compile(r"[\u0e00-\u0e7f]")),
-    ("zh", re.compile(r"[\u4e00-\u9fff]")),
-)
 _CATALOGUE_SECONDS = 300.0
 _RETRY_SECONDS = 15.0
 _catalogue: dict[tuple[str, str], tuple[float, tuple[str, ...], tuple[dict[str, Any], ...]]] = {}
@@ -54,11 +49,6 @@ class Engine:
 
     def speaks(self, language: str) -> bool:
         return not self.languages or language in self.languages
-
-
-def guess_language(text: str) -> str:
-    """For text without a ``[[lang:xx]]`` tag."""
-    return next((lang for lang, script in _SCRIPTS if script.search(text)), "en")
 
 
 def _describe(registry: Any, alias: str) -> Engine:
@@ -184,7 +174,7 @@ class Speech:
 
     def stream(self, text: str, language: str = "") -> Iterator[bytes]:
         """24 kHz mono s16le PCM."""
-        language = language or guess_language(text)
+        language = language or guess_language(text) or "en"
         alias, voice = self.choose(language)
         yield from synthesize_stream(
             registry=self._registry, alias=alias, text=text, voice=voice, language=language
@@ -194,9 +184,12 @@ class Speech:
         """One MP3 of *text*, whose language may change at ``[[lang:xx]]`` tags."""
         from pebble.core.voice import split_lang_tags
 
+        runs: list[tuple[str, str]] = []
+        for tagged, part in split_lang_tags(text):
+            runs += [(tagged, part)] if tagged else split_languages(part)
         clips = []
-        for tagged, run in split_lang_tags(text):
-            language = tagged or guess_language(run)
+        for known, run in runs:
+            language = known or "en"
             alias, chosen = self.choose(language)
             clips.append(
                 synthesize(

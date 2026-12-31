@@ -588,7 +588,8 @@ export function openVoiceMode(opts) {
       say();
     } else if (msg.type === "approval") {
       approval = msg.pending;
-      if (approval) {
+      if (!approval) view.caption.textContent = "";
+      else {
         view.caption.textContent = msg.tools.length
           ? "Wants to use " + msg.tools.join(", ")
           : "";

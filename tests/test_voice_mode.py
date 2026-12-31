@@ -33,6 +33,7 @@ from pebble.core.model_registry import ModelConfig, ModelRegistry
 from pebble.core.session_ui_base import _ListenerQueue
 from pebble.core.storage import get_storage
 from pebble.core.voice import (
+    VOICE_MODE_PROMPT,
     SpeechChunker,
     Utterance,
     VoiceSpeaker,
@@ -95,6 +96,32 @@ def test_long_unpunctuated_text_is_spoken_in_pieces() -> None:
 )
 def test_speakable(markdown: str, spoken: str) -> None:
     assert speakable(markdown) == spoken
+
+
+def test_language_comes_from_the_words_and_carries_over() -> None:
+    chunker = SpeechChunker()
+
+    def reply(text: str) -> list[tuple[str, str]]:
+        said = [(u.language, u.text) for u in chunker.feed(text) + chunker.flush()]
+        chunker.reset()
+        return said
+
+    assert reply("Paris.") == [("en", "Paris.")]
+    assert reply("La capitale est Paris. Paris.") == [
+        ("fr", "La capitale est Paris."),
+        ("fr", "Paris."),
+    ]
+    assert reply("富士山です。富士山。") == [("ja", "富士山です。"), ("ja", "富士山。")]
+    assert reply("富士山。") == [("ja", "富士山。")]
+    assert reply("The word for cat is ねこ.") == [("en", "The word for cat is"), ("ja", "ねこ")]
+    # A reply that marks its languages is believed, and only that reply.
+    assert reply("[[lang:de]]The end.") == [("de", "The end.")]
+    assert reply("It is the end.") == [("en", "It is the end.")]
+
+
+def test_voice_prompt_does_not_ask_for_words_before_a_tool_call() -> None:
+    # A required opening made MiniCPM-o announce searches instead of running them.
+    assert "[[lang" not in VOICE_MODE_PROMPT
 
 
 def test_split_lang_tags() -> None:

@@ -1244,12 +1244,14 @@ async def list_skills_summary(request: Request) -> JSONResponse:
 
 
 async def list_available_models(request: Request) -> JSONResponse:
-    """GET /v1/api/models — list available model aliases."""
+    """GET /v1/api/models — list the model aliases one can chat with."""
     registry = getattr(request.app.state, "registry", None)
     if registry is None:
         return JSONResponse({"models": []})
+    from pebble.core.audio import chat_aliases
+
     models = []
-    for alias in registry.list_aliases():
+    for alias in chat_aliases(registry):
         cfg = registry.get_config(alias)
         models.append(
             {
