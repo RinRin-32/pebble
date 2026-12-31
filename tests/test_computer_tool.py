@@ -842,7 +842,10 @@ def test_the_card_hints_at_touch_id(session: Any, storage: Any) -> None:
     rows = [r for r in item["preview"].split("\n") if r[4:5].isdigit()][1:]
     assert ["Touch ID" in r for r in rows] == [False, True, True, *[True] * 7, False]
     assert item["preview"].endswith("The Mac judges each step itself, and may ask for Touch ID.")
-    assert not any("level" in step.params for step in item["steps"])  # the Mac decides
+    # Pebble's own word on labels goes along; what a key does, the Mac knows.
+    levels = [step.params["level"] for step in item["steps"]]
+    assert levels == ["routine", "sensitive", *["routine"] * 9]
+    assert item["steps"][1].params["reason"] and "reason" not in item["steps"][0].params
     session._exec_steps(item)
     assert {k["timeout"] for k in session._device_client.kwargs[1:]} == {120}
 
@@ -1019,6 +1022,7 @@ def test_a_target_is_found_again_under_another_ref() -> None:
         "button": "left",
         "count": 1,
         "screenshot": False,
+        "level": "routine",
     }
 
 
@@ -1271,6 +1275,15 @@ def test_what_the_mac_says_decides_what_may_run(
         item = _judged(session, args, **mac)
         assert (item.get("routine"), item.get("on_its_own")) == (routine, own)
         assert item["mac_guards"] and "auto" not in item["params"]
+
+
+def test_an_answer_without_a_word_on_the_setting_is_a_no(session: Any) -> None:
+    session._devices()
+    devices = session._device_client
+    devices.touch, devices.judged = True, {"level": "routine"}
+    _look(session)
+    item = session._prepare_computer("c", CLICK)
+    assert item["human_only"] and not item["routine"] and not item["on_its_own"]
 
 
 def test_without_touch_id_everything_is_asked(session: Any) -> None:

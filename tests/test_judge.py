@@ -1198,6 +1198,13 @@ class TestBatchAutoApproved:
         assert self._session(SimpleNamespace(auto_approve=True))._batch_auto_approved()
         armed = SimpleNamespace(auto_approve=False, _full_access_armed=lambda: True)
         assert self._session(armed)._batch_auto_approved()
+        # Steps on the owner's Mac are not among what these clear.
+        step: dict[str, Any] = {"every_time": True}
+        blanket = self._session(SimpleNamespace(auto_approve=True))
+        assert blanket._batch_auto_approved([{}])
+        assert not blanket._batch_auto_approved([{}, step])
+        assert not self._session(armed)._batch_auto_approved([step])
+        assert self._session(armed)._batch_auto_approved([{**step, "mac_guards": True}])
 
     def test_unknown_or_failing_ui_is_not(self) -> None:
         from types import SimpleNamespace

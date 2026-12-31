@@ -8891,13 +8891,19 @@ class ChatSession:
             remaining -= len(old) + len(new)
         return projected
 
-    def _batch_auto_approved(self) -> bool:
+    def _batch_auto_approved(self, items: list[dict[str, Any]] | None = None) -> bool:
         """Whether the approval gate will clear this batch without asking —
         blanket ``auto_approve`` or full access armed — so an LLM verdict
         cannot change the outcome.  Duck-typed: UIs without the attributes
-        (CLI, test doubles) read as not auto-approved."""
-        if getattr(self.ui, "auto_approve", False) is True:
+        (CLI, test doubles) read as not auto-approved.
+
+        Neither clears an ``every_time`` call, except full access a step on a
+        Mac that guards itself."""
+        every_time = [it for it in items or () if it.get("every_time")]
+        if getattr(self.ui, "auto_approve", False) is True and not every_time:
             return True
+        if not all(it.get("mac_guards") for it in every_time):
+            return False
         armed = getattr(self.ui, "_full_access_armed", None)
         try:
             return bool(armed()) if callable(armed) else False
@@ -9307,7 +9313,7 @@ class ChatSession:
 
         convo = conversation if conversation is not None else self.messages
         cfg = self._judge_cfg
-        llm = not self._batch_auto_approved() or bool(cfg and cfg.llm_when_auto_approved)
+        llm = not self._batch_auto_approved(items) or bool(cfg and cfg.llm_when_auto_approved)
 
         # Auto mode: judged against what the person said in the chat itself,
         # also inside a sub-agent, whose task the model wrote.

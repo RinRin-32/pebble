@@ -287,6 +287,8 @@ def plan_steps(raw: Any, view: dict[str, Any], *, vision: bool) -> list[Step]:
         except ValueError as e:
             raise ValueError(f"step {n}: {e}") from None
         step.params.update(_place(view), n=n, of=len(raw), screenshot=vision)
+        if action in ACT_ACTIONS:
+            step.params.update(judge(step, view))
         steps.append(step)
     if approval_text.too_long("\n".join(s.text for s in steps)):
         raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
@@ -333,6 +335,8 @@ def resolve(action: str, step: dict[str, Any], view: dict[str, Any] | None) -> d
     if now["dialogs"] != step.get("dialogs"):
         raise ValueError("a dialog opened or closed")
     keep = (
+        "level",  # by pebble's rules; the Mac judges as well, and the stricter side wins
+        "reason",
         "screenshot",
         "button",
         "count",
