@@ -6,7 +6,10 @@ usage events, and audit events.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
@@ -111,6 +114,22 @@ class TestRoleCRUD:
         db.assign_role("u1", "r2")
         db.assign_role("u2", "r1")
         assert db.role_names_by_user() == {"u1": ["Editors", "Writers"], "u2": ["Writers"]}
+
+    def test_the_list_of_users_has_their_roles(self, db):
+        from pebble.console.server import admin_list_users
+        from pebble.core.auth import AuthResult
+
+        db.create_role("r1", "b", "Writers", "write", builtin=False, org_id="")
+        for user in ("u1", "u2"):
+            db.create_user(user, user, user, "$2b$hash")
+        db.assign_role("u1", "r1")
+        auth = AuthResult("u1", frozenset({"approve"}), "jwt", frozenset({"admin.users"}))
+        request = SimpleNamespace(
+            state=SimpleNamespace(auth_result=auth),
+            app=SimpleNamespace(state=SimpleNamespace(auth_storage=db)),
+        )
+        answer = json.loads(asyncio.run(admin_list_users(request)).body)
+        assert {u["user_id"]: u["roles"] for u in answer["users"]} == {"u1": ["Writers"], "u2": []}
 
     def test_a_taken_chat_account_names_its_person(self, db):
         from pebble.console.server import _linked_to

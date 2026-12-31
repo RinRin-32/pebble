@@ -101,10 +101,11 @@ def _frame(steps: str, *, phone: bool = False, address: str = "") -> Any:
           go(n) {{ nextPop.push(n); }}, back() {{ nextPop.push(-1); }},
         }};
         {frame}
-        const known = ["general", "voice"];
+        const known = ["general", "voice", "users", "user-ben", "tokens-ben"];
         const f = Object.create(SettingsFrame.prototype);
         Object.assign(f, {{ phone: {{ matches: {json.dumps(phone)} }}, depth: 0, after: null,
-          page: null }});
+          page: null, content: {{ find: (id) => ({{ parent: {{ "user-ben": "users",
+            "tokens-ben": "tokens" }}[id] }}) }} }});
         f.show = (id, depth) => {{
           f.page = known.includes(id) ? id : id || !f.phone.matches ? "general" : "";
           f.depth = depth;
@@ -136,6 +137,51 @@ def test_desktop_one_step_back_leaves_it() -> None:
     ]
 
 
+def test_desktop_one_step_back_from_a_person_is_the_list() -> None:
+    out = _frame(
+        "f.open('users'); f.open('user-ben'); out.push(seen());"
+        "history.back(); settle(); out.push(seen()); history.back(); settle(); out.push(seen());"
+    )
+    assert out == [["user-ben", "#settings/user-ben", 2], ["users", "#settings/users", 1]] + [
+        [None, "", 0]
+    ]
+
+
+@pytest.mark.parametrize("phone", [False, True])
+def test_the_way_up_from_a_person_takes_that_step_back(phone: bool) -> None:
+    """Else each visit would leave one more step behind."""
+    steps = "f.open('users'); f.open('user-ben'); f.open('users'); settle(); out.push(seen());"
+    out = _frame(steps, phone=phone)
+    assert out == [["users", "#settings/users", 1]]
+
+
+def test_from_one_page_of_a_person_to_another_and_back() -> None:
+    out = _frame(
+        "f.open('users'); f.open('user-ben'); f.open('tokens-ben'); out.push(seen());"
+        "history.back(); settle(); out.push(seen()); f.leave(); settle(); out.push(seen());"
+    )
+    assert out == [["tokens-ben", "#settings/tokens-ben", 3]] + [
+        ["user-ben", "#settings/user-ben", 2],
+        [None, "", 0],
+    ]
+
+
+def test_closing_a_person_opened_by_the_address_clears_it() -> None:
+    out = _frame(
+        "f.openFromAddress(); f.open('user-ben'); f.leave(); settle(); out.push(seen());",
+        address="#settings/users",
+    )
+    assert out == [[None, "", 0]]
+
+
+def test_the_way_up_still_works_after_a_reload() -> None:
+    out = _frame(
+        "f.open('users'); f.open('user-ben'); f.page = null; f.openFromAddress();"
+        "f.open('users'); settle(); out.push(seen());"
+    )
+    assert out == [["users", "#settings/users", 1]]
+
+
 def test_phone_goes_from_a_page_to_the_list_and_out() -> None:
     out = _frame(
         "f.open(); f.open('voice'); out.push(seen()); f.toList(); settle(); out.push(seen());"
@@ -163,7 +209,7 @@ def test_an_address_opens_its_page_and_closing_clears_it() -> None:
     assert out == [True, ["voice", "#settings/voice", 0], [None, "", 0]]
 
 
-@pytest.mark.parametrize("address", ["#settings/users", "#settings/nonsense"])
+@pytest.mark.parametrize("address", ["#settings/roles", "#settings/nonsense"])
 def test_an_address_one_may_not_open_shows_general(address: str) -> None:
     out = _frame("f.openFromAddress(); out.push(seen());", address=address)
     assert out == [["general", "#settings/general", 0]]

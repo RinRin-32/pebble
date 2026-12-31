@@ -79,14 +79,22 @@ export class SettingsFrame {
     });
   }
 
-  /** Open at a page; without one a phone shows the list. */
+  /** Open at a page; without one a phone shows the list.  Going back from the
+      page of one person or role leads to where it was opened. */
   open(id = "") {
     if (this.after) return;
-    const inPlace = this.page !== null && !this.phone.matches;
+    const from = this.page;
+    if (from !== null && id && history.state.from === id) {
+      history.back();
+      return;
+    }
+    const page = this.content.find(id);
+    const inPlace =
+      from !== null && !this.phone.matches && !(page && page.parent);
     const depth = inPlace ? this.depth : this.depth + 1;
     this.show(id, depth);
     history[inPlace ? "replaceState" : "pushState"](
-      { view: "settings", page: this.page, depth },
+      { view: "settings", page: this.page, depth, from: inPlace ? null : from },
       "",
       this.address(),
     );
@@ -100,7 +108,7 @@ export class SettingsFrame {
     const depth = old && old.view === "settings" ? old.depth : 0;
     this.show(m[1] || "", depth);
     history.replaceState(
-      { view: "settings", page: this.page, depth },
+      { view: "settings", page: this.page, depth, from: depth ? old.from : null },
       "",
       this.address(),
     );
@@ -117,12 +125,16 @@ export class SettingsFrame {
       history.go(-steps);
       return;
     }
+    this.clearAddress();
+    if (then) then();
+  }
+
+  clearAddress() {
     history.replaceState(
       { view: "home" },
       "",
       location.pathname + location.search,
     );
-    if (then) then();
   }
 
   /** The browser went back or forward.  True: it was about the settings. */
@@ -130,6 +142,8 @@ export class SettingsFrame {
     const after = this.after;
     if (after) {
       this.after = null;
+      // The settings were opened by their address, so that is still there.
+      if (state && state.view === "settings") this.clearAddress();
       after();
       return true;
     }
