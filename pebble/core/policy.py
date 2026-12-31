@@ -94,11 +94,14 @@ def evaluate_tool_policy(
     storage: StorageBackend,
     tool_name: str,
     org_id: str = "",
+    *,
+    other_name: str = "",
 ) -> str | None:
     """Check tool policies for *tool_name*.
 
     Policies are evaluated in priority order (highest first).  The first
-    matching policy wins.
+    matching policy wins.  With *other_name*, a policy matches if it fits
+    either name.
 
     Returns ``"allow"``, ``"deny"``, or ``"ask"`` if a policy matches,
     or ``None`` if no policy matches (caller should fall through to the
@@ -112,7 +115,7 @@ def evaluate_tool_policy(
         if not policy.get("enabled", True):
             continue
         pattern = policy.get("tool_pattern", "")
-        if fnmatch.fnmatch(tool_name, pattern):
+        if any(fnmatch.fnmatch(name, pattern) for name in (tool_name, other_name) if name):
             action: str = policy.get("action", "ask")
             if action in ("allow", "deny", "ask"):
                 return action
