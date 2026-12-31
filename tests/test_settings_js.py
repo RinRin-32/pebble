@@ -53,7 +53,7 @@ def _pages(rights: str, steps: str, before: str = "") -> Any:
     )
 
 
-_OWN = ["general", "voice", "approvals", "devices", "github", "account"]
+_OWN = ["general", "voice", "approvals", "devices", "browser-logins", "github", "account"]
 
 
 @pytest.mark.parametrize("rights", ["", "read", "read,write,approve"])
@@ -386,3 +386,43 @@ def test_auth_forgets_the_rights_and_tells_the_menu() -> None:
     assert login.index("pebble:signed-out") < login.index("_storePermissions(null);")
     store = auth[auth.index("function _storePermissions(") :]
     assert 'new Event("pebble:rights")' in store[: store.index("\n}\n")]
+
+
+@pytest.mark.parametrize("rights", ["read,write", "read"])
+def test_browser_logins_page(rights: str) -> None:
+    logins = (_ROOT / "console/static/browser_logins.js").read_text("utf-8")
+    first, sent, then = _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        globalThis.sessionStorage = {{ getItem: () => {json.dumps(rights)} }};
+        const sent = [];
+        const sites = ["a.example", "b.example"].map((site) => ({{ site, saved: 1 }}));
+        globalThis.authFetch = async (_, o) => {{
+          if (o.body) sent.push(JSON.parse(o.body));
+          const left = o.body ? sites.slice(1) : sites;
+          return {{ ok: true, json: async () => ({{ on: true, sites: left }}) }};
+        }};
+        {_menu()}
+        window.TS_ADMIN = {{ meta: _adminTabMeta }};
+        {_PAGES.read_text("utf-8")}
+        {logins}
+        const wait = () => new Promise((done) => setTimeout(done, 5));
+        (async () => {{
+          const root = new El("div");
+          TS_SETTINGS.find("browser-logins").render(root);
+          await wait();
+          const first = root.text();
+          const forget = root.all().find((e) => e.attrs["aria-label"] === "Forget: a.example");
+          if (forget) forget.on.click();
+          await wait();
+          console.log(JSON.stringify([first, sent, root.text()]));
+        }})();
+        """
+    )
+    assert "a.example" in first and "b.example" in first
+    if "write" in rights:
+        assert "Switch off and forget all" in first
+        assert sent == [{"action": "forget", "site": "a.example"}] and "a.example" not in then
+    else:
+        assert "may only read" in first and "Forget" not in first and not sent

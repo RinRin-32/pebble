@@ -15,12 +15,13 @@ RUN apt-get update \
     && echo "$h  /usr/local/bin/agent-browser" | sha256sum -c - \
     && chmod 755 /usr/local/bin/agent-browser \
     && apt-get purge -y curl && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir "starlette>=1.3.1" "uvicorn>=0.34" "websockets>=15" \
-    && useradd --create-home browser
+    && pip install --no-cache-dir "starlette>=1.3.1" "uvicorn>=0.34" "websockets>=15" "cryptography>=44" \
+    && useradd --create-home browser \
+    && install -d -o browser -g browser -m 700 /logins
 
 COPY --chmod=755 chromium-sandboxed /usr/local/bin/chromium-sandboxed
 WORKDIR /srv
-COPY server.py gateway.py policy.json ./
+COPY server.py browser_logins.py gateway.py policy.json ./
 USER browser
 ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/chromium-sandboxed \
     AGENT_BROWSER_ACTION_POLICY=/srv/policy.json \

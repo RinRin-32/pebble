@@ -222,7 +222,8 @@
 .live-window[data-form="small"] .live-view {
   flex-direction: row;
 }
-.live-window[data-form="small"] :is(.live-bar, .browser-button, .browser-title) {
+.live-window[data-form="small"]
+  :is(.live-bar, .browser-button, .browser-title, .browser-offer) {
   display: none;
 }
 .live-window[data-form="small"] :is(.browser-view, .computer-view) {
@@ -242,7 +243,8 @@
   background: none;
   border: 0;
 }
-.live-window[data-form="small"] .browser-note {
+/* Why there is no picture is worth the room. */
+.live-window[data-form="small"] .browser-view:not([data-blank="true"]) .browser-note {
   display: none;
 }
 .live-window[data-form="small"] .computer-step {

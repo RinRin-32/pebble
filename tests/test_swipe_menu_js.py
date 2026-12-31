@@ -115,6 +115,7 @@ down(button); go(button, 103); up(button); press(); eq(pressed, 2, "also one tha
             """
 down(text); go(text, 120); go(text, 390); fire("touchcancel", text); eq([open, following()], [false, false], "taken away: as before");
 down(text); go(text, 120); go(text, 390); fire("touchstart", text, null, { touches: [{ clientX: 1, clientY: 1 }, { clientX: 2, clientY: 2 }] }); eq([open, following()], [false, false], "a second finger as well");
+down(text); go(text, 120); go(text, 390); wide = true; up(text); eq([open, following(), set.at(-1)], [false, false, false], "turned to a wide screen: as before"); wide = false;
 down(text); go(text, 120); text.remove(); go(text, 390); up(text); eq(open, true, "a message drawn anew does not leave it half open"); page.append(text); open = false;
 calm = true; down(text); go(text, 120); go(text, 390); ok(!following(), "reduce motion: nothing moves"); up(text); eq(open, true, "it just opens"); calm = false; open = false; set = [];
 const edge = () => { down(text, 5); go(text, 20); go(text, 300); up(text); const did = open; open = false; return did; };

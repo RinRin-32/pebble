@@ -79,6 +79,7 @@ volumes:
   caddy-config:
   searxng-cache:
   voice-tts-cache:
+  browser-logins:
 
 # -- Shared values (scalar anchors) -------------------------------------------
 # Defined once here, referenced (*alias) by every service so the dev defaults
@@ -217,6 +218,8 @@ services:
       PEBBLE_DB_BACKEND: *db-backend
       PEBBLE_DB_URL: *db-url
       PEBBLE_CONSOLE_URL: http://console:8090
+      # For the Browser logins tab, see node-1.
+      PEBBLE_BROWSER_URL: ${PEBBLE_BROWSER_URL:-}
       # Hostnames this console answers to for the MCP mount.  The SDK's
       # DNS-rebinding check trusts only localhost otherwise, so a remote
       # client reaching a real name gets a bare 421.
@@ -404,6 +407,9 @@ services:
       BROWSER_PROXY: http://browser-gateway:3128
       PEBBLE_BROWSER_TOKEN: *browser-token
       BROWSER_MAX_SESSIONS: "${BROWSER_MAX_SESSIONS:-1}"
+    volumes:
+      # Saved logins, encrypted.  No other service may mount this.
+      - browser-logins:/logins
     networks:
       - browser-net
     healthcheck: &browser-health
