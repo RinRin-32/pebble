@@ -63,6 +63,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   also while a card waits, and set what your new chats start with under
   Approvals. In Auto the judge does not see web pages or files, so their text
   cannot talk it into a yes. Migration 087. See `docs/auto-approve.md`.
+- **Less asking on your Mac.** With a Mac app that has Touch ID, sensitive steps are
+  asked there and no longer in the chat. Harmless ones run by themselves in apps you
+  let work on their own, a small part of them in chats on Auto, and all of them
+  with full access. In Auto, new events and reminders are added without asking.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked
