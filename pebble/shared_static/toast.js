@@ -32,7 +32,7 @@ function _displayToast(el, message, type) {
   if (type === "error") el.classList.add("toast-error");
   // A document-modal <dialog> owns the top layer, which stacks above every
   // z-index — a toast fired while one is open (e.g. "Token copied" over the
-  // token-created dialog) would render underneath. Promote to a manual
+  // settings page) would render underneath. Promote to a manual
   // popover ONLY for that case: popovers join the top layer above the open
   // dialog, while the everyday path keeps the fade transition (a persistent
   // popover attribute would impose UA display:none and kill it).

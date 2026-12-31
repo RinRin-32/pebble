@@ -1359,7 +1359,7 @@ class ClusterCollector:
         """Fan out a ``models_changed`` notice to all SSE listeners.
 
         Browsers re-fetch :http:get:`/v1/api/models` on receipt so the
-        coordinator-composer model dropdown + the admin Models tab
+        coordinator-composer model dropdown + the settings, Models,
         reflect alias / underlying-model edits without a manual reload.
         Body is intentionally empty — listeners refetch authoritative
         state rather than diffing the event payload.

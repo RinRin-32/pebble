@@ -40,13 +40,13 @@ users to the admin Settings API.
 
 The global `model.temperature`, `model.max_tokens`, and `model.reasoning_effort`
 settings serve as cluster-wide defaults. Individual models can override these
-via per-model settings in the `model_definitions` table (admin Models tab).
+via per-model settings in the `model_definitions` table (settings, **Models**).
 
 Resolution order for sampling parameters:
 
 | Priority | Source |
 |----------|--------|
-| 1 (highest) | Per-model override (set in Models tab) |
+| 1 (highest) | Per-model override (settings, Models) |
 | 2 | Global default (set in Settings tab) |
 | 3 | Registry default (code) |
 
@@ -57,23 +57,23 @@ from the new model's overrides or global defaults.
 ### Responses output controls (per-model)
 
 Models whose capability table declares Responses output controls expose two
-additional fields in the Models create/edit shelf:
+additional fields on the page of a model, under **How it answers**:
 
 | Field | Stored capability | Values | Effect |
 |-------|-------------------|--------|--------|
-| Output verbosity | `verbosity` | `low`, `medium`, `high` | Controls answer length independently of reasoning effort. |
-| Reasoning mode | `reasoning_mode` | `standard`, `pro` | Selects standard or higher-compute Pro execution without changing the model ID. |
+| Length of answers | `verbosity` | `low`, `medium`, `high` | Controls answer length independently of reasoning effort. |
+| Pro mode | `reasoning_mode` | `standard`, `pro` | Selects standard or higher-compute Pro execution without changing the model ID. |
 
 An empty selection means provider default and omits the capability key. Known
 GPT-5.6 models inherit support from the built-in table without persisting
 redundant support flags. An OpenAI-compatible model pinned to the Responses API
-can opt in with the `supports_verbosity` and `supports_pro_mode` capability
-tiles. Chat Completions and non-Responses providers do not surface or submit
+can opt in with the `supports_verbosity` and `supports_pro_mode` switches
+under **What it can do**. Chat Completions and non-Responses providers do not surface or submit
 these controls.
 
 **Removed settings:** `model.name` and `model.context_window` have been removed
 from ConfigStore. Model names and context windows are now configured per-model
-in the Models tab. A startup warning is logged if these keys appear in
+in the settings, **Models**. A startup warning is logged if these keys appear in
 `config.toml`.
 
 ### Reasoning persistence (per-model)
@@ -86,7 +86,8 @@ reasoning text round-trips per model:
 | `surface_persisted_reasoning` | `True` | Surface stored reasoning text on `/history` payloads so a page reload re-renders the reasoning bubble. **Storage of reasoning bytes is independent of this flag** — they ride in `provider_data` regardless. |
 | `replay_reasoning_to_model` | `False` | Send stored reasoning blocks back to the provider on subsequent turns. Capability-gated: only takes effect when the model's `ModelCapabilities.supports_reasoning_replay` is also `True`. Set on canonical OpenAI gpt-5*/o-series and Anthropic Claude entries; unknown / local-server models default to `False` so an operator who flips the flag on a model whose API doesn't understand reasoning replay silently no-ops rather than 400-ing. |
 
-Edit both via the admin Models tab. See the architecture doc for the
+Edit both on the page of a model (settings, **Models**): **Show old thoughts** and
+**Give old thoughts back to it**. See the architecture doc for the
 provider-side mechanics (Anthropic `thinking`, OpenAI Responses
 `reasoning` + `include=["reasoning.encrypted_content"]`, synthetic
 `reasoning_text` for Chat Completions / vLLM / llama.cpp / Gemini-compat).

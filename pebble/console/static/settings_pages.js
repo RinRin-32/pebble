@@ -433,6 +433,7 @@
       lead: "Which models there are, and what each is used for.",
       icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
       tabs: { models: "Models" },
+      load: "loadModels",
     },
     {
       id: "activity",
@@ -591,11 +592,12 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|tokens|chat-apps)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|tokens|chat-apps|model)-([\w-]+)$/.exec(id);
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
           role: ["roles", window.rolePage],
+          model: ["models", window.modelPage],
           tokens: ["tokens", window.tokensPage],
           "chat-apps": ["channels", window.chatAppsPage],
         }[one[1]];

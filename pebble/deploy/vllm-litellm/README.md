@@ -153,8 +153,8 @@ default = "qwen"
 ```
 
 `default = "qwen"` for reasoning; pick Gemma as the workstream model (or the
-**STT** role under Models → Roles) for vision/voice; select the reranker under
-**Models → Roles → Reranker**.
+**STT** role in the settings, Models) for vision/voice; select the reranker under
+**Models → Sorting search results**.
 
 ## Tuning notes
 
