@@ -495,7 +495,7 @@ def test_a_deleted_model_still_on_the_nodes_is_called_that() -> None:
     out = _run("models", 'out.default = options("Default model");', _model("big"), gone)
     assert "old|Deleted, but still on the nodes until you send" in out["text"]
     assert "The nodes do not have your changes yet" in out["text"]
-    assert out["default"] == ["big"]
+    assert out["default"] == ["", "big"]
 
 
 def test_an_empty_choice_names_the_default_model() -> None:
