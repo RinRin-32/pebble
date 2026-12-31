@@ -822,73 +822,6 @@
                 <div class="dashboard-empty">Loading…</div>
               </div>
             </div>
-
-            <!-- Node Metadata Tab -->
-            <div
-              id="admin-node-metadata"
-              class="admin-panel"
-              style="display: none"
-            >
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0"
-                  >NODE METADATA</span
-                >
-              </div>
-              <div
-                id="admin-node-metadata-content"
-                role="list"
-                aria-label="Node metadata"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
-
-            <!-- Settings Tab -->
-            <div id="admin-settings" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">SETTINGS</span>
-                <a
-                  href="/docs#/System:%20Settings"
-                  target="_blank"
-                  rel="noopener"
-                  class="settings-docs-link"
-                  title="Settings API reference"
-                  >docs</a
-                >
-              </div>
-              <div id="admin-settings-content">
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
-
-            <!-- TLS Tab -->
-            <div id="admin-tls" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0"
-                  >TLS / CERTIFICATES</span
-                >
-              </div>
-              <div id="tls-ca-status"></div>
-              <div
-                class="admin-colheaders admin-colheaders-tls"
-                aria-hidden="true"
-              >
-                <span class="admin-col">DOMAIN</span>
-                <span class="admin-col">SANS</span>
-                <span class="admin-col">ISSUED</span>
-                <span class="admin-col">EXPIRES</span>
-                <span class="admin-col admin-col-actions">ACTIONS</span>
-              </div>
-              <div
-                id="tls-cert-list"
-                role="list"
-                aria-label="TLS certificates"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
           </div>
           <!-- /admin-content -->
 
@@ -2061,6 +1994,8 @@
     <script src="/static/persona_settings.js"></script>
     <script src="/static/job_settings.js"></script>
     <script src="/static/knowledge_settings.js"></script>
+    <script src="/static/server_settings.js"></script>
+    <script src="/static/node_settings.js"></script>
     <script src="/static/mcp_settings.js"></script>
     <script src="/static/app.js"></script>
     <!-- L-shell (ES module) — deferred, so it runs after the classic scripts

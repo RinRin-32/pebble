@@ -383,6 +383,9 @@
       card(
         ...(models.length ? [defaultRow(models, chosen)] : []),
         ...(changed ? [] : [nodesRow()]),
+        link("Voices for everyone", "Used by people who choose none.", () =>
+          settings().open("everyones-voices"),
+        ),
       ),
       ...parts,
     );

@@ -1561,18 +1561,26 @@ def authenticate_websocket(websocket: Any, *, audience: str, cookie_name: str) -
     return True
 
 
-def cookie_user_id(request: Request, *, audience: str, cookie_name: str) -> str:
-    """Who the request's login cookie belongs to, or "".
+def login_user_ids(request: Request, *, audience: str, cookie_name: str) -> set[str]:
+    """Who the request's logins belong to: the ``Authorization`` header's and the cookie's.
 
     For the public auth paths, where the middleware looks at no login.
     """
-    result = _authenticate_token(
-        _extract_cookie(request.headers.get("cookie"), cookie_name) or "",
-        jwt_secret=getattr(request.app.state, "jwt_secret", ""),
-        jwt_audience=audience,
-        storage=getattr(request.app.state, "auth_storage", None),
+    tokens = (
+        _extract_bearer(request.headers.get("authorization")),
+        _extract_cookie(request.headers.get("cookie"), cookie_name),
     )
-    return result.user_id if result else ""
+    results = [
+        _authenticate_token(
+            token,
+            jwt_secret=getattr(request.app.state, "jwt_secret", ""),
+            jwt_audience=audience,
+            storage=getattr(request.app.state, "auth_storage", None),
+        )
+        for token in tokens
+        if token
+    ]
+    return {result.user_id for result in results if result and result.user_id}
 
 
 # ---------------------------------------------------------------------------
