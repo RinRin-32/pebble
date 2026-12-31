@@ -333,9 +333,13 @@ PLAIN = [
     f"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id={'01234567ab' * 4}",
     f"https://www.semanticscholar.org/paper/Attention-Is-All-You-Need/{'01234567ab' * 4}",
     f"https://files.pythonhosted.org/packages/ab/12/{'01234567ab' * 6}/x-1.0-py3-none-any.whl",
+    "https://news.yahoo.co.jp/articles/0123456789abcdef0123456789abcdef01234567",
+    "https://news.yahoo.co.jp/articles/0123456789abcdef0123456789abcdef01234567/comments?page=2",
     "https://docs.example/api/AbstractSingletonProxyFactoryBeanConfiguration.html",
 ]
 ODD = [
+    "https://news.yahoo.co.jp/search?p=0123456789abcdef0123456789abcdef01234567",
+    "https://a.example/articles/0123456789abcdef0123456789abcdef01234567",
     "https://a.example/?q=" + "word+" * 25,
     "https://a.example/" + "a/" * 200,
     "https://a.example/#" + "word-" * 25,
