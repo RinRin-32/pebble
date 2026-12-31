@@ -45,6 +45,8 @@ log = get_logger(__name__)
 
 MAX_DEVICES = 5  # per user
 MAX_WAITING = 8  # requests queued for one device
+# Looks that show what is the owner's own.  Written to the audit log.
+_READS = ("observe", "calendar_list", "calendar_events", "reminder_lists", "reminder_items")
 MAX_FRAME = 8 * 1024 * 1024  # a screenshot with its elements
 MAX_TIMEOUT_MS = 180_000
 HELLO_SECONDS = 10.0
@@ -143,9 +145,10 @@ class Device:
         never sent, and the device gets only the time that is left.
         """
         if self._waiting >= MAX_WAITING:
-            raise DeviceError("busy", "too many requests are waiting for this device")
+            raise DeviceError("busy", "too many requests are waiting for this device", undone=True)
         if request_id in self._open:
             raise DeviceError("failed", "this request is already running")
+        sent = False
         loop = asyncio.get_running_loop()
         answer: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._open[request_id] = (session["id"], answer)
@@ -165,6 +168,7 @@ class Device:
                     self._fail(answer, "busy", "")
                 if not answer.done():
                     self.last_active = time.time()
+                    sent = True
                     try:
                         await self.send(
                             {
@@ -186,6 +190,9 @@ class Device:
                 return self._data(answer.result())
             finally:
                 self._turn.release()
+        except DeviceError as e:
+            e.undone = not sent
+            raise
         finally:
             self._waiting -= 1
             self._open.pop(request_id, None)
@@ -478,7 +485,7 @@ async def for_node(request: Request) -> Response:
     if not isinstance(timeout_ms, int) or not 0 < timeout_ms <= MAX_TIMEOUT_MS:
         return JSONResponse({"error": "bad timeout_ms"}, 400)
     if target is None:
-        return _refused(DeviceError("disconnected", "the device is not connected"))
+        return _refused(DeviceError("disconnected", "the device is not connected", undone=True))
     if not target.enabled:
         return _refused(DeviceError("off", ""))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
@@ -487,8 +494,8 @@ async def for_node(request: Request) -> Response:
     ):
         return _refused(DeviceError("not_approved"))
     if (ws_id, request_id) in devices.given_up:
-        return _refused(DeviceError("cancelled", "the chat was stopped"))
-    if action == "observe":
+        return _refused(DeviceError("cancelled", "the chat was stopped", undone=True))
+    if action in _READS:
         await asyncio.to_thread(
             record_audit,
             request.app.state.auth_storage,
@@ -496,7 +503,8 @@ async def for_node(request: Request) -> Response:
             "device.look",
             "workstream",
             ws_id,
-            {"device": target.name, "device_id": target.id, "app": _clean(params.get("app"))},
+            {"device": target.name, "device_id": target.id, "action": action}
+            | ({"app": _clean(params.get("app"))} if action == "observe" else {}),
         )
     try:
         data = await target.request(
@@ -537,4 +545,5 @@ def _take_grant(
 
 
 def _refused(error: DeviceError) -> JSONResponse:
-    return JSONResponse({"ok": False, "error": {"code": error.code, "message": error.detail}})
+    said = {"code": error.code, "message": error.detail, "undone": error.undone}
+    return JSONResponse({"ok": False, "error": said})

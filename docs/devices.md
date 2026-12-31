@@ -47,8 +47,8 @@ What this does not cover: somebody with the JWT secret can log in as any user an
 approve in their name, and somebody who controls a node can do the same. The
 grant only stops somebody who has just a service token. Looking needs no grant,
 so with a service token one can also see the windows of apps the owner allowed,
-and shared calendars and reminders. Looking at a window is in the audit log too
-(`device.look`). The rules of the app on the device hold in every case.
+and shared calendars and reminders. Looking at a window, a calendar or reminders is in
+the audit log too (`device.look`). The rules of the app on the device hold in every case.
 
 A request has a time limit that includes waiting for its turn. When it runs out
 or the chat is stopped, a request that is still waiting is never sent, and one

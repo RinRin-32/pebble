@@ -6,12 +6,12 @@
     "properties": {
       "action": {
         "type": "string",
-        "enum": ["lists", "items", "create", "complete"],
-        "description": "lists: list them. items: open reminders, or done ones with done=true (list_id narrows it down). create: needs list_id and title. complete: id; done=false opens it again."
+        "enum": ["lists", "items", "read", "create", "complete"],
+        "description": "lists: list them. items: open reminders, or done ones with done=true (list_id narrows it down). read: one listed reminder with all of its notes. create: needs list_id and title. complete: id; done=false opens it again."
       },
       "id": {
         "type": "string",
-        "description": "Reminder id, for complete."
+        "description": "Reminder id, for read and complete."
       },
       "list_id": {
         "type": "string",
