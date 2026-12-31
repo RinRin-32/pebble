@@ -407,6 +407,7 @@ export class BrowserView {
   renderOffer(feed) {
     const sites = feed.owner && !feed.held.on ? feed.offer : [];
     this.offerEl.hidden = !sites.length;
+    this.root.dataset.offer = String(!!sites.length);
     if (this.offered === sites.join(" ")) return; // the ticks stay
     this.offered = sites.join(" ");
     const boxes = sites.map((site) => {
