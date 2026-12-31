@@ -241,7 +241,6 @@ services:
         - CMD
         - /usr/local/bin/cleanenv
         - -i
-        - "PEBBLE_TLS_PEM_DIR=${PEBBLE_TLS_PEM_DIR:-}"
         - /usr/local/bin/python
         - -I
         - /usr/local/bin/healthcheck.py
@@ -539,7 +538,6 @@ services:
         - CMD
         - /usr/local/bin/cleanenv
         - -i
-        - "PEBBLE_TLS_PEM_DIR=${PEBBLE_TLS_PEM_DIR:-}"
         - /usr/local/bin/python
         - -I
         - /usr/local/bin/healthcheck.py
