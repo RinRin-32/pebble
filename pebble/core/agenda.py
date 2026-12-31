@@ -28,6 +28,8 @@ _MAX_SHOWN = 500  # of one field, in a list of entries
 # How long text that was read may be replaced.  The device compares it as well,
 # but older apps ignore that, and somebody may write on the device meanwhile.
 READ_SECONDS = 300
+# How long it may take until one device shows what was added on another.
+DOUBT_SECONDS = 600
 _LONG = ("location", "notes")
 
 LOOKS = {
@@ -67,6 +69,19 @@ class Seen:
         self._read: dict[tuple[str, str], float] = {}
         # call id -> the text that shows entries in full, and which these are
         self._sent: dict[str, tuple[str, list[tuple[str, dict[str, Any]]]]] = {}
+        # tool -> the device this chat uses for it
+        self.device: dict[str, str] = {}
+        # tool -> device id and name of a change that may have been saved, and when
+        self._doubt: dict[str, tuple[str, str, float]] = {}
+
+    def unclear(self, tool: str, device_id: str, device: str) -> None:
+        self._doubt[tool] = (device_id, device, time.monotonic())
+
+    def doubt(self, tool: str, device_id: str) -> str:
+        """The other device that may have saved a change just now, or ""."""
+        other, name, when = self._doubt.get(tool, ("", "", float("-inf")))
+        recent = time.monotonic() - when < DOUBT_SECONDS
+        return name if recent and other != device_id else ""
 
     def add(self, kind: str, device_id: str, row: Any) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
@@ -455,7 +470,9 @@ def _complete_item(args: dict[str, Any], seen: Seen) -> Plan:
     device_id, item = seen.get("reminder", item_id)
     _changeable("reminder", item, "list", seen)
     done = _bool(args, "done", True)
-    params = {"id": item_id, "expect": {"title": item.get("title")}, "done": done}
+    # A repeating reminder moves on to its next day under the same id.
+    expect = {"title": item.get("title"), "due": _words(item, "due")}
+    params = {"id": item_id, "expect": expect, "done": done}
     lines = [f"due {show_time(item.get('due'))}"] if item.get("due") else []
     if name := seen.name("list", item.get("list_id")):
         lines.append(f"list: {name}")
@@ -528,8 +545,12 @@ def answer(
     device: str,
     seen: Seen,
     call_id: str = "",
+    others: list[str] | None = None,
 ) -> str:
-    """Remember what the device sent, and write it out for the model."""
+    """Remember what the device sent, and write it out for the model.
+
+    *others*: devices that were not asked and may have different entries.
+    """
     on = f"on {line(device)}"
     key, kind, row = {
         "calendar_list": ("calendars", "calendar", _place_row),
@@ -555,5 +576,8 @@ def answer(
         if data.get("more") is True:
             text += "\n(there are more; ask for a shorter time or one list)"
         text = f"{key.capitalize()} {on}:\n{text or '(none)'}"
+        if others:
+            names = " and ".join(f'"{name}"' for name in others)
+            text += f"\n(also connected, perhaps with other entries: {names}; see `device`)"
     seen.sent(call_id, text, kind, list(filter(_is_short, rows)))
     return text

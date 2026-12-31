@@ -11,13 +11,15 @@ import pytest
 
 from pebble.core import agenda
 from pebble.core import session as session_mod
-from pebble.core.devices import LOOK_ACTIONS, DeviceError, step_hash
+from pebble.core.devices import LOOK_ACTIONS, DeviceClient, DeviceError, step_hash
 from pebble.core.tools import TASK_AGENT_TOOLS, TOOLS
 from pebble.core.trajectory import EffectStatus
 from tests._fake_device import HELLO
 from tests._session_helpers import make_session
 
 PHONE = {**HELLO, "device_id": "phone", "name": "My iPhone", "platform": "ios"}
+PHONE["capabilities"] = ["calendar", "reminders"]
+MAC = {**PHONE, "device_id": "mac", "name": "My Mac", "platform": "macos"}
 EVENT = {
     "id": "ev-1",
     "calendar_id": "cal-1",
@@ -49,24 +51,22 @@ ANSWERS: dict[str, dict[str, Any]] = {
 RANGE = {"start": "2027-01-31T00:00:00+09:00", "end": "2027-02-28T00:00:00+09:00"}
 
 
-class _Devices:
+class _Devices(DeviceClient):
+    """The real choice of a device, with made-up devices and answers."""
+
     def __init__(self, ws_id: str, owner: str) -> None:
-        self.ws_id = ws_id
+        super().__init__(ws_id, owner)
+        self.here = [PHONE]
+        self.on_mac: dict[str, Any] = {}
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
         self.answers = dict(ANSWERS)
-        self.gone = False
-        self.asked_for: list[str] = []
 
-    def offers(self, capability: str) -> bool:
-        return capability != "computer"
-
-    def find(self, capability: str, device_id: str = "") -> dict[str, Any] | None:
-        self.asked_for.append(device_id)
-        return None if self.gone or device_id not in ("", "phone") else PHONE
+    def list(self, *, fresh: bool = False) -> Any:
+        return self.here
 
     def request(self, device_id: str, action: str, params: dict[str, Any], **_: Any) -> Any:
         self.sent.append((device_id, action, params))
-        answer = self.answers[action]
+        answer = (self.on_mac if device_id == "mac" else {}).get(action, self.answers[action])
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -176,7 +176,7 @@ NEW = {
         (
             "reminders",
             {"action": "complete", "id": "r-1"},
-            {"id": "r-1", "expect": {"title": "Milk"}, "done": True},
+            {"id": "r-1", "expect": {"title": "Milk", "due": "2027-01-31"}, "done": True},
             ['mark reminder "Milk" as done', "due Sun 31 Jan 2027"],
         ),
     ],
@@ -288,7 +288,7 @@ def test_an_unclear_change_is_not_reported_as_undone(session: Any) -> None:
 
 
 def test_no_device_left(session: Any) -> None:
-    session._device_client.gone = True
+    session._device_client.here = []
     assert "connected" in _prepare(session, "calendar", action="calendars")["error"]
 
 
@@ -479,8 +479,11 @@ def test_entries_in_a_read_only_place_are_not_asked_about(session: Any) -> None:
     ],
 )
 def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args: Any) -> None:
+    session._device_client.here = [MAC, PHONE]
     assert _prepare(session, tool, **args)["device_id"] == "phone"
-    assert session._device_client.asked_for[-1] == "phone"
+    assert "another device" in _prepare(session, tool, **args, device="My Mac")["error"]
+    session._device_client.here = [MAC]  # never moved to the other one
+    assert "not connected" in _prepare(session, tool, **args)["error"]
 
 
 @pytest.mark.parametrize(
@@ -492,6 +495,7 @@ def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args:
         (DeviceError("disconnected", undone=True), False),
         (DeviceError("cancelled", undone=True), False),
         (DeviceError("failed", "title is empty"), False),
+        (DeviceError("stopped"), True),  # may have come in the middle of a save
         (DeviceError("stale"), False),
         (DeviceError("off"), False),
         (DeviceError("busy"), False),
@@ -500,6 +504,89 @@ def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args:
 def test_unclear_is_said_only_where_it_is(session: Any, error: DeviceError, unclear: bool) -> None:
     session._device_client.answers["calendar_create"] = error
     assert ("may or may not" in _run(session, "calendar", **NEW)) is unclear
+
+
+def test_a_chat_stays_with_its_device(session: Any) -> None:
+    client = session._device_client
+    client.here = [MAC, PHONE]  # the Mac was used last, by something else
+    look = {"action": "calendars"}
+    assert _prepare(session, "calendar", **look)["device_id"] == "phone"
+    client.here = [MAC]
+    assert "Calendars on My Mac" in _run(session, "calendar", **look)
+    client.here = [PHONE, MAC]
+    assert _prepare(session, "calendar", **look)["device_id"] == "mac"
+    assert _prepare(session, "reminders", action="lists")["device_id"] == "phone"
+
+
+def test_the_model_learns_of_the_other_device_and_can_look_there(session: Any) -> None:
+    client = session._device_client
+    look = {"action": "calendars"}
+    assert "also connected" not in _run(session, "calendar", **look)
+    client.here = [PHONE, MAC, {**MAC, "device_id": "x", "name": "Old", "capabilities": []}]
+    out = _run(session, "calendar", **look)
+    assert 'also connected, perhaps with other entries: "My Mac"; see `device`' in out
+    item = _prepare(session, "calendar", **look, device="My Mac")
+    assert item["device_id"] == "mac" and "on My Mac" in item["preview"]
+    assert (
+        "no device with this name" in _prepare(session, "calendar", **look, device="Old")["error"]
+    )
+    client.here = [PHONE, MAC, {**MAC, "device_id": "mac-2"}]
+    assert "mac, mac-2" in _prepare(session, "calendar", **look, device="My Mac")["error"]
+    assert _prepare(session, "calendar", **look, device="mac-2")["device_id"] == "mac-2"
+
+
+@pytest.mark.parametrize("code", ["locked", "off", "permission"])
+def test_only_a_look_goes_to_the_other_device(session: Any, code: str) -> None:
+    client = session._device_client
+    client.here = [MAC, PHONE]
+    session._agenda_seen.device.clear()
+    client.on_mac = {"calendar_list": DeviceError(code), "calendar_create": DeviceError(code)}
+    look = {"action": "calendars"}
+    assert "Calendars on My iPhone" in _run(session, "calendar", **look)
+    assert _prepare(session, "calendar", **look)["device_id"] == "phone"
+    # Not when the Mac was asked for by name, and never for a change.
+    assert _run(session, "calendar", **look, device="My Mac").startswith("Error")
+    client.on_mac.pop("calendar_list")
+    _run(session, "calendar", **look, device="My Mac")
+    client.sent.clear()
+    assert _run(session, "calendar", **NEW).startswith("Error")
+    assert [device for device, _, _ in client.sent] == ["mac"]
+
+
+def test_nothing_is_added_twice_on_two_devices(
+    session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = session._device_client
+    client.here = [PHONE, MAC]
+    early = _prepare(session, "calendar", **NEW)
+    assert early["routine"]
+    session._agenda_seen.unclear("calendar", "mac", "My Mac")
+    # Prepared before that, so nobody was told.
+    client.sent.clear()
+    assert "Nothing was done" in session._exec_agenda(early)[1] and not client.sent
+    item = _prepare(session, "calendar", **NEW)
+    assert not item["routine"] and "unclear whether My Mac saved a change" in item["preview"]
+    assert session._exec_agenda(item)[1].startswith("Done on My iPhone")
+    # A reminder is something else, and after ten minutes the other device shows it.
+    assert _prepare(session, "reminders", action="create", list_id="l-1", title="x")["routine"]
+    now = time.monotonic()
+    monkeypatch.setattr(time, "monotonic", lambda: now + agenda.DOUBT_SECONDS + 1)
+    assert _prepare(session, "calendar", **NEW)["routine"]
+
+
+def test_only_an_unclear_change_counts_as_perhaps_saved(session: Any) -> None:
+    client, seen = session._device_client, session._agenda_seen
+    for error, name in ((DeviceError("denied"), ""), (DeviceError("timeout"), "My iPhone")):
+        client.answers["calendar_create"] = error
+        _run(session, "calendar", **NEW)
+        assert seen.doubt("calendar", "mac") == name
+    assert not seen.doubt("calendar", "phone")  # looking there shows it
+
+
+def test_a_reminder_without_a_due_time_says_so(session: Any) -> None:
+    session._agenda_seen.add("reminder", "phone", {**ITEM, "due": None})
+    params = _prepare(session, "reminders", action="complete", id="r-1")["params"]
+    assert params["expect"] == {"title": "Milk", "due": ""}
 
 
 # -- what counts as read -------------------------------------------------------

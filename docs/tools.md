@@ -467,6 +467,7 @@ Not for sub-agents.
 | `all_day` | boolean | no      | Default false. |
 | `alert_minutes` | integer | no | Alert before the event. Only for `create`. |
 | `query`   | string | no       | For `events`: only those with this text. |
+| `device`  | string | no       | Look on this device, by name, when several are connected. |
 
 Long notes are cut in lists, and `read` shows one event in full. The agent can only
 replace a location or notes it has read to the end in the last five minutes, and
@@ -490,6 +491,7 @@ The chat owner's own reminders, with the same rules as `calendar`.
 | `title`, `notes` | string | no | For `create`. |
 | `due`     | string | no       | For `create`: time with offset, or a date. |
 | `done`    | boolean | no      | For `items` (default false) and `complete` (default true). |
+| `device`  | string | no       | As for `calendar`. |
 
 ---
 

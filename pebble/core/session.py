@@ -75,6 +75,7 @@ from pebble.core.devices import (
     CAPABILITIES,
     DeviceClient,
     DeviceError,
+    Devices,
     drop_grants,
     step_hash,
 )
@@ -11658,11 +11659,18 @@ class ChatSession:
             plan = agenda.plan(tool, args, self._agenda_seen)
         except ValueError as e:
             return refuse(str(e))
-        device = devices.find(tool, plan.device_id)
-        if device is None:
-            return refuse(f"no device with {tool} switched on is connected")
+        wanted = args.get("device")
+        try:
+            device = self._agenda_device(devices, tool, plan.device_id, wanted)
+        except ValueError as e:
+            return refuse(str(e))
         name = computer.line(device.get("name"))
         lines = [f"on {name}", plan.title, *plan.lines]
+        doubt = ""
+        if plan.action in AUTO_ACTIONS:
+            doubt = self._agenda_seen.doubt(tool, str(device.get("device_id")))
+        if doubt:
+            lines.append(f"may be there already: it is unclear whether {doubt} saved a change")
         item: dict[str, Any] = {
             "call_id": call_id,
             "func_name": tool,
@@ -11676,6 +11684,7 @@ class ChatSession:
             "params": plan.params,
             "device_id": str(device.get("device_id")),
             "device": name,
+            "any_device": not (plan.changes or plan.device_id or wanted),
             "judge_args": {"action": plan.action, "what": "\n".join(lines)[:2000]},
         }
         if plan.changes:
@@ -11685,9 +11694,55 @@ class ChatSession:
                 every_time=True,
                 exact=True,
                 grant=step_hash(item["device_id"], plan.action, plan.params),
-                routine=plan.action in AUTO_ACTIONS,
+                routine=plan.action in AUTO_ACTIONS and not doubt,
             )
         return item
+
+    def _agenda_device(
+        self, devices: DeviceClient, tool: str, device_id: str, wanted: Any
+    ) -> dict[str, Any]:
+        """The device for one call.  Raises ValueError with text for the model.
+
+        An id is only good on the device it came from.  Without one the chat stays
+        with the device it used last, unless it names another.
+        """
+        device = None
+        if wanted:
+            fitting = [
+                d
+                for d in devices.having(tool, fresh=True)
+                if wanted in (computer.line(d.get("name")), d.get("device_id"))
+            ]
+            if len(fitting) != 1:
+                ids = ", ".join(str(d.get("device_id")) for d in fitting)
+                raise ValueError(
+                    f"several devices have this name, give one of these as device: {ids}"
+                    if fitting
+                    else f"no device with this name and {tool} switched on is connected"
+                )
+            device = fitting[0]
+            if device_id and device.get("device_id") != device_id:
+                raise ValueError("this id is from another device. List the entries on this one")
+        elif device_id:
+            device = devices.find(tool, device_id)
+            if device is None and devices.find(tool):
+                raise ValueError(
+                    "the device this id came from is not connected, or no longer shares its"
+                    f" {tool}. Another one is: list the entries again to use that"
+                )
+        else:
+            if last := self._agenda_seen.device.get(tool):
+                device = devices.find(tool, last)
+            device = device or devices.find(tool)
+        if device is None:
+            raise ValueError(f"no device with {tool} switched on is connected")
+        return device
+
+    def _other_devices(self, item: dict[str, Any]) -> Devices:
+        """Those that could have been asked instead, for a look that named none."""
+        devices = self._devices() if item["any_device"] else None
+        having = devices.having(item["func_name"]) if devices else []
+        return [d for d in having if d.get("device_id") != item["device_id"]]
 
     def _prepare_tool_search(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         """Prepare a tool search query (client-side BM25 fallback)."""
@@ -19622,13 +19677,12 @@ class ChatSession:
         *,
         acting: bool,
         timeout: float = 30,
-        refusal_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
         try:
             return self._send_to_device(item, action, timeout)
         except DeviceError as e:
-            return self._device_failed(item, e, acting=acting, refusal_is_no=refusal_is_no)
+            return self._device_failed(item, e, acting=acting)
 
     def _send_to_device(self, item: dict[str, Any], action: str, timeout: float) -> dict[str, Any]:
         devices = self._devices()
@@ -19647,7 +19701,7 @@ class ChatSession:
         self, item: dict[str, Any], e: DeviceError, *, acting: bool, refusal_is_no: bool = False
     ) -> str:
         """Report *e* to the chat and return the text for the model."""
-        unclear = acting and e.unclear and not (refusal_is_no and e.answered)
+        unclear = acting and (e.maybe_saved if refusal_is_no else e.unclear)
         msg = f"Error: {e}"
         if unclear:
             msg += ". It may or may not have happened: look before trying again"
@@ -19866,6 +19920,34 @@ class ChatSession:
             ]
         return call_id, output
 
+    def _ask_agenda(self, item: dict[str, Any]) -> dict[str, Any] | str:
+        """The device's answer, or the error text, already reported.
+
+        A look goes to another device when this one cannot be read now.  A change
+        never does.
+        """
+        plan = item["plan"]
+        try:
+            return self._send_to_device(item, plan.action, 30)
+        except DeviceError as e:
+            error = e
+        if error.code in ("locked", "off", "permission"):
+            for other in self._other_devices(item):
+                there = {
+                    **item,
+                    "device_id": str(other.get("device_id")),
+                    "device": computer.line(other.get("name")),
+                }
+                try:
+                    data = self._send_to_device(there, plan.action, 30)
+                except DeviceError:
+                    continue
+                item.update(there)
+                return data
+        if plan.changes and error.maybe_saved:
+            self._agenda_seen.unclear(item["func_name"], item["device_id"], item["device"])
+        return self._device_failed(item, error, acting=plan.changes, refusal_is_no=True)
+
     def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
         """Run one call on the owner's calendar or reminders."""
         self._check_cancelled()
@@ -19890,11 +19972,22 @@ class ChatSession:
                     "the approval came too long after you read this event, and its text may"
                     " have changed. Nothing was done. List the events again and ask once more"
                 )
-            # A calendar app refuses only before it changes anything.
-            data = self._ask_device(item, plan.action, acting=plan.changes, refusal_is_no=True)
+            tool = item["func_name"]
+            if item.get("routine") and (other := seen.doubt(tool, item["device_id"])):
+                # Since this was prepared, so the card did not say it.
+                drop_grants(self._ws_id, [item])
+                return failed(
+                    f"it is unclear whether {other} just saved a change, so this may be there"
+                    " already. Nothing was done. Look first, then ask once more"
+                )
+            data = self._ask_agenda(item)
             if isinstance(data, str):
                 return call_id, data
-            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, call_id)
+            seen.device[tool] = item["device_id"]
+            others = [computer.line(d.get("name")) for d in self._other_devices(item)]
+            output = agenda.answer(
+                plan, data, item["device_id"], item["device"], seen, call_id, others
+            )
         output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output

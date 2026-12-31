@@ -77,6 +77,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   cannot talk it into a yes. Only what the owner wrote in person counts, not
   messages from a coordinator or another person. The usual commands for key
   files, sending data out, `git push` and pebble's own data always ask. Migration 087. See `docs/auto-approve.md`.
+- **Calendar and reminders on two devices.** With phone and Mac connected, a chat stays
+  with one of them and can look on the other. Nothing is changed on a device it was not
+  listed on. A repeating reminder is only marked as done for the day you saw.
 - **Less asking on your Mac.** With a Mac app that has Touch ID, sensitive steps are
   asked there and no longer in the chat. Harmless ones run by themselves in apps you
   let work on their own, a small part of them in chats on Auto, and all of them

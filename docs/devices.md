@@ -29,6 +29,11 @@ device out until you press *Allow again* or the console restarts.
   do not get the pictures in the [live window](tools.md#live-window).
 - With several devices, the most recently active one that fits is used. The
   approval names it.
+- For calendar and reminders a chat stays with the device it used before, and the
+  agent is told of the others. An entry is only changed on the device it was listed
+  on. If that one is locked or may not be read, only a look goes to another one. If
+  it is unclear whether a change was saved, adding something on another device asks
+  for the next 10 minutes, in Auto too.
 
 ## Approving on the Mac
 

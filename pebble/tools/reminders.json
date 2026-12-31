@@ -32,6 +32,10 @@
       "done": {
         "type": "boolean",
         "description": "For items (default false) and complete (default true)."
+      },
+      "device": {
+        "type": "string",
+        "description": "Look on this device, by name. Only if an answer says that another one is connected too. Ids are good only on the device they came from."
       }
     },
     "required": ["action"]
