@@ -81,6 +81,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Users and roles in the settings.** Each person has a page with everything an admin can
+  change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
+  has one with its rights in plain words. When the server refuses a role, the page says so;
+  before, it said "Roles updated". The list of users in the API now has their roles.
 - **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
   devices, GitHub and account in one place. Admins find the administration there too;
   for everybody else it is not shown. Voice, Approvals and Devices moved there from the

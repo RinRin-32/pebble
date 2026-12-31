@@ -1300,10 +1300,10 @@ async function mountShell() {
     openBrowser: (ctx, auto, turn) => browserPanel.open(ctx, auto, turn),
     followBrowser: (ctx) => browserPanel.follow(ctx),
     settings,
-    openAdmin: (tab) =>
+    openAdmin: (tab, userId) =>
       settings.leave(() => {
         setDrawer(false);
-        window.TS_ADMIN.openTab(tab);
+        window.TS_ADMIN.openTab(tab, userId);
       }),
     sideMenuOpen: () => !shell.app.classList.contains("rail-collapsed"),
     setSideMenu: (open) => setRailCollapsed(!open, true),

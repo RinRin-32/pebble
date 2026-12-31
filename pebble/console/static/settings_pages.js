@@ -42,6 +42,74 @@
     return b;
   }
 
+  function face(name) {
+    const parts = name.trim().split(/\s+/);
+    const letters =
+      parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : name.slice(0, 2);
+    return letters.toUpperCase();
+  }
+
+  /** A row that opens another page. */
+  function link(label, note, onClick, initials = "") {
+    const b = el("button", "set-row set-link");
+    b.type = "button";
+    if (initials) {
+      const circle = el("span", "set-face", initials);
+      circle.setAttribute("aria-hidden", "true");
+      b.append(circle);
+    }
+    const text = el("span", "set-text");
+    text.append(el("b", "", label), el("small", "", note));
+    b.append(text);
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  /** On and off, with its words at the left. */
+  function toggle(label, note, checked) {
+    const r = el("label", "set-row");
+    const text = el("span", "set-text");
+    text.append(el("b", "", label), el("small", "", note));
+    const input = el("input", "set-switch");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.checked = checked;
+    r.append(text, input);
+    return { row: r, input, note: text.lastChild };
+  }
+
+  function field(label, type = "text", attributes = {}) {
+    const box = el("label", "set-field");
+    const input = el("input", "set-input");
+    input.type = type;
+    for (const [name, value] of Object.entries(attributes))
+      input.setAttribute(name, value);
+    box.append(el("span", "", label), input);
+    return { box, input };
+  }
+
+  /** Save, Cancel and what went wrong.  `save` may refuse with an error. */
+  function saving(label, save, cancel) {
+    const problem = el("p", "set-note");
+    problem.setAttribute("role", "alert");
+    const go = button(
+      label,
+      () => {
+        go.disabled = true;
+        problem.textContent = "";
+        Promise.resolve()
+          .then(save)
+          .catch((err) => (problem.textContent = err.message))
+          .finally(() => (go.disabled = false));
+      },
+      { kind: "main" },
+    );
+    const buttons = el("div", "set-buttons");
+    buttons.append(go);
+    if (cancel) buttons.append(button("Cancel", cancel));
+    return [problem, buttons];
+  }
+
   function radios(name, choices, chosen, onChange) {
     return choices.map(([value, ...content]) => {
       const label = el("label");
@@ -74,7 +142,22 @@
     return data;
   }
 
-  window.SettingsUI = { el, card, row, button, radios, note, ask, holds };
+  window.SettingsUI = {
+    el,
+    card,
+    row,
+    button,
+    face,
+    link,
+    toggle,
+    field,
+    saving,
+    radios,
+    note,
+    ask,
+    holds,
+    githubForm,
+  };
 
   // ----- General -----
   const LOOKS = [
@@ -148,7 +231,8 @@
     return card(...rows);
   }
 
-  function githubForm(root, state) {
+  /** `url` and `more` are for an admin who does this for somebody else. */
+  function githubForm(state, done, url = GITHUB, more = {}) {
     const form = el("form", "set-form");
     const input = el("input", "set-input");
     input.type = "password";
@@ -180,7 +264,8 @@
       e.preventDefault();
       save.disabled = true;
       problem.textContent = "";
-      ask(GITHUB, "PUT", {
+      ask(url, "PUT", {
+        ...more,
         token: input.value.trim(),
         accept_wide_scopes: acceptWide,
       })
@@ -190,7 +275,7 @@
               ? "Linked to " + saved.login
               : "Saved, but GitHub could not be asked whose token it is",
           );
-          return renderGithub(root);
+          return done();
         })
         .catch((err) => {
           save.disabled = false;
@@ -217,10 +302,14 @@
       problem,
       buttons,
     );
+    return form;
+  }
+
+  function roomy(form) {
     const box = el("div", "set-row");
     form.classList.add("set-text");
     box.append(form);
-    return card(box);
+    return box;
   }
 
   function renderGithub(root) {
@@ -237,7 +326,7 @@
         parts.push(
           el("h3", "", state.linked ? "Replace the token" : "Link your account"),
           state.storage_ready
-            ? githubForm(root, state)
+            ? card(roomy(githubForm(state, () => renderGithub(root))))
             : note("This server cannot store tokens yet. An admin has to set PEBBLE_SECRET_KEY."),
         );
         root.replaceChildren(...parts);
@@ -272,6 +361,7 @@
       lead: "Who can sign in, and what they may use.",
       icon: "M12.5 8a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0M3 20c0-4 3-6 6-6s6 2 6 6M16 5a3.5 3.5 0 0 1 0 6M18 14c2 1 3 3 3 6",
       tabs: { users: "Users" },
+      load: "loadPeople",
     },
     {
       id: "roles",
@@ -279,6 +369,7 @@
       lead: "Which rights belong together.",
       icon: "M16 8a4 4 0 1 1-8 0a4 4 0 1 1 8 0M4 21c1-5 4-7 8-7s7 2 8 7",
       tabs: { roles: "Roles" },
+      load: "loadRoles",
     },
     {
       id: "tokens",
@@ -383,6 +474,7 @@
   // The admin pages themselves move in here next; until then each row opens
   // the one there is.
   function renderEntry(entry, root) {
+    if (entry.load) return window[entry.load](root);
     const rows = openTabs(entry).map(([tab, label]) =>
       row(label, "", [
         button("Open", () => window.TS_SHELL.openAdmin(tab), { name: label }),
@@ -478,7 +570,10 @@
   };
 
   window.TS_SETTINGS = {
-    isPersonal: (id) => PERSONAL.some((p) => p.id === id),
+    /** Tabs of the old admin area that are pages here now. */
+    has: (tab) =>
+      PERSONAL.some((p) => p.id === tab) ||
+      ADMIN.some((p) => p.load && tab in p.tabs && mayOpen(tab)),
 
     groups() {
       const groups = [{ title: "", pages: PERSONAL }];
@@ -494,6 +589,11 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
+      const one = /^(user|role)-([\w-]+)$/.exec(id);
+      if (one && mayOpen(one[1] + "s"))
+        return one[1] === "user"
+          ? window.personPage(id, one[2])
+          : window.rolePage(id, one[2]);
       if (id === EVERYONES_VOICES.id)
         return holds("admin.models") ? EVERYONES_VOICES : null;
       const pages = this.groups().flatMap((g) => g.pages);

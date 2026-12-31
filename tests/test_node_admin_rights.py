@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import queue
 import threading
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
-from pebble.console.server import _proxy_auth_headers
+from pebble.console.server import _proxy_auth_headers, _publish_config_change
 from pebble.core.auth import AuthResult
 from pebble.server import create_app
 
@@ -100,3 +103,23 @@ def test_no_admin_route_is_missing_above(app: Any) -> None:
         for m, p in _ROUTES
     }
     assert found == listed
+
+
+def test_the_console_logs_a_node_that_refuses_to_reload(caplog: pytest.LogCaptureFixture) -> None:
+    async def publish() -> None:
+        def answer(request: httpx.Request) -> httpx.Response:
+            return httpx.Response({"good": 200, "old": 403}[request.url.host])
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            collector = MagicMock()
+            collector.get_all_nodes.return_value = [
+                {"server_url": "http://good"},
+                {"server_url": "http://old"},
+            ]
+            state = SimpleNamespace(collector=collector, proxy_client=client)
+            await _publish_config_change(SimpleNamespace(app=SimpleNamespace(state=state)))  # type: ignore[arg-type]
+
+    with caplog.at_level(logging.WARNING, logger="pebble.console.server"):
+        asyncio.run(publish())
+    said = [r.getMessage() for r in caplog.records if r.name == "pebble.console.server"]
+    assert said == ["Config reload: http://old answered 403"]

@@ -3519,6 +3519,18 @@ class SQLiteBackend:
             conn.commit()
             return result.rowcount > 0
 
+    def role_names_by_user(self) -> dict[str, list[str]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                sa.select(user_roles.c.user_id, roles.c.display_name)
+                .select_from(user_roles.join(roles, user_roles.c.role_id == roles.c.role_id))
+                .order_by(roles.c.display_name)
+            ).fetchall()
+        names: dict[str, list[str]] = {}
+        for user_id, name in rows:
+            names.setdefault(user_id, []).append(name)
+        return names
+
     def list_user_roles(self, user_id: str) -> list[dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute(

@@ -305,33 +305,6 @@
         <div id="admin-layout" class="admin-layout hatch-host">
           <!-- Content area -->
           <div id="admin-content" class="admin-content">
-            <!-- Users Tab -->
-            <div id="admin-users" class="admin-panel">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">USERS</span>
-                <button
-                  class="admin-action-btn"
-                  onclick="showCreateUserModal()"
-                >
-                  + Create user
-                </button>
-              </div>
-              <div class="admin-colheaders" aria-hidden="true">
-                <span class="admin-col admin-col-username">USERNAME</span>
-                <span class="admin-col admin-col-name">DISPLAY NAME</span>
-                <span class="admin-col admin-col-created">CREATED</span>
-                <span class="admin-col admin-col-actions">ACTIONS</span>
-              </div>
-              <div
-                id="admin-users-table"
-                role="list"
-                aria-label="Users"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">Loading users...</div>
-              </div>
-            </div>
-
             <!-- Projects Tab -->
             <div id="admin-projects" class="admin-panel" style="display: none">
               <div class="admin-toolbar">
@@ -576,32 +549,6 @@
                 aria-live="polite"
               >
                 <div class="dashboard-empty">Loading watches...</div>
-              </div>
-            </div>
-
-            <!-- Roles Tab -->
-            <div id="admin-roles" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">ROLES</span>
-                <button
-                  class="admin-action-btn"
-                  onclick="showCreateRoleModal()"
-                >
-                  + Create role
-                </button>
-              </div>
-              <div class="admin-colheaders" aria-hidden="true">
-                <span class="admin-col admin-col-rname">NAME</span>
-                <span class="admin-col admin-col-rperms">PERMISSIONS</span>
-                <span class="admin-col admin-col-actions">ACTIONS</span>
-              </div>
-              <div
-                id="admin-roles-table"
-                role="list"
-                aria-label="Roles"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">Loading roles...</div>
               </div>
             </div>
 
@@ -2218,66 +2165,6 @@
             </footer>
           </dialog>
 
-          <!-- Create-user shelf — pane-scoped. -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="user-shelf"
-            data-kind="create"
-            aria-labelledby="user-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="user-shelf-title">New user</h2>
-              <span class="sh-tag" aria-hidden="true">USR-NEW</span>
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="user-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <label for="cu-username">Username</label>
-              <input
-                id="cu-username"
-                type="text"
-                placeholder="login username"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <label for="cu-displayname">Display name</label>
-              <input
-                id="cu-displayname"
-                type="text"
-                placeholder="Full name"
-                autocomplete="off"
-              />
-              <label for="cu-password">Password</label>
-              <input
-                id="cu-password"
-                type="password"
-                placeholder="Minimum 8 characters"
-                autocomplete="new-password"
-              />
-              <label for="cu-confirm">Confirm password</label>
-              <input
-                id="cu-confirm"
-                type="password"
-                placeholder="Confirm password"
-                autocomplete="new-password"
-              />
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="cu-submit" class="sh-btn sh-btn--primary">
-                Create
-              </button>
-            </footer>
-          </dialog>
-
           <!-- Create-token shelf — pane-scoped. The issued secret hands off to
                the token-created dialog (document tier). -->
           <dialog
@@ -2727,166 +2614,6 @@
             <footer class="sh-foot">
               <div class="sh-foot-meta"></div>
               <button class="sh-btn" data-close>Close</button>
-            </footer>
-          </dialog>
-
-          <!-- Role shelf (create + edit) — pane-scoped. The slug-name row is
-               create-only; on edit the display name carries over (disabled for
-               builtin rows) and the permission grid renders with baseline
-               marks so submit can diff against the built-in defaults. -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="role-shelf"
-            data-kind="create"
-            aria-labelledby="role-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="role-shelf-title">New role</h2>
-              <span class="sh-tag" aria-hidden="true" id="role-shelf-tag"
-                >ROL-NEW</span
-              >
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="role-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <input id="role-id" type="hidden" />
-              <div id="role-name-row">
-                <label for="role-name">Name</label>
-                <input
-                  id="role-name"
-                  type="text"
-                  class="sh-mono"
-                  placeholder="e.g. security-reviewer"
-                  autocomplete="off"
-                  spellcheck="false"
-                />
-              </div>
-              <label for="role-displayname">Display name</label>
-              <input
-                id="role-displayname"
-                type="text"
-                placeholder="Security Reviewer"
-                autocomplete="off"
-              />
-              <fieldset class="perm-fieldset">
-                <legend>Permissions</legend>
-                <div
-                  id="role-perms-container"
-                  role="group"
-                  aria-label="Permissions"
-                ></div>
-              </fieldset>
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="role-submit" class="sh-btn sh-btn--primary">
-                Create
-              </button>
-            </footer>
-          </dialog>
-
-          <!-- User-roles shelf — pane-scoped. The role toggle list is filled
-               from the live roles + the user's current assignments. -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="user-roles-shelf"
-            data-kind="edit"
-            aria-labelledby="user-roles-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="user-roles-shelf-title">Assign roles</h2>
-              <span class="sh-tag" aria-hidden="true">USR-ROLES</span>
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="user-roles-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <input id="ur-user-id" type="hidden" />
-              <div id="ur-roles-container"></div>
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="ur-submit" class="sh-btn sh-btn--primary">
-                Save
-              </button>
-            </footer>
-          </dialog>
-
-          <!-- User-access shelf — pane-scoped. Two checklists (models +
-               personas) set which the user may use.  Nothing checked in a
-               group == unrestricted for that group. -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="user-access-shelf"
-            data-kind="edit"
-            aria-labelledby="user-access-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="user-access-shelf-title">
-                Model &amp; persona access
-              </h2>
-              <span class="sh-tag" aria-hidden="true">USR-ACCESS</span>
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="user-access-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <input id="ua-user-id" type="hidden" />
-              <p class="sh-hint">
-                Nothing checked in a group = unrestricted (the user may use any
-                of them). The kind default persona is always available.
-              </p>
-              <h3 class="sh-subhead">Models</h3>
-              <div id="ua-models"></div>
-              <h3 class="sh-subhead">Speech engines (TTS)</h3>
-              <div id="ua-tts"></div>
-              <h3 class="sh-subhead">Personas</h3>
-              <div id="ua-personas"></div>
-              <h3 class="sh-subhead">Capabilities</h3>
-              <div id="ua-capabilities"></div>
-              <h3 class="sh-subhead">Git</h3>
-              <div id="ua-git"></div>
-              <input
-                type="password"
-                id="ua-git-token"
-                class="sh-input"
-                placeholder="github_pat_… (leave blank to keep current)"
-                autocomplete="off"
-              />
-              <div class="ua-hint">
-                A fine-grained token with Contents and Pull requests
-                read/write, scoped to the repos this user should reach. Stored
-                encrypted; pushes are attributed to them rather than to the
-                instance bot.
-              </div>
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="ua-submit" class="sh-btn sh-btn--primary">
-                Save
-              </button>
             </footer>
           </dialog>
 
@@ -4378,6 +4105,8 @@
     <script src="/static/voice_settings.js"></script>
     <script src="/static/devices.js"></script>
     <script src="/static/browser_logins.js"></script>
+    <script src="/static/people_settings.js"></script>
+    <script src="/static/role_settings.js"></script>
     <script src="/static/app.js"></script>
     <!-- L-shell (ES module) — deferred, so it runs after the classic scripts
          above and drives window.TS_APP.boot().  It imports the coordinator +

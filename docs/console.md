@@ -252,7 +252,7 @@ List all users.
 ```json
 {
   "users": [
-    {"user_id": "u_abc123", "username": "alice", "scopes": ["read", "write"], "created": "2026-03-01T12:00:00Z"}
+    {"user_id": "u_abc123", "username": "alice", "display_name": "Alice", "roles": ["Operator"], "created": "2026-03-01T12:00:00Z"}
   ]
 }
 ```
@@ -411,13 +411,15 @@ metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
 
-**Users tab:**
+**Users and Roles** are pages of the settings (your icon → Administration):
 
-- Grid table listing all users (username, display name, role, creation date)
-- "Create User" button opens a modal with fields for username, display name,
-  and password (validated: username 1-64 ASCII, password min 8 characters)
-- Delete button on each row opens a styled confirmation modal before
-  removing the user and cascading to revoke all their tokens
+- Users lists everybody with their roles; "Add a person" asks for a name, a user
+  name and a password (at least 8 characters)
+- A person's own page holds their roles, the models, voices and personas they may
+  use, extra rights, GitHub, single sign-on, API tokens and chat apps. "Remove"
+  deletes the person with their tokens and linked chat apps
+- Roles lists the roles; a role's page has a switch for every right. For a
+  built-in role it marks what differs from the usual rights, and can go back
 
 **Tokens tab:**
 

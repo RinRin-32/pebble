@@ -564,6 +564,7 @@ export function followRights(root, label, paneManager) {
     label.hidden = !root.childElementCount;
     const TS = window.TS_ADMIN;
     if (rights && !TS.isTabAllowed(TS.getActiveTab())) closeAdmin();
+    else if (paneManager.getPane("admin")) TS.fill();
   };
   window.addEventListener("pebble:rights", build);
   window.addEventListener("pebble:signed-out", () => {
@@ -611,7 +612,7 @@ export function mountManage(root, paneManager) {
     manageGlyph.append(mg);
     manageGlyph.addEventListener(
       "click",
-      () => paneManager && paneManager.openPane("admin"),
+      () => TS.openTab(),
     );
     root.append(manageGlyph);
   }
