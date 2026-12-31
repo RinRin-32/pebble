@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from pebble.channels._config import CREATE_LOCK_CAP
+from pebble.core.access import may_auto_approve
 from pebble.core.log import get_logger
 from pebble.sdk._types import TurnstoneAPIError
 from pebble.sdk.console import AsyncTurnstoneConsole
@@ -56,6 +57,9 @@ _CHANNEL_DEFAULT_TTL = 300.0  # cache channel default alias for 5 minutes
 _MODELS_CACHE_TTL = 30.0  # cache model list for autocomplete
 _ROUTE_CACHE_TTL = 30.0  # cache (channel_type, channel_id) → ws_id lookups
 _ROUTE_CACHE_CAP = 4096  # LRU bound on the lookup cache
+
+# With --auto-approve, on the card of somebody without the right for it.
+ASKS_BECAUSE = "This asks because your account does not have the right “Turn on full access”."
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +148,8 @@ class ChannelRouter:
         self._auto_approve_tools: list[str] = auto_approve_tools or []
         self._skill = skill
         self._create_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        # Who wrote last in each chat, for ``auto_approves``.
+        self._writers: OrderedDict[str, str] = OrderedDict()
         # Per-workstream node URLs from console routing responses.
         # Populated when console_url is set and the create response
         # includes node_url.
@@ -296,6 +302,24 @@ class ChannelRouter:
 
     # -- workstream management -----------------------------------------------
 
+    async def _may_auto_approve(self, user_id: str) -> bool:
+        return self._auto_approve and await asyncio.to_thread(
+            may_auto_approve, self._storage, user_id
+        )
+
+    async def auto_approves(self, ws_id: str) -> bool:
+        """Whether --auto-approve counts for who wrote last in this chat.
+
+        After a restart nobody is known until they write again, so it asks.
+        """
+        return await self._may_auto_approve(self._writers.get(ws_id, ""))
+
+    def _wrote(self, ws_id: str, user_id: str) -> None:
+        self._writers[ws_id] = user_id
+        self._writers.move_to_end(ws_id)
+        if len(self._writers) > _ROUTE_CACHE_CAP:
+            self._writers.popitem(last=False)
+
     async def get_or_create_workstream(
         self,
         channel_type: str,
@@ -307,16 +331,20 @@ class ChannelRouter:
         client_type: str = "",
         kind: str = "",
         acting_user_id: str = "",
+        writer_user_id: str = "",
     ) -> tuple[str, bool]:
         """Look up or create a workstream for a channel.
 
         Returns ``(ws_id, is_new)`` where *is_new* is ``True`` when a new
-        workstream was created.
+        workstream was created.  *writer_user_id* is for an adapter that does
+        not limit models and personas by person (*acting_user_id* does): it
+        only decides whether --auto-approve counts.
 
         A per-channel lock prevents duplicate workstreams when concurrent
         messages arrive for the same channel before the first creation
         completes.
         """
+        writer = acting_user_id or writer_user_id
         key = f"{channel_type}:{channel_id}"
         lock = self._create_locks.get(key)
         if lock is None:
@@ -351,6 +379,7 @@ class ChannelRouter:
             if route:
                 # Verify the workstream is still alive on the server.
                 if await self._is_ws_alive(route["ws_id"]):
+                    self._wrote(route["ws_id"], writer)
                     return route["ws_id"], False
                 # Workstream was evicted/closed — capture old ws_id for
                 # resume, then remove the stale route.
@@ -367,6 +396,9 @@ class ChannelRouter:
 
             # 2. Create via SDK client with atomic resume.
             resume_ws = old_ws_id or ""
+            auto_approve = await self._may_auto_approve(writer)
+            # The server checks the same person again.
+            acting = writer if auto_approve else acting_user_id
             _tools_csv = ",".join(self._auto_approve_tools) if self._auto_approve_tools else ""
             log.info(
                 "channel_router.creating_workstream",
@@ -382,7 +414,7 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=self._auto_approve,
+                    auto_approve=auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
@@ -391,7 +423,7 @@ class ChannelRouter:
                     # channel-gateway service identity so the gateway's own
                     # send/SSE calls keep resolving it.  acting_user_id is used
                     # server-side only for allow-list checks.
-                    acting_user_id=acting_user_id,
+                    acting_user_id=acting,
                 )
                 ws_id = data.get("ws_id", "")
             else:
@@ -402,11 +434,11 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=self._auto_approve,
+                    auto_approve=auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
-                    acting_user_id=acting_user_id,
+                    acting_user_id=acting,
                 )
                 ws_id = resp.ws_id
                 data = {"ws_id": resp.ws_id, "name": resp.name}
@@ -414,6 +446,7 @@ class ChannelRouter:
             if not ws_id:
                 msg_err = "workstream creation returned empty ws_id"
                 raise RuntimeError(msg_err)
+            self._wrote(ws_id, writer)
 
             # Track coordinator workstreams — they use the console for SSE
             # and message dispatch instead of server nodes.

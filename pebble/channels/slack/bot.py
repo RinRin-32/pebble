@@ -37,6 +37,7 @@ from slack_sdk.web.async_client import AsyncWebClient
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message
 from pebble.channels._routing import (
+    ASKS_BECAUSE,
     ChannelRouter,
     get_cycle_entry,
     pop_cycle_entry,
@@ -467,6 +468,7 @@ class TurnstoneSlackBot:
             channel_id=route.to_channel_id(),
             name=f"slack-{slack_channel[:8]}",
             client_type="chat",
+            writer_user_id=await self.router.resolve_user("slack", user_id) or "",
         )
         await self.subscribe_ws(ws_id, route.to_channel_id())
         self._channel_sessions[(slack_channel, user_id)] = (ws_id, opener_ts)
@@ -856,6 +858,7 @@ class TurnstoneSlackBot:
                 channel_id=route.to_channel_id(),
                 name=f"slack-dm-{user_id[:8]}",
                 client_type="chat",
+                writer_user_id=await self.router.resolve_user("slack", user_id) or "",
             )
             if is_new:
                 await self.subscribe_ws(ws_id, route.to_channel_id())
@@ -1115,7 +1118,10 @@ class TurnstoneSlackBot:
             )
             policy_handled = True
 
-        if not policy_handled and (self.config.auto_approve or self._should_auto_approve(event)):
+        if not policy_handled and (
+            self._should_auto_approve(event)
+            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await self._client.chat_postMessage(
                 channel=slack_channel,
@@ -1264,12 +1270,13 @@ class TurnstoneSlackBot:
         if truncated_items > 0:
             tool_lines.append(f"_…and {truncated_items} more (preview truncated)_")
 
+        why = [f"_{ASKS_BECAUSE}_"] if self.config.auto_approve else []
         blocks = [
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": "*Tool Approval Required*\n" + "\n".join(tool_lines),
+                    "text": "\n".join(["*Tool Approval Required*", *why, *tool_lines]),
                 },
             },
             {

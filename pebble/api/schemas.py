@@ -248,6 +248,7 @@ class ScheduleInfo(BaseModel):
     next_run: str | None = None
     created: str = ""
     updated: str = ""
+    problem: str = Field(default="", description="In the list: why it would not run now")
 
 
 class ListSchedulesResponse(BaseModel):
