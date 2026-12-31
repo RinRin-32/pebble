@@ -28,6 +28,24 @@
 .settings[open] {
   display: flex;
 }
+.settings.set-once {
+  flex-direction: column;
+  gap: 16px;
+  width: min(480px, 100vw - 32px);
+  height: auto;
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
+.set-once h2 {
+  color: var(--ink);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.set-once::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
 .settings button,
 .settings select,
 .settings input {

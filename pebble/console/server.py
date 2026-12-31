@@ -5997,9 +5997,17 @@ async def admin_create_token(request: Request) -> JSONResponse:
     if expires_days is not None:
         from datetime import UTC, datetime, timedelta
 
-        expires = (datetime.now(UTC) + timedelta(days=int(expires_days))).strftime(
-            "%Y-%m-%dT%H:%M:%S"
-        )
+        try:
+            days = 0 if isinstance(expires_days, bool) else int(expires_days)
+            if days < 1:
+                raise ValueError
+            end = datetime.now(UTC) + timedelta(days=days)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse(
+                {"error": "expires_days must be a number of days, at least 1"},
+                status_code=400,
+            )
+        expires = end.strftime("%Y-%m-%dT%H:%M:%S")
 
     # A token acts as its person.
     if request.state.auth_result.user_id != user_id:

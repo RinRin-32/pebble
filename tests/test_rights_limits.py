@@ -395,3 +395,15 @@ def test_the_way_back_for_an_admin_role_that_was_reduced_earlier(site: _Site) ->
 def test_who_is_not_there_is_not_found(site: _Site) -> None:
     assert site.do("ann", "DELETE", "users/nobody") == 404
     assert site.do("ann", "DELETE", "users/vic/roles/nothing") == 404
+
+
+def test_an_end_that_is_no_number_of_days_is_refused(site: Any) -> None:
+    make = ("people", "POST", "users/people/tokens")
+    for wrong in ("x", "", -1, 0, True, [], {}, 10**9, 10**400):
+        assert site.do(*make, {"expires_days": wrong}) == 400, wrong
+        assert "expires_days" in site.error
+    assert site.db.list_api_tokens("people") == []
+    assert site.do(*make, {"expires_days": 30}) == 200
+    assert site.do(*make, {"expires_days": None}) == 200
+    ends = {bool(t.get("expires")) for t in site.db.list_api_tokens("people")}
+    assert ends == {True, False}

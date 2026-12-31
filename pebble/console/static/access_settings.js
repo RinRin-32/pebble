@@ -97,7 +97,7 @@
           tools.append(
             button(
               add,
-              () => root.replaceChildren(form(url + load, again, root)),
+              () => root.replaceChildren(form(url + load, again)),
               { kind: "main" },
             ),
           );
@@ -149,9 +149,20 @@
     ]);
   }
 
-  /** The only time the token can be seen. */
-  function showOnce(token, again) {
-    const shown = field("The new token", "text", {
+  let signOuts = 0;
+  let shownNow = null;
+  window.addEventListener("pebble:signed-out", () => {
+    signOuts += 1; // the next person must not see it
+    if (shownNow) shownNow.close();
+  });
+
+  /** The only time the token can be seen.  A dialog of its own: the page below
+      may be drawn again, or be another one by now. */
+  function showOnce(name, token) {
+    const box = el("dialog", "settings set-once");
+    const title = "New token: " + name;
+    box.setAttribute("aria-label", title);
+    const shown = field("The token", "text", {
       readonly: "",
       autocomplete: "off",
       spellcheck: "false",
@@ -169,15 +180,29 @@
       );
     };
     const buttons = el("div", "set-buttons");
-    buttons.append(button("Copy", copy, { kind: "main" }), button("Done", again));
-    return panel(
+    buttons.append(
+      button("Copy", copy, { kind: "main" }),
+      button("Done", () => box.close()),
+    );
+    box.append(
+      el("h2", "", title),
       shown.box,
       note("You see it only now. Keep it in a safe place."),
       buttons,
     );
+    // Escape is pressed too easily for something that never comes back.
+    box.addEventListener("cancel", (e) => e.preventDefault());
+    box.addEventListener("close", () => {
+      shownNow = null;
+      box.remove();
+      settings().heading?.focus();
+    });
+    document.body.append(box);
+    shownNow = box;
+    box.showModal();
   }
 
-  function tokenForm(url, again, root) {
+  function tokenForm(url, again) {
     const name = field("What it is for", "text", { autocomplete: "off" });
     const may = choice("It may", "set-token-may", MAY, "read");
     const ends = choice(
@@ -195,8 +220,11 @@
       const body = { name: name.input.value.trim(), scopes: may.value() };
       if (!body.name) throw new Error("Say what it is for");
       if (ends.value()) body.expires_days = Number(ends.value());
+      const before = signOuts;
       const { token } = await ask(url, "POST", body);
-      root.replaceChildren(showOnce(token, again));
+      if (before !== signOuts) return;
+      showOnce(body.name, token);
+      again();
     };
     return panel(name.box, may.box, ends.box, ...saving("Make it", save, again));
   }
@@ -218,7 +246,7 @@
       "/" +
       encodeURIComponent(id);
     const question =
-      "Unlink " + app + "? They can link it again there with /link.";
+      "Unlink " + app + " " + id + "? They can link it again there with /link.";
     return row(app, id + ", since " + day(account.created), [
       removing("Unlink", app + " " + id, question, url, "Unlinked", again),
     ]);

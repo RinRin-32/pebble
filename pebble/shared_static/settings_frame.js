@@ -70,9 +70,7 @@ export class SettingsFrame {
     this.dialog.addEventListener("close", () => {
       if (this.page !== null) this.leave();
     });
-    this.phone.addEventListener("change", () => {
-      if (this.page !== null) this.show(this.page, this.depth);
-    });
+    this.phone.addEventListener("change", () => this.turned());
     // The sign-in form cannot be reached under a modal dialog.
     window.addEventListener("pebble:signed-out", () => {
       this.after = null; // its step back is not reported while signing in
@@ -233,6 +231,19 @@ export class SettingsFrame {
         ? this.heading
         : at((page && page.menu) || this.page) || at(before) || this.close;
     target.focus();
+  }
+
+  /** The width changed.  An open page stays, with what is typed in it. */
+  turned() {
+    if (this.page === null) return;
+    const page = this.page && this.content.find(this.page);
+    if (!page) {
+      this.show(this.page, this.depth);
+      return;
+    }
+    const inSide = this.side.contains(document.activeElement);
+    this.renderSide(page.menu || page.parent || page.id);
+    if (inSide) this.heading.focus(); // a phone does not show the menu now
   }
 
   renderSide(current) {

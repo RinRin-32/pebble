@@ -206,6 +206,47 @@ def test_phone_goes_from_a_page_to_the_list_and_out() -> None:
     assert out == [["voice", "#settings/voice", 2], ["", "#settings", 1], [None, "", 0]]
 
 
+@pytest.mark.parametrize("page", ["voice", "user-ben"])
+def test_turning_a_phone_keeps_the_page(page: str) -> None:
+    """What is typed there would be lost."""
+    frame = re.sub(r"^export ", "", _FRAME.read_text("utf-8"), flags=re.M)
+    out = _node(
+        f"""
+        globalThis.window = globalThis;
+        {_DOM}
+        El.prototype.contains = () => false;
+        const width = new El("media");
+        width.matches = true;
+        globalThis.matchMedia = () => width;
+        globalThis.location = {{ pathname: "/", search: "" }};
+        globalThis.history = {{ state: {{}}, pushState() {{}}, replaceState() {{}} }};
+        {frame}
+        const pages = ["general", "voice", "users"].map((id) => ({{ id, label: id }}));
+        pages.push({{ id: "user-ben", label: "Ben", parent: "users" }});
+        for (const p of pages) p.render = (root) => root.append(new El("input"));
+        const f = new SettingsFrame({{ find: (id) => pages.find((p) => p.id === id),
+          groups: () => [{{ title: "", pages: pages.slice(0, 3) }}] }}, {{ dock: new El("div") }});
+        const input = () => f.main.all().find((e) => e.tag === "input");
+        const marked = () =>
+          f.side.all().filter((e) => e.attrs["aria-current"]).map((e) => e.dataset.page);
+        f.open({json.dumps(page)});
+        const typed = input(), menu = f.side.lastChild, out = [];
+        for (const phone of [false, true]) {{
+          width.matches = phone;
+          width.on.change();
+          out.push(input() === typed && f.side.lastChild !== menu, marked());
+        }}
+        f.show("", 1);
+        out.push(f.page);
+        width.matches = false;
+        width.on.change();
+        console.log(JSON.stringify([...out, f.page]));
+        """
+    )
+    mark = ["users" if page == "user-ben" else page]
+    assert out == [True, mark, True, mark, "", "general"]
+
+
 def test_what_follows_waits_until_the_address_is_back() -> None:
     out = _frame(
         "f.open(); f.open('voice');"
@@ -285,6 +326,7 @@ class El {
   showModal() { this.open = true; }
   close() { this.open = false; this.on.close?.(); }
   focus() {}
+  remove() { document.body.kids = document.body.kids.filter((k) => k !== this); }
 }
 globalThis.document = {
   createElement: (t) => new El(t), createElementNS: (_, t) => new El(t), body: new El("body"),
