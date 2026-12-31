@@ -12,7 +12,8 @@ chats can use it. The device decides what is possible; see the safety rules of
    tool while a Mac is connected. If computer use is off there, or macOS does not
    allow it, the agent tells you what is missing. A device that shares its
    calendar or reminders brings the [`calendar`](tools.md#calendar) and
-   [`reminders`](tools.md#reminders) tools.
+   [`reminders`](tools.md#reminders) tools, and a phone that shares its location
+   the [`location`](tools.md#location) tool.
 
 **Settings → Devices** in the console lists your devices. *Disconnect* keeps a
 device out until you press *Allow again* or the console restarts.
@@ -39,6 +40,27 @@ device out until you press *Allow again* or the console restarts.
   list, that day and time, or the open reminders, without a search word and with
   nothing left out. Your other chats ask as well, for 10 minutes. They do not know of it on
   another node or after a restart.
+
+## Location
+
+- The first look in a chat asks, in Ask and in Auto. The card says from which device,
+  what the agent learns, and that the answer stays in the chat for everyone who can
+  read it. Only the owner can approve it.
+- After a yes this chat may look again on that device for a day, or until pebble
+  restarts, the device is disconnected with *Disconnect*, or the owner logs out. The
+  console keeps that itself and does not take the node's word for it.
+- With full access it does not ask, like looking into the calendar: the owner has
+  switched on in person that this chat may act without them, and the tool still works
+  only in a turn they wrote. Such a look is not a yes for later.
+- Once a chat knows the position, a call to another tool with those coordinates in it
+  (an address, a search, a message, a command) asks the owner each time, in Auto too.
+  Rounded numbers count, to about 10 km. With full access it runs.
+- The audit log says that a chat looked, on which device and why it could, never where.
+
+What this does not cover: the name of a town, or names and addresses of places near
+you; numbers that were encoded, taken apart or written to a file first; and a position
+that is only in the summary of a compacted chat after it was loaded again. What the
+agent sends to a website with your yes is in that call's own records, like any address.
 
 ## Approving on the Mac
 
@@ -92,7 +114,8 @@ What this does not cover: somebody with the JWT secret can log in as any user an
 approve in their name, and somebody who controls a node can do the same. The
 grant only stops somebody who has just a service token. Looking needs no grant,
 so with a service token one can also see the windows of apps the owner allowed,
-and shared calendars and reminders. Looking at a window, a calendar or reminders is in
+and shared calendars and reminders. The location does need
+a yes, see [above](#location). Looking at a window, a calendar or reminders is in
 the audit log too (`device.look`). The rules of the app on the device hold in every case.
 
 A request has a time limit that includes waiting for its turn. When it runs out

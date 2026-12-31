@@ -38,7 +38,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import httpx
 
-from pebble.core import agenda, approval_text, auto_floor, computer, fence
+from pebble.core import (
+    agenda,
+    approval_mode,
+    approval_text,
+    auto_floor,
+    computer,
+    fence,
+    places,
+)
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.attachments import (
     IMAGE_SIZE_CAP as _ATTACH_IMAGE_SIZE_CAP,
@@ -76,6 +84,7 @@ from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import (
     AUTO_ACTIONS,
     CAPABILITIES,
+    LOCATION_SECONDS,
     DeviceClient,
     DeviceError,
     Devices,
@@ -1713,6 +1722,10 @@ class ChatSession:
         self._app_names: dict[str, dict[str, str]] = {}  # by device
         self._app_names_later: dict[str, float] = {}
         self._agenda_seen = agenda.Seen(user_id or "")
+        # Until when a device may be asked where the owner is, after their yes.
+        self._location_until: dict[str, float] = {}
+        # Where the owner was, as this chat was told; None: not looked up yet.
+        self._positions: list[places.Position] | None = None
         self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -3840,7 +3853,9 @@ class ChatSession:
             self._envelope_nonce = fence.mint_nonce()
             self._sender_label_nonce = fence.mint_nonce()
             self.computer_view = None
+            self._location_until.clear()
         self.messages = turns
+        self._positions = None
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
         self._reset_shared_state()
@@ -8724,6 +8739,7 @@ class ChatSession:
             "content": summary,
             "_source": COMPACTION_SOURCE,
         }
+        self._known_positions()  # the answer that told it may be gone now
         self.messages = turns_from_dicts([summary_user, summary_asst]) + list(preserved)
         # File contents are gone after compaction — force re-read before edit_file
         self._read_files.clear()
@@ -8935,12 +8951,11 @@ class ChatSession:
         cannot change the outcome.  Duck-typed: UIs without the attributes
         (CLI, test doubles) read as not auto-approved.
 
-        Neither clears an ``every_time`` call, except full access a step on a
-        Mac that guards itself."""
-        every_time = [it for it in items or () if it.get("every_time")]
+        Blanket approval clears no ``every_time`` call, full access some."""
+        every_time = any(it.get("every_time") for it in items or ())
         if getattr(self.ui, "auto_approve", False) is True and not every_time:
             return True
-        if not all(it.get("mac_guards") for it in every_time):
+        if not all(map(approval_mode.full_access_covers, items or ())):
             return False
         armed = getattr(self.ui, "_full_access_armed", None)
         try:
@@ -10309,7 +10324,7 @@ class ChatSession:
         from pebble.core.memory import sanitize_error_text
 
         try:
-            item = self._prepare_tool(tc)
+            item = self._guard_position(self._prepare_tool(tc), tc)
             # For tools without a view of their own in ``_evaluate_intent``.
             item["_call_args"] = tc.get("function", {}).get("arguments")
             return item
@@ -10475,6 +10490,7 @@ class ChatSession:
             "computer": self._prepare_computer,
             "calendar": self._prepare_calendar,
             "reminders": self._prepare_reminders,
+            "location": self._prepare_location,
             "tool_search": self._prepare_tool_search,
             "task_agent": self._prepare_task,
             "memory": self._prepare_memory,
@@ -11810,6 +11826,85 @@ class ChatSession:
         devices = self._devices()
         having = devices.having(tool) if devices else []
         return [d for d in having if d.get("device_id") != device_id]
+
+    def _prepare_location(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a look at where the owner is.
+
+        The owner is asked the first time in a chat, for each device.
+        """
+
+        def refuse(why: str) -> dict[str, Any]:
+            return {
+                "call_id": call_id,
+                "func_name": "location",
+                "header": f"\u2717 location: {why[:80]}",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {why}",
+            }
+
+        devices = self._devices()
+        if devices is None:
+            return refuse("only the owner of this chat can use their location")
+        try:
+            plan = places.plan(args)
+            device = self._agenda_device(devices, "location", "", None)
+        except ValueError as e:
+            return refuse(str(e))
+        device_id, name = str(device.get("device_id")), computer.line(device.get("name"))
+        asks = time.monotonic() >= self._location_until.get(device_id, float("-inf"))
+        lines = [f"on {name}", *plan.lines]
+        if asks:
+            lines += [
+                "the answer stays in this chat, for everyone who can read it",
+                "after a yes, this chat can look again for a day without asking",
+            ]
+        return {
+            "call_id": call_id,
+            "func_name": "location",
+            "header": f"\u2699 location: {plan.title}",
+            "preview": "\n".join(f"    {row}" for row in lines),
+            "needs_approval": asks,
+            "approval_label": "location",
+            "approver": self._user_id,
+            "human_only": True,
+            "every_time": asks,
+            "unless_full_access": True,
+            "exact": True,
+            "grant": step_hash(device_id, plan.action, plan.params),
+            "execute": self._exec_location,
+            "plan": plan,
+            "params": plan.params,
+            "device_id": device_id,
+            "device": name,
+            "asks": asks,
+            "judge_args": {"action": plan.action, "what": "\n".join(lines)},
+        }
+
+    def _known_positions(self) -> list[places.Position]:
+        if self._positions is None:
+            self._positions = places.positions_in(dicts_from_turns(self.messages))
+        return self._positions
+
+    def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
+        """Ask the owner before a call takes the position they gave out of the chat."""
+        arguments = (call.get("function") or {}).get("arguments") or ""
+        if "execute" in item and places.carries(
+            str(item.get("func_name")), arguments, self._known_positions()
+        ):
+            item.update(
+                carries_position=True,
+                needs_approval=True,
+                human_only=True,
+                every_time=True,
+                # Never looser than the tool itself.
+                unless_full_access=approval_mode.full_access_covers(item),
+                routine=False,
+                on_its_own=False,
+                approver=self._user_id,
+                preview=f"    contains a position from this chat\n{item.get('preview', '')}",
+            )
+        return item
 
     def _prepare_tool_search(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         """Prepare a tool search query (client-side BM25 fallback)."""
@@ -17056,13 +17151,13 @@ class ChatSession:
                     )
                     is_tool_error = True
                 else:
-                    prepared = self._prepare_tool(tc_dict)
+                    prepared = self._guard_position(self._prepare_tool(tc_dict), tc_dict)
 
                     if prepared.get("error"):
                         output = prepared["error"]
                         is_tool_error = True
                     # Auto-execute tools in the auto_tools set.
-                    elif tool_name in auto_tools:
+                    elif tool_name in auto_tools and not prepared.get("carries_position"):
                         # Paint the step pending under the task card before it
                         # runs (web) / print the leg (CLI) — the typed successor
                         # to the old on_info turn-leg.  Approval-gated tools
@@ -20079,6 +20174,34 @@ class ChatSession:
             )
         output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)
+        return call_id, output
+
+    def _exec_location(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Ask the owner's phone where they are, or what is near."""
+        self._check_cancelled()
+        call_id, device_id, plan = item["call_id"], item["device_id"], item["plan"]
+        try:
+            try:
+                data = self._send_to_device(item, plan.action, 30)
+            except DeviceError as e:
+                if e.code == "not_approved":
+                    self._location_until.pop(device_id, None)
+                    item["asks"] = False
+                raise
+            finally:
+                # The console keeps this too, and decides.
+                if item["asks"] and not item.get("auto_approved"):
+                    self._location_until[device_id] = time.monotonic() + LOCATION_SECONDS
+            output = places.answer(plan, data, item["device"])
+        except (DeviceError, ValueError) as e:
+            why = places.why_not(e, item["device"]) if isinstance(e, DeviceError) else str(e)
+            self._report_tool_result(call_id, "location", f"Error: {why}", is_error=True)
+            self._check_cancelled()
+            return call_id, f"Error: {why}"
+        if plan.action == "location_get":
+            self._known_positions().extend(places.positions_in_text(output))
+        self._agenda_seen.device["location"] = device_id
+        self._report_tool_result(call_id, "location", output)
         return call_id, output
 
     def _exec_web_search(self, item: dict[str, Any]) -> tuple[str, str]:

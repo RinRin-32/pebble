@@ -27,7 +27,7 @@ log = get_logger(__name__)
 Devices = list[dict[str, Any]]
 
 PROTOCOL = 1
-CAPABILITIES = ("computer", "calendar", "reminders")
+CAPABILITIES = ("computer", "calendar", "reminders", "location")
 
 # These change nothing.  Any other action needs a grant, also one added later.
 LOOK_ACTIONS = (
@@ -36,6 +36,9 @@ LOOK_ACTIONS = (
 )
 # Adding something new to the calendar may run in a chat on Auto.
 AUTO_ACTIONS = ("calendar_create", "reminder_create")
+# Where the owner is.  After one yes a chat may look again for a while.
+LOCATION_ACTIONS = ("location_get", "places_search")
+LOCATION_SECONDS = 24 * 3600
 GRANT_SECONDS = 600
 
 _LIST_SECONDS = 15.0

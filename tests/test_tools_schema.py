@@ -64,8 +64,8 @@ class TestToolsMetadata:
         # dispatch_agent), the knowledge base (kb), tts, and publish_work —
         # the step that gets a dispatch's diff out of the worktree and onto a
         # branch or a pull request.  Then the browser, and the
-        # user's own computer, calendar and reminders.
-        assert len(TOOLS) == 41
+        # user's own computer, calendar, reminders and location.
+        assert len(TOOLS) == 42
 
     def test_task_agent_tools_count(self):
         assert len(TASK_AGENT_TOOLS) == 15
@@ -142,6 +142,7 @@ class TestToolsMetadata:
             "computer": "action",
             "calendar": "action",
             "reminders": "action",
+            "location": "action",
             "task_agent": "prompt",
             "bash_output": "id",
             "kill_shell": "id",

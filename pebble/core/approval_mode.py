@@ -75,6 +75,17 @@ def may_run_in_auto(item: dict[str, Any]) -> bool:
     return item.get("routine") is True or not (item.get("human_only") or item.get("every_time"))
 
 
+def full_access_covers(item: dict[str, Any]) -> bool:
+    """Whether full access may answer for this call.
+
+    Not for an ``every_time`` one, except on a Mac that asks for what is not
+    routine itself (``mac_guards``), or if the tool says so (``unless_full_access``).
+    """
+    return bool(
+        not item.get("every_time") or item.get("mac_guards") or item.get("unless_full_access")
+    )
+
+
 def judge_sees_whole_call(item: dict[str, Any]) -> bool:
     """Whether the judge was shown everything the call does.
 
