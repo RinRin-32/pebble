@@ -281,11 +281,38 @@ def test_the_login_is_checked_before_every_request(server: _Console) -> None:
     _until(lambda: mac.closed == console.CLOSE_LOGIN)
 
 
-def test_logging_out_disconnects_only_ones_own_devices(server: _Console) -> None:
+def _log_out(server: _Console, **logins: str) -> None:
+    """As the web page does it (``cookie``), or as the apps do (``header``)."""
+    headers = {}
+    if "cookie" in logins:
+        headers["Cookie"] = f"{AUTH_COOKIE_CONSOLE}={logins['cookie']}"
+    if "header" in logins:
+        headers["Authorization"] = f"Bearer {logins['header']}"
+    answer = httpx.post(server.url + "/v1/api/auth/logout", headers=headers)
+    assert answer.status_code == 200
+
+
+@pytest.mark.parametrize("way", ["cookie", "header"])
+def test_logging_out_disconnects_only_ones_own_devices(server: _Console, way: str) -> None:
     mac, bobs = _Mac(server), _Mac(server, user="bob")
-    assert server.http("POST", "/auth/logout").status_code == 200
+    _log_out(server, **{way: _token()})
     _until(lambda: mac.closed == console.CLOSE_LOGIN)
     assert bobs.closed is None
+
+
+def test_logging_out_with_two_logins_ends_both(server: _Console) -> None:
+    mac, bobs = _Mac(server), _Mac(server, user="bob")
+    _log_out(server, header=_token(), cookie=_token("bob"))
+    _until(lambda: mac.closed == bobs.closed == console.CLOSE_LOGIN)
+
+
+@pytest.mark.parametrize("way", ["cookie", "header"])
+def test_a_login_that_does_not_count_logs_nobody_out(server: _Console, way: str) -> None:
+    mac = _Mac(server)
+    for token in ("nonsense", _expired()):
+        _log_out(server, **{way: token})
+    _log_out(server)
+    assert _observe() == {} and mac.closed is None
 
 
 def test_disconnect_holds_until_allowed_again(server: _Console) -> None:
@@ -1186,12 +1213,20 @@ def test_a_yes_for_something_else_is_none_for_the_location(server: _Console) -> 
 
 
 def test_sending_the_phone_away_or_logging_out_takes_the_yes_back(server: _Console) -> None:
-    for how in (f"/devices/{_device_id()}/disconnect", "/auth/logout"):
+    def disconnect() -> None:
+        server.http("POST", f"/devices/{_device_id()}/disconnect")
+
+    ways = {
+        "disconnect": disconnect,
+        "cookie": lambda: _log_out(server, cookie=_token()),
+        "header": lambda: _log_out(server, header=_token()),
+    }
+    for how, go in ways.items():
         phone = _Mac(server)
         _yes(server)
         _locate()
         assert not _asked()
-        server.http("POST", how)
+        go()
         _until(lambda phone=phone: phone.closed is not None)
         server.http("POST", f"/devices/{_device_id()}/allow")
         _Mac(server)
