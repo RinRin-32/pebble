@@ -4128,30 +4128,33 @@
       // (a pinned app keeps its own cache).  Fetch every file afresh and reload,
       // once a minute at most so a real fault cannot loop.
       window.addEventListener("load", function () {
-        if (window.TS_SHELL) return;
-        const last = Number(sessionStorage.getItem("pebble.ui.refetched"));
-        if (Date.now() - last < 60000) return;
-        sessionStorage.setItem("pebble.ui.refetched", String(Date.now()));
-        const files = performance
-          .getEntriesByType("resource")
-          .map(function (entry) {
-            return entry.name;
-          })
-          .filter(function (url) {
-            return /^\/(shared|static)\//.test(
-              url.replace(location.origin, ""),
-            );
-          });
-        Promise.allSettled(
-          Array.from(new Set(files), function (url) {
-            // Read to the end, or it is neither cached nor off the connection.
-            return fetch(url, { cache: "reload" }).then(function (r) {
-              return r.blob();
+        // Not at once: Safari fires `load` just before the shell is up.
+        setTimeout(function () {
+          if (window.TS_SHELL) return;
+          const last = Number(sessionStorage.getItem("pebble.ui.refetched"));
+          if (Date.now() - last < 60000) return;
+          sessionStorage.setItem("pebble.ui.refetched", String(Date.now()));
+          const files = performance
+            .getEntriesByType("resource")
+            .map(function (entry) {
+              return entry.name;
+            })
+            .filter(function (url) {
+              return /^\/(shared|static)\//.test(
+                url.replace(location.origin, ""),
+              );
             });
-          }),
-        ).then(function () {
-          location.reload();
-        });
+          Promise.allSettled(
+            Array.from(new Set(files), function (url) {
+              // Read to the end, or it is neither cached nor off the connection.
+              return fetch(url, { cache: "reload" }).then(function (r) {
+                return r.blob();
+              });
+            }),
+          ).then(function () {
+            location.reload();
+          });
+        }, 3000);
       });
     </script>
     <script>
