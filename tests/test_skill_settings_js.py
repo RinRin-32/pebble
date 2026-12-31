@@ -118,6 +118,12 @@ def test_without_the_right_there_is_nothing(page: str) -> None:
 # ----- the form -----
 
 
+def test_a_kind_the_page_does_not_know_keeps_its_name() -> None:
+    skill = _skill(category="own kind")
+    run = _run(f"skill-{skill['template_id']}", "", skill)
+    assert "own kind" in run["text"] and "own kind (not available" not in run["text"]
+
+
 def test_saving_without_a_change_keeps_everything() -> None:
     skill = _skill(
         temperature=0,
