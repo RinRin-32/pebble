@@ -192,7 +192,7 @@ table in the shared database. The console registers itself on startup.
 
 ## Admin UI
 
-The **TLS** tab in the console admin panel (System group) shows:
+The **TLS** tab of the console's administration (your icon → Settings) shows:
 - CA status (common name, certificate count)
 - Certificate table (domain, SANs, issued, expires)
 - Force-renew and delete actions per certificate

@@ -395,8 +395,9 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 
 ### 5. Admin Panel
 
-Accessed via the "admin" button in the header (visible when authenticated
-with `approve` scope). Provides user, API token, channel link, MCP server,
+Reached through your icon → Settings → Administration, which lists what you
+have the rights for. Entries that are not pages of the settings yet open the
+older screen, with "‹ Settings" to go back. Provides user, API token, channel link, MCP server,
 and skill management with tabs that include Users, API Tokens, Channels,
 Schedules, Watches, Personas, Roles, Policies, Prompts, Judge, Skills,
 MCP Servers, Usage, Audit, Memories, Nodes, Settings, and TLS.  See also

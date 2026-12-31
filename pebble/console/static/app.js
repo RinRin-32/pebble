@@ -26,6 +26,7 @@ window.onLoginSuccess = function () {
   }
 };
 window.onLogout = function () {
+  _launcherPicked = false; // the next person begins with Chat again
   if (sseReconnectTimer) {
     clearTimeout(sseReconnectTimer);
     sseReconnectTimer = null;
@@ -416,7 +417,7 @@ function handleClusterEvent(data) {
 
 // --- Home View ---
 //
-// Coordinator-first landing: composer + active-coordinators list +
+// Landing: composer + active-coordinators list +
 // inline node list.  The node list is self-collapsing (consecutive
 // same-prefix nodes group into a single row) so it stays visible
 // without dominating the page.
@@ -1047,14 +1048,16 @@ function _hasInteractivePermission() {
 // Which workstream KIND the launcher creates: "coordinator" (console-local)
 // or "interactive" (proxied to a compute node).  The composer is shared; only
 // the submit endpoint + redirect differ.
-let _launcherKind = "coordinator";
+let _launcherKind = "interactive";
 
 // The launcher MODE is not the same thing as the workstream KIND. "dispatcher"
 // creates an *interactive* workstream pinned to the `dispatcher` persona — the
 // one that can bind a repo and delegate to a coding agent but structurally
 // cannot edit files itself. Keeping the two apart means the create path stays
 // exactly the interactive one; only the preselected persona differs.
-let _launcherMode = "coordinator";
+let _launcherMode = "chat";
+// Whether somebody chose the mode; if not, _settleLauncherMode does.
+let _launcherPicked = false;
 // Launcher modes that are an interactive session pinned to one persona.
 const _PERSONA_MODES = { chat: "chat", dispatcher: "dispatcher" };
 
@@ -1062,6 +1065,30 @@ const _PERSONA_MODES = { chat: "chat", dispatcher: "dispatcher" };
 // prompts for a name, creates, then re-selects the new project (see
 // _applyLauncherFields' onChange branch).
 const _PROJECT_NEW = "__new__";
+
+function _pickLauncherMode(mode, focus) {
+  _launcherPicked = true;
+  _setLauncherKind(mode, focus);
+}
+
+function _mayLaunch(mode) {
+  if (mode === "coordinator") return _hasCoordPermission();
+  if (!_hasInteractivePermission()) return false;
+  const TP = window.TurnstonePersonas;
+  // Until the personas are here, Chat is expected, or the choice would jump.
+  if (!_PERSONA_MODES[mode] || !TP || !TP.personasLoaded()) return true;
+  return TP.personaChoices("interactive").some(function (c) {
+    return c.value === _PERSONA_MODES[mode];
+  });
+}
+
+// The page begins with Chat, or the next best for who has no Chat.  What
+// somebody chose stays, as long as they may use it.
+function _settleLauncherMode() {
+  if (_launcherPicked && _mayLaunch(_launcherMode)) return;
+  const mode = ["chat", "interactive", "coordinator"].find(_mayLaunch);
+  if (mode && mode !== _launcherMode) _setLauncherKind(mode);
+}
 
 function _setLauncherKind(mode, focus) {
   // A pinned mode's persona must not follow the user into the next mode: it is
@@ -1156,30 +1183,13 @@ function _populateLauncherNodes() {
 
 function _wireLauncherToggle() {
   const group = document.getElementById("launcher-kinds");
-  const coordBtn = document.getElementById("kind-coordinator");
-  const intBtn = document.getElementById("kind-interactive");
-  if (coordBtn) {
-    coordBtn.addEventListener("click", function () {
-      _setLauncherKind("coordinator");
-    });
-  }
-  if (intBtn) {
-    intBtn.addEventListener("click", function () {
-      _setLauncherKind("interactive");
-    });
-  }
-  const dispBtn = document.getElementById("kind-dispatcher");
-  if (dispBtn) {
-    dispBtn.addEventListener("click", function () {
-      _setLauncherKind("dispatcher");
-    });
-  }
-  const chatBtn = document.getElementById("kind-chat");
-  if (chatBtn) {
-    chatBtn.addEventListener("click", function () {
-      _setLauncherKind("chat");
-    });
-  }
+  ["chat", "coordinator", "interactive", "dispatcher"].forEach(function (mode) {
+    const btn = document.getElementById("kind-" + mode);
+    if (btn)
+      btn.addEventListener("click", function () {
+        _pickLauncherMode(mode);
+      });
+  });
   if (group) {
     // WAI-ARIA radiogroup contract: arrow keys move the selection (+ focus).
     group.addEventListener("keydown", function (e) {
@@ -1207,7 +1217,7 @@ function _wireLauncherToggle() {
       if (at < 0) at = 0;
       const step = back ? -1 : 1;
       const next = order[(at + step + order.length) % order.length][1];
-      _setLauncherKind(next, true);
+      _pickLauncherMode(next, true);
     });
   }
   _setLauncherKind(_launcherMode); // seed the initial roving-tabindex state
@@ -1503,7 +1513,10 @@ function _ensureHomeComposerInit() {
 function _refreshAndPopulatePersonas() {
   const TP = window.TurnstonePersonas;
   if (!TP) return;
-  TP.refreshPersonas().then(_populateHomePersonaDropdown);
+  TP.refreshPersonas().then(function () {
+    _populateHomePersonaDropdown();
+    _settleLauncherMode();
+  });
 }
 
 // Populate the launcher's Persona picker for the ACTIVE kind, preselecting
@@ -1840,12 +1853,7 @@ function _refreshHomeComposerVisibility() {
   // alone still has a choice to make: Chat, Interactive or Dispatcher.
   const kinds = document.getElementById("launcher-kinds");
   if (kinds) kinds.style.display = canInt ? "" : "none";
-  // Default to a kind the user can actually create.
-  if (_launcherKind === "coordinator" && !canCoord && canInt) {
-    _setLauncherKind("interactive");
-  } else if (_launcherKind === "interactive" && !canInt && canCoord) {
-    _setLauncherKind("coordinator");
-  }
+  _settleLauncherMode();
 }
 
 function submitHomeCoord(textFromComposer) {
@@ -1883,7 +1891,7 @@ function submitHomeCoord(textFromComposer) {
   const shared = {
     name: opts.name || "",
     skill: opts.skill || "",
-    persona: opts.persona || "",
+    persona: _PERSONA_MODES[_launcherMode] || opts.persona || "",
     model: opts.model || "",
     judge_model: opts.judge_model || "",
     // A pending "+ New project…" sentinel never reaches submit (it's reset in
@@ -1987,10 +1995,8 @@ function _startHomeVoice() {
 
 // Chat where this user has it, else a plain interactive session.
 function _newChatMode() {
-  const chat = document.getElementById("kind-chat");
-  const has = chat && !chat.hidden && chat.style.display !== "none";
-  if (has) _setLauncherKind("chat");
-  else if (_hasInteractivePermission()) _setLauncherKind("interactive");
+  _launcherPicked = false;
+  _settleLauncherMode();
 }
 
 // Ctrl/Cmd+Enter anywhere on the home page submits the coordinator
