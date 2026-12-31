@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
-from pebble.core import computer
+from pebble.core import approval_mode, computer, full_access
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -28,6 +28,7 @@ from pebble.core.auth import (
     cookie_user_id,
 )
 from pebble.core.devices import (
+    AUTO_ACTIONS,
     CAPABILITIES,
     GRANT_SECONDS,
     LOOK_ACTIONS,
@@ -47,6 +48,7 @@ log = get_logger(__name__)
 MAX_DEVICES = 5  # per user
 MAX_WAITING = 8  # requests queued for one device
 MAX_VIEWS = 50
+MAX_CHECKED = 100
 # Actions that are answered with a window.
 _WINDOWS = ("observe", "open", *computer.STEP_ACTIONS)
 # Looks that show what is the owner's own.  Written to the audit log.
@@ -85,6 +87,8 @@ class Device:
         self.permissions: dict[str, bool] = {}
         # chat -> the window as last sent to it, for steps that name their target
         self._views: dict[str, dict[str, Any]] = {}
+        # Steps the app itself just called routine: (chat, step) -> its answer.
+        self.checked: dict[tuple[str, str], dict[str, Any]] = {}
         self.capabilities: list[str] = []
         self.status(hello)
         # Requests run one at a time, in order.
@@ -530,7 +534,14 @@ async def for_node(request: Request) -> Response:
             return _refused(DeviceError("stale", str(e), undone=True))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
     if action not in LOOK_ACTIONS and not await asyncio.to_thread(
-        _take_grant, request.app.state.auth_storage, owner, ws_id, call_id, target, action, params
+        _may_run,
+        request.app.state.auth_storage,
+        owner,
+        ws_id,
+        call_id,
+        target,
+        action,
+        params,
     ):
         return _refused(DeviceError("not_approved"))
     if (ws_id, request_id) in devices.given_up:
@@ -560,6 +571,8 @@ async def for_node(request: Request) -> Response:
         return _refused(e)
     if action in _WINDOWS:
         target.keep_view(ws_id, data)
+    if action == "check" and target.approves:
+        _remember_check(target, ws_id, params, data)
     return JSONResponse({"ok": True, "data": data})
 
 
@@ -572,7 +585,50 @@ def _what(params: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]
     return ({"app": app} if app else {}) | counts
 
 
-def _take_grant(
+def _remember_check(
+    device: Device, ws_id: str, params: dict[str, Any], data: dict[str, Any]
+) -> None:
+    step = params.get("params")
+    routine = params.get("level") == "routine" and data.get("level") == "routine"
+    if routine and isinstance(step, dict):
+        key = (ws_id, step_hash(device.id, str(params.get("action")), {**step, "level": "routine"}))
+        device.checked.pop(key, None)
+        while len(device.checked) >= MAX_CHECKED:
+            device.checked.pop(next(iter(device.checked)))
+        device.checked[key] = {
+            "on_its_own": data.get("on_its_own") is True,
+            "auto": data.get("auto") is True,
+            "until": time.monotonic() + GRANT_SECONDS,
+        }
+
+
+def _without_asking(
+    storage: Any, ws_id: str, device: Device, action: str, params: dict[str, Any]
+) -> str:
+    """Why this may run although nobody approved it in the chat, or "".
+
+    The node only says that the judge agreed.  What the app said about the step and
+    how the chat is set are looked up here.
+    """
+    if action in AUTO_ACTIONS:
+        return "auto" if approval_mode.chosen(storage, ws_id) == approval_mode.AUTO else ""
+    if not device.approves or action not in computer.ACT_ACTIONS:
+        return ""
+    if "step" in params:  # one of a list; the app judges each when it arrives
+        return "full access" if full_access.is_armed(storage, ws_id) else ""
+    plain = {k: v for k, v in params.items() if k != "auto"}
+    said = device.checked.pop((ws_id, step_hash(device.id, action, plain)), None)
+    if said is None or time.monotonic() > said["until"]:
+        return ""
+    if "auto" in params:
+        auto = params["auto"] is True and said["auto"]
+        return "auto" if auto and approval_mode.chosen(storage, ws_id) == approval_mode.AUTO else ""
+    if said["on_its_own"]:
+        return "on its own"
+    return "full access" if full_access.is_armed(storage, ws_id) else ""
+
+
+def _may_run(
     storage: Any,
     owner: str,
     ws_id: str,
@@ -581,18 +637,30 @@ def _take_grant(
     action: str,
     params: dict[str, Any],
 ) -> bool:
-    """Use up the owner's approval of exactly this step, and write it down."""
-    approver = storage.take_device_grant(
-        ws_id, call_id, step_hash(device.id, action, params), GRANT_SECONDS
-    )
-    granted = bool(approver) and approver == owner
+    """Whether this step may go to the device, written down either way."""
+    step = step_hash(device.id, action, params)
+    touch = params.get("level") == "sensitive" and "step" not in params
+    if device.approves and action in computer.ACT_ACTIONS and touch:
+        how = "device"  # the app never does these without a touch
+    elif storage.take_device_grant(ws_id, call_id, step, GRANT_SECONDS) == owner:
+        how = "chat"
+        device.checked.pop((ws_id, step), None)
+    else:
+        how = _without_asking(storage, ws_id, device, action, params)
+    granted = bool(how)
     record_audit(
         storage,
         owner,
         "device.act" if granted else "device.refused",
         "workstream",
         ws_id,
-        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id}
+        {
+            "device": device.name,
+            "device_id": device.id,
+            "action": action,
+            "call_id": call_id,
+            "approved": how,
+        }
         | _what(params, device.view(ws_id)),
     )
     return granted

@@ -162,6 +162,20 @@ class Step:
         return self.action == "type" and bool(_LINE_BREAK.search(self.text))
 
 
+def judge(step: Step | None, view: dict[str, Any] | None) -> dict[str, Any]:
+    """``level`` and ``reason`` for one action, by pebble's own rules.
+
+    Only for labels.  The Mac knows what a key or a text does there.
+    """
+    if step and step.action == "click":
+        x, y = step.params.get("x"), step.params.get("y")
+        at = element_at(view or {}, x, y) if x is not None and y is not None else None
+        name = line((step.element or at or {}).get("name"), 400)
+        if _SENSITIVE.search(name):
+            return {"level": "sensitive", "reason": f'the label "{name[:80]}"'}
+    return {"level": "routine"}
+
+
 def _text(args: dict[str, Any], key: str) -> str:
     raw = args.get(key)
     return raw if isinstance(raw, str) else ""
@@ -273,6 +287,8 @@ def plan_steps(raw: Any, view: dict[str, Any], *, vision: bool) -> list[Step]:
         except ValueError as e:
             raise ValueError(f"step {n}: {e}") from None
         step.params.update(_place(view), n=n, of=len(raw), screenshot=vision)
+        if action in ACT_ACTIONS:
+            step.params.update(judge(step, view))
         steps.append(step)
     if approval_text.too_long("\n".join(s.text for s in steps)):
         raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
@@ -319,6 +335,8 @@ def resolve(action: str, step: dict[str, Any], view: dict[str, Any] | None) -> d
     if now["dialogs"] != step.get("dialogs"):
         raise ValueError("a dialog opened or closed")
     keep = (
+        "level",  # by pebble's rules; the Mac judges as well, and the stricter side wins
+        "reason",
         "screenshot",
         "button",
         "count",

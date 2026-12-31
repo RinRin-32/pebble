@@ -24,7 +24,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   blocked commands.
 - **A long tool result no longer holds up all chats of a node** while it is searched for
   secrets. 3,000 addresses on one line took more than 2 seconds. The same secrets are
-  hidden as before.
+  hidden as before. The page's own search, which could freeze the tab, is as fast now.
 - In a copied chat, Auto asks you when your newest message had a file that was not copied.
 - **A new approval card no longer takes the keys from somebody who types.** A card that
   arrived while you typed into the browser you had taken over took the focus: the rest of
@@ -97,12 +97,16 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Agents follow links by address.** The browser tool lists where links lead, and the
   agent opens that address instead of clicking. In Auto this can run without asking,
   but not after a sign-in or with unusual data in the address.
+- **Less asking on your Mac.** With a Mac app that has Touch ID, sensitive steps are
+  asked there and no longer in the chat. Harmless ones run by themselves in apps you
+  let work on their own, a small part of them in chats on Auto, and all of them
+  with full access. In Auto, new events and reminders are added without asking.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked
   before every click and keystroke, whatever is set to approve by itself, and
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
-  log. Migration 086. The new Devices tab lists your devices and disconnects
+  log. A Mac with Touch ID asks for sensitive steps itself. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
 - **Your calendar and reminders.** With a phone or Mac connected that shares
   them, agents can look things up, add events and reminders, and change them.

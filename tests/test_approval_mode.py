@@ -279,6 +279,84 @@ class TestGate:
         assert Gate(c, [item]).asks()
 
 
+def _on_the_mac(chat: Chat, **says: Any) -> dict[str, Any]:
+    says = {"routine": says.get("auto") or says.get("on_its_own"), **says}
+    return chat.call(
+        func_name="computer",
+        approval_label="computer_act",
+        judge_args={"action": "click", "step": 'click button "7"'},
+        every_time=True,
+        human_only=not says.get("on_its_own"),
+        mac_guards=True,
+        **says,
+    )
+
+
+class TestStepsOnTheMac:
+    """The table in docs/devices.md: who is asked about a routine step."""
+
+    @pytest.mark.parametrize(
+        ("mode", "allowed", "auto", "own"),
+        [
+            ("", "card", "card", "smart_approval"),
+            ("ask", "card", "card", "smart_approval"),
+            ("auto", "card", "auto_mode", "auto_mode"),
+            ("full_access", "full_access", "full_access", "full_access"),
+        ],
+    )
+    @pytest.mark.parametrize("sure", [True, False])
+    def test_the_table(
+        self, chat: Any, mode: str, allowed: str, auto: str, own: str, sure: bool
+    ) -> None:
+        for says, expected in (({}, allowed), ({"auto": True}, auto), ({"on_its_own": True}, own)):
+            c = chat(lambda p: APPROVE if sure else _good_verdict_json(confidence=0.3))
+            if mode == "full_access":
+                c.ui._full_access_armed = lambda: True
+            elif mode:
+                c.switch(mode)
+            gate = c.gate(_on_the_mac(c, **says))
+            want = "card" if not sure and mode != "full_access" else expected
+            assert gate.asks() is (want == "card"), (mode, says)
+            if want != "card":
+                assert gate.items[0]["auto_approve_reason"] == want
+
+    def test_one_on_its_own_does_not_take_others_along(self, chat: Any) -> None:
+        for mode in ("", "ask"):
+            c = chat(lambda p: APPROVE)
+            if mode:
+                c.switch(mode)
+            assert c.gate(_on_the_mac(c, on_its_own=True), {**c.call(), "call_id": "c2"}).asks()
+
+    @pytest.mark.parametrize("guards", [True, False])
+    def test_to_full_access_while_a_card_waits(self, chat: Any, guards: bool) -> None:
+        c = chat(lambda p: REVIEW)
+        c.ui._FULL_ACCESS_POLL_SECONDS = 0.02
+        armed = threading.Event()
+        c.ui._full_access_armed = armed.is_set
+        gate = c.gate({**_on_the_mac(c), "mac_guards": guards})
+        assert gate.wait_for_card()
+        armed.set()
+        gate.thread.join(5 if guards else 0.3)
+        assert gate.thread.is_alive() is not guards
+        if guards:
+            assert gate.result == (True, None)
+            assert gate.items[0]["auto_approve_reason"] == "full_access"
+        else:
+            gate.no()
+
+    def test_the_judge_is_asked_when_blanket_approval_does_not_count(self, chat: Any) -> None:
+        c = chat(lambda p: APPROVE)
+        c.ui.auto_approve = True
+        assert not c.gate(_on_the_mac(c, on_its_own=True)).asks()
+        c.wait_for_judge(1)
+
+    def test_the_budget_question_still_asks(self, chat: Any) -> None:
+        c = chat(lambda p: APPROVE)
+        c.ui._full_access_armed = lambda: True
+        budget = {**c.call(), "call_id": "c2", "func_name": "__budget_override__"}
+        assert c.gate(_on_the_mac(c, on_its_own=True), budget).asks()
+
+
 class TestSwitchingWhileItRuns:
     def test_to_auto_while_a_card_waits(self, chat: Any) -> None:
         c = chat()

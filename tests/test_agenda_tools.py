@@ -194,6 +194,7 @@ def test_a_change_asks_every_time_with_title_and_time(
     device_id, _, params = session._device_client.sent[-1]
     assert device_id == "phone" and params == sent
     assert item["grant"] == step_hash("phone", item["plan"].action, sent)
+    assert item["routine"] is (args["action"] == "create")  # may run in Auto
 
 
 def test_every_change_needs_a_grant_and_no_look_does() -> None:
