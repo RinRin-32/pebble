@@ -27,11 +27,21 @@ from unittest.mock import patch
 import pytest
 
 from pebble.core.mcp_client import MCPClientManager
-from tests.conftest import _free_port, _popen_mcp_server, _wait_session_live, _wait_tcp_ready
+from tests.conftest import (
+    _free_port,
+    _poll_until,
+    _popen_mcp_server,
+    _run_on_loop,
+    _wait_session_live,
+    _wait_tcp_ready,
+)
 
 if TYPE_CHECKING:
     import subprocess
     from pathlib import Path
+
+# Starts real servers: one after the other, in one process.
+pytestmark = pytest.mark.xdist_group("mcp-servers")
 
 SERVER_SRC = textwrap.dedent(
     '''
@@ -149,18 +159,22 @@ class TestFlakyServerNoSpin:
             time.sleep(1.5)
 
             assert mgr._loop is not None
-            armed = asyncio.run_coroutine_threadsafe(_armed_scope_count(), mgr._loop).result(
-                timeout=10
-            )
-            owners = asyncio.run_coroutine_threadsafe(_live_owner_count(), mgr._loop).result(
-                timeout=10
-            )
+            loop = mgr._loop
+
+            def _counts() -> tuple[int, int]:
+                return (
+                    _run_on_loop(loop, _armed_scope_count()),
+                    _run_on_loop(loop, _live_owner_count()),
+                )
+
+            # The production failure signature is one armed scope per flap cycle,
+            # and one live owner for each, forever.  A health check that is being
+            # cancelled right now looks the same for a moment, so look again.
+            _poll_until(lambda: _counts() == (0, 1), 10.0, interval=0.2)
+            armed, owners = _counts()
             health = mgr._static_health_task
 
-            # The production failure signature: one armed scope per flap cycle.
             assert armed == 0, f"{armed} armed cancel scope(s) — the CPU-spin signature"
-            # Exactly the current session's owner is alive; the flapped ones
-            # all unwound instead of leaking.
             assert owners == 1
             # The recovery machinery itself survived every flap.
             assert health is not None and not health.done()

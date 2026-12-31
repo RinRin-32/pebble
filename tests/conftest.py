@@ -370,6 +370,9 @@ def make_oidc_test_config(**overrides: Any) -> OIDCConfig:
     return OIDCConfig(**defaults)
 
 
+_PG_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/turnstone_test"
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--storage-backend",
@@ -377,6 +380,27 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         choices=["sqlite", "postgresql"],
         help="Storage backend for integration tests (default: sqlite)",
     )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Give each pytest-xdist worker its own PostgreSQL database.
+
+    The storage fixture empties every table after a test, so two workers on one
+    database would delete each other's rows.
+    """
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker or config.getoption("--storage-backend") != "postgresql":
+        return
+    import sqlalchemy as sa
+
+    base = sa.make_url(os.environ.get("PEBBLE_TEST_PG_URL", _PG_URL))
+    own = base.set(database=f"{base.database}_{worker}")
+    admin = sa.create_engine(base.set(database="postgres"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{own.database}"'))
+        conn.execute(sa.text(f'CREATE DATABASE "{own.database}"'))
+    admin.dispose()
+    os.environ["PEBBLE_TEST_PG_URL"] = own.render_as_string(hide_password=False)
 
 
 @pytest.fixture
@@ -404,10 +428,7 @@ def storage_backend(request, tmp_path):
     reset_storage()
 
     if backend_type == "postgresql":
-        pg_url = os.environ.get(
-            "PEBBLE_TEST_PG_URL",
-            "postgresql+psycopg://postgres:postgres@localhost:5432/turnstone_test",
-        )
+        pg_url = os.environ.get("PEBBLE_TEST_PG_URL", _PG_URL)
         backend = init_storage("postgresql", url=pg_url, run_migrations=False)
         yield backend
         # Truncate all tables between tests — faster than DELETE and resets

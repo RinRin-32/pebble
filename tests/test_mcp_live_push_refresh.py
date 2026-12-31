@@ -49,6 +49,9 @@ if TYPE_CHECKING:
     import subprocess
     from pathlib import Path
 
+# Starts real servers: one after the other, in one process.
+pytestmark = pytest.mark.xdist_group("mcp-servers")
+
 SERVER_SRC = textwrap.dedent(
     '''
     """Streamable-http MCP server that grows a tool at runtime (#839 repro)."""
