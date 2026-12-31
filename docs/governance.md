@@ -82,13 +82,32 @@ Admin-defined rules that control tool execution:
 - **Priority**: Higher priority evaluated first, first match wins
 - **Enforcement**: `evaluate_tool_policies_batch()` called in `WebUI.approve_tools()`
   before the `auto_approve` check
+- **`deny` holds for every tool**, also for those that never ask, such as `read_file`, and
+  for sub-agents. A forbidden `web_search` is not offered to the model at all, because
+  some providers search by themselves. A model that always searches, without being given
+  the tool, is not stopped by it
+- **Some tools ask under a second name**, and a `deny` for either name holds. A `deny` for
+  the tool stops all of it, one for the second name only that part. `allow` and `ask` go by
+  the name the tool asks with:
+
+  | Tool | Asks as |
+  |---|---|
+  | `write_file` | `write_file`, `overwrite_file` (a file it has not read before), `append_file` |
+  | `skills` | `skills__load__…`, `skills__create__…`, `skills__update__…` and so on |
+  | `browser`, `computer` | the same name to look, `browser_act`, `computer_act` to act |
+  | `calendar`, `reminders` | the same name to look, `calendar_change`, `reminders_change` |
+  | `read_resource`, `use_prompt` | see the next point |
+- **A `deny` for `*`** stops everything that no rule with a higher priority allows, also the
+  helpers of allowed tools. With `bash`, allow `bash_output` and `kill_shell` too, or a
+  command in the background cannot be read or stopped. Without `tool_search`, the model
+  does not find tools that are only reached through it
 - **MCP granular policies**: MCP resources and prompts are evaluated using their
   `approval_label` for fine-grained control:
   - Resource reads: `mcp_resource__{uri}` (e.g., `mcp_resource__file:///docs/*` to allow,
     `mcp_resource__*` to deny all)
   - Prompt invocations: `mcp__{server}__{prompt}` (e.g., `mcp__trusted__*` to allow,
     `mcp__*` to require approval for all)
-  - Built-in tools continue to use `func_name` for backward compatibility
+  - Other built-in tools use `func_name`, with the exceptions in the table above
 
 ### Skills
 
