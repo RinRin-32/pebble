@@ -107,8 +107,12 @@ class _Look:
         first, last = (datetime.fromisoformat(asked[key]) for key in ("start", "end"))
         if not new["all_day"]:
             return first <= datetime.fromisoformat(new["start"]) < last
-        # The device takes the day in its own zone, which may be any.
+        # All of that day, as the look sees it, or else a part of it in every zone:
+        # the device takes the day in its own.
         day = datetime.fromisoformat(new["start"])
+        after = day + timedelta(days=1)
+        if first <= day.replace(tzinfo=first.tzinfo) and last >= after.replace(tzinfo=last.tzinfo):
+            return True
         east, west = (day.replace(tzinfo=timezone(timedelta(hours=h))) for h in (14, -12))
         return first < east + timedelta(days=1) and last > west
 

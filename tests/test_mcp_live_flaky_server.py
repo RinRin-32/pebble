@@ -66,16 +66,18 @@ SERVER_SRC = textwrap.dedent(
 ).lstrip()
 
 
-async def _armed_scope_count() -> int:
-    """Armed scopes hosted on THIS (the mcp) loop — mirrors the production
-    disarm sweep's scoping, and keeps an unrelated scope on another loop that
-    is momentarily mid-cancellation from flaking the assertion."""
+async def _armed_scopes() -> list[str]:
+    """What the armed scopes on THIS (the mcp) loop belong to.
+
+    Mirrors the production disarm sweep's scoping, and keeps an unrelated scope
+    on another loop that is momentarily mid-cancellation from flaking the
+    assertion."""
     import asyncio as _asyncio
 
     from anyio._backends._asyncio import CancelScope
 
     this_loop = _asyncio.get_running_loop()
-    armed = 0
+    armed = []
     for obj in gc.get_objects():
         if not issubclass(type(obj), CancelScope):
             continue
@@ -84,7 +86,7 @@ async def _armed_scope_count() -> int:
         host = getattr(obj, "_host_task", None)
         if host is not None and host.get_loop() is not this_loop:
             continue
-        armed += 1
+        armed.append(f"{host.get_name() if host else 'no task'}: {obj._cancel_reason}")
     return armed
 
 
@@ -161,21 +163,27 @@ class TestFlakyServerNoSpin:
             assert mgr._loop is not None
             loop = mgr._loop
 
-            def _counts() -> tuple[int, int]:
-                return (
-                    _run_on_loop(loop, _armed_scope_count()),
-                    _run_on_loop(loop, _live_owner_count()),
-                )
+            armed: list[str] = []
+            owners = 0
+
+            def _settled() -> bool:
+                nonlocal armed, owners
+                armed = _run_on_loop(loop, _armed_scopes())
+                owners = _run_on_loop(loop, _live_owner_count())
+                return not armed and owners == 1
 
             # The production failure signature is one armed scope per flap cycle,
-            # and one live owner for each, forever.  A health check that is being
-            # cancelled right now looks the same for a moment, so look again.
-            _poll_until(lambda: _counts() == (0, 1), 10.0, interval=0.2)
-            armed, owners = _counts()
+            # and one live owner for each, forever.  A scope that is being cancelled
+            # right now looks the same for a turn or two of the loop, and every
+            # health check does that when it opens a connection.  So one look
+            # without any is the proof, and another look after it proves nothing.
+            began = time.monotonic()
+            _poll_until(_settled, 10.0, interval=0.2)
+            waited = f"after {time.monotonic() - began:.1f}s"
             health = mgr._static_health_task
 
-            assert armed == 0, f"{armed} armed cancel scope(s) — the CPU-spin signature"
-            assert owners == 1
+            assert not armed, f"armed cancel scope(s) {waited}, the CPU-spin signature: {armed}"
+            assert owners == 1, f"{owners} live owners {waited}"
             # The recovery machinery itself survived every flap.
             assert health is not None and not health.done()
             # The structural fix did the work — the disarm backstop never ran.
