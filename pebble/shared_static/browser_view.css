@@ -32,6 +32,7 @@
 }
 .browser-chat {
   flex: 0 1 auto;
+  min-width: 5em;
   max-width: 30%;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -109,6 +110,81 @@ button.browser-host {
   font-size: 13px;
   color: var(--ink-2);
   text-align: center;
+}
+
+.browser-button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--ink-1);
+  cursor: pointer;
+  background: var(--panel-2);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+}
+.browser-button:hover {
+  border-color: var(--ink-4);
+}
+.browser-button[hidden],
+.browser-note[hidden],
+.browser-field[hidden] {
+  display: none;
+}
+@media (pointer: coarse) {
+  .browser-button {
+    min-height: 44px;
+  }
+}
+.browser-note {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 12px;
+  color: var(--ink-1);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.browser-view[data-using="true"] .browser-stage {
+  cursor: default;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.browser-view[data-blank="true"] .browser-frame {
+  visibility: hidden;
+}
+/* Takes the keyboard for the page.  16px: iPhones zoom in on smaller ones. */
+.browser-view {
+  position: relative;
+}
+.browser-field {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  font-size: 16px;
+  pointer-events: none;
+  border: 0;
+  opacity: 0;
+  resize: none;
+}
+/* The page cannot show text that is still being composed. */
+.browser-field[data-composing="true"] {
+  position: static;
+  flex: none;
+  width: auto;
+  height: auto;
+  margin: 6px 10px;
+  padding: 6px 8px;
+  /* As on a page: the browser marks this text in a light color. */
+  color: #111;
+  background: #fff;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  opacity: 1;
 }
 
 .browser-mark {

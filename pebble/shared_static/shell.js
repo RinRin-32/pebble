@@ -1203,6 +1203,9 @@ async function mountShell() {
     isWide: () => window.innerWidth >= FULLSCREEN_BELOW,
     nameOf: wsTitle,
   });
+  pm.onActiveChange(() =>
+    browserPanel.focusOn(pm.getActive(), (type, id) => pm.getPane(type, id)),
+  );
 
   // Tier-1 lifecycle → pane signal.  The console's ws_closed handler calls
   // this so an open pane on a CLOSED session closes outright — tab gone, a

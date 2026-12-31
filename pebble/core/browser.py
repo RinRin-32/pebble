@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx
 
-from pebble.core.config import get_browser_url
+from pebble.core.config import get_browser_headers, get_browser_url
 
 VIEW_ACTIONS = ("open", "look", "read", "scroll", "back", "close")
 ACT_ACTIONS = ("click", "fill", "select", "press")
@@ -41,7 +41,12 @@ class BrowserClient:
 
     def call(self, action: str, **body: Any) -> dict[str, Any]:
         try:
-            resp = httpx.post(f"{self._url}/{action}", json=body, timeout=self._timeout)
+            resp = httpx.post(
+                f"{self._url}/{action}",
+                json=body,
+                headers=get_browser_headers(),
+                timeout=self._timeout,
+            )
             data = resp.json()
         except (httpx.HTTPError, ValueError) as e:
             raise BrowserUnavailableError(
