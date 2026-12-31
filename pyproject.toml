@@ -57,7 +57,7 @@ Repository = "https://github.com/RinRin-32/pebble"
 Issues = "https://github.com/RinRin-32/pebble/issues"
 
 [project.optional-dependencies]
-test = ["pytest>=9.0", "pytest-cov>=6.0", "slack-bolt>=1.18", "aiohttp>=3.9", "numpy>=2"]
+test = ["pytest>=9.0", "pytest-cov>=6.0", "pytest-xdist>=3.6", "slack-bolt>=1.18", "aiohttp>=3.9", "numpy>=2"]
 dev = ["ruff>=0.9", "mypy>=1.14"]
 discord = ["discord.py>=2.4"]
 slack = ["slack-bolt>=1.18", "aiohttp>=3.9"]
@@ -115,6 +115,8 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# With several processes the log no longer ends with the test that hangs.
+faulthandler_timeout = 300
 markers = [
     "live: requires a running LLM backend",
     "allow_thread_leak: test intentionally leaves a background thread running (opts out of the leaked-thread guard)",
