@@ -1840,6 +1840,18 @@ button.hist-head:focus-visible,
     overflow: hidden;
     box-shadow: 0 0 40px rgb(0 0 0 / 0.16);
   }
+  /* under the finger (swipe_menu.js), after .rail-open as it may be both */
+  .app.rail-swiping .rail {
+    visibility: visible;
+    transition: none;
+  }
+  .app.rail-swiping .content {
+    transform: translateX(var(--menu-x));
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.16);
+    transition: none;
+  }
   .rail-scrim {
     left: var(--menu-w);
     z-index: 2;
