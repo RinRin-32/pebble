@@ -1,0 +1,18 @@
+#!/bin/bash
+# agent-browser adds --no-sandbox by itself inside a container.  Our container
+# is set up so that Chromium's sandbox works, so take the flag out again, and
+# send every request through the gateway, loopback included.
+args=()
+for a in "$@"; do
+  case "$a" in
+    --no-sandbox | --disable-setuid-sandbox | --disable-namespace-sandbox | --disable-seccomp-filter-sandbox) ;;
+    --proxy-server=* | --proxy-bypass-list=* | --proxy-pac-url=* | --no-proxy-server) ;;
+    *) args+=("$a") ;;
+  esac
+done
+exec /usr/bin/chromium \
+  --proxy-server="${BROWSER_PROXY:?BROWSER_PROXY is not set}" \
+  --proxy-bypass-list="<-loopback>" \
+  --force-webrtc-ip-handling-policy=disable_non_proxied_udp \
+  --disable-quic \
+  "${args[@]}"

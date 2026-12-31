@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **A browser for agents.** The new `browser` tool opens pages in a sandboxed
+  Chromium, reads them, clicks and types. You are asked before every click and
+  every bit of typing, naming the button and the page. The browser can reach
+  the public internet only, never your own network. Off until you start the
+  `browser` profile of the compose stack.
 - **Approve tools in voice mode.** The approval card appears there, with the
   call, its safety rating and the buttons, instead of sending you to the chat.
 - **Camera in voice mode.** With a model that watches video (the new "Video

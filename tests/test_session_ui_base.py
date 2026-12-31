@@ -1846,6 +1846,16 @@ def test_smart_approval_holds_review_and_deny() -> None:
         assert item.get("auto_approved") is not True, rec
 
 
+def test_smart_approval_never_decides_for_a_person() -> None:
+    """``human_only`` (a click in the browser) holds however sure the judge is."""
+    ui = _smart_ui()
+    item = {**_pending_item("c1"), "human_only": True}
+    ui._llm_verdicts["c1"] = _llm_verdict("c1", recommendation="approve", confidence=1.0)
+    with _patch_get_storage(MagicMock()):
+        assert ui._apply_smart_approvals([item]) == [item]
+    assert item["needs_approval"] is True
+
+
 def test_smart_approval_holds_llm_fallback_even_if_approve() -> None:
     """A ``llm_fallback`` verdict means the LLM stage timed out / errored
     and the row is the heuristic carry-over.  Even if it reads ``approve``

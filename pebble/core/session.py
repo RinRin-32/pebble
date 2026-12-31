@@ -59,7 +59,16 @@ from pebble.core.background_shells import (
     drain_pipe_lines,
     spawn_group_leader,
 )
-from pebble.core.config import get_searxng_engines, get_searxng_url
+from pebble.core.browser import (
+    ACT_ACTIONS,
+    ACTIONS,
+    BrowserClient,
+    BrowserUnavailableError,
+    describe_element,
+    filter_elements,
+    format_page,
+)
+from pebble.core.config import get_browser_url, get_searxng_engines, get_searxng_url
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -2198,6 +2207,13 @@ class ChatSession:
             mcp_client=self._mcp_client,
             timeout=self.tool_timeout,
         )
+
+    def _browser_url(self) -> str:
+        """Address of the browser container, or "" when there is none."""
+        cs = getattr(self, "_config_store", None)
+        if cs is not None and "tools.browser_url" in cs.stored_keys():
+            return str(cs.get("tools.browser_url") or "").strip()
+        return get_browser_url()
 
     def _resolve_rerank_client(self) -> RerankClient | None:
         """Return a rerank client, or None when reranking is unconfigured.
@@ -5353,6 +5369,8 @@ class ChatSession:
         # Gate web_search: only include when a backend exists
         if not caps.supports_web_search and not self._resolve_search_client():
             tools = _without_tool(tools, "web_search")
+        if not self._browser_url():
+            tools = _without_tool(tools, "browser")
 
         # Gate MCP tools: only include when relevant MCP servers are
         # connected. Per-user variants (scope decision 0.2) keep the
@@ -8904,6 +8922,8 @@ class ChatSession:
                 it["func_args"] = {"path": it.get("path", "")}
             elif name == "web_fetch":
                 it["func_args"] = {"url": it.get("url", ""), "question": it.get("question", "")}
+            elif name == "browser":
+                it["func_args"] = it.get("judge_args", {})
             elif name == "web_search":
                 it["func_args"] = {"query": it.get("query", ""), "category": it.get("category", "")}
             elif name == "skills":
@@ -10225,6 +10245,7 @@ class ChatSession:
             "web_fetch": self._prepare_web_fetch,
             "web_search": self._prepare_web_search,
             "open_preview": self._prepare_open_preview,
+            "browser": self._prepare_browser,
             "tool_search": self._prepare_tool_search,
             "task_agent": self._prepare_task,
             "memory": self._prepare_memory,
@@ -11120,6 +11141,97 @@ class ChatSession:
             "max_results": max_results,
             "category": category,
         }
+
+    def _prepare_browser(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a browser step; anything that acts on a page needs a person."""
+
+        def refuse(why: str) -> dict[str, Any]:
+            return {
+                "call_id": call_id,
+                "func_name": "browser",
+                "header": f"\u2717 browser: {why[:80]}",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {why}",
+            }
+
+        def text(key: str) -> str:
+            raw = args.get(key)
+            return raw if isinstance(raw, str) else ""
+
+        action = text("action").strip().lower()
+        if action not in ACTIONS:
+            return refuse(f"action must be one of {', '.join(ACTIONS)}")
+        base = self._browser_url()
+        if not base:
+            return refuse("no browser is set up")
+        client = BrowserClient(base, self._ws_id)
+        item: dict[str, Any] = {
+            "call_id": call_id,
+            "func_name": "browser",
+            "header": f"\u2699 browser: {action}",
+            "preview": "",
+            "needs_approval": False,
+            "execute": self._exec_browser,
+            "client": client,
+            "action": action,
+            "body": {},
+            "find": text("find").strip(),
+        }
+        value = text("value")
+        if action == "open":
+            url = text("url").strip()
+            if not url.startswith(("http://", "https://")):
+                return refuse(f"url must start with http:// or https:// (got {url!r})")
+            screen_err, _ = _screen_tool_url(url, False)
+            if screen_err:
+                return refuse(screen_err)
+            item.update(
+                header=f"\u2699 browser: open {url[:80]}",
+                preview=f"    {url}",
+                needs_approval=True,
+                approval_label="browser",
+                body={"url": url},
+                judge_args={"action": action, "url": url},
+            )
+        elif action == "scroll":
+            item["body"] = {"value": value or "down"}
+        elif action in ACT_ACTIONS:
+            ref = text("ref").strip().lstrip("@")
+            if action != "press" and not ref:
+                return refuse(f"{action} needs a ref from the page")
+            if action != "click" and not value:
+                return refuse(f"{action} needs a value")
+            try:
+                state = client.call("state")
+            except BrowserUnavailableError as e:
+                return refuse(str(e))
+            element = (state.get("refs") or {}).get(ref) if ref else None
+            if ref and element is None:
+                return refuse(f"no element {ref!r} on this page, use action=look")
+            target = describe_element(ref, element) if element else "the page"
+            page_url = str(state.get("url", ""))
+            shown = "" if action == "click" else f": {value}"
+            body: dict[str, Any] = {"url": page_url, "value": value}
+            if element:
+                body.update(ref=ref, expect=element)
+            item.update(
+                header=f"\u2699 browser: {action} {target}",
+                preview=f"    {action} {target}{shown}\n    on {page_url}",
+                needs_approval=True,
+                approval_label="browser_act",
+                # The judge only sees text the page itself chose, so a
+                # confident verdict must not stand in for a person here.
+                human_only=True,
+                body=body,
+                judge_args={
+                    "action": action,
+                    "element": target,
+                    "value": value[:2000],
+                    "url": page_url,
+                },
+            )
+        return item
 
     def _prepare_tool_search(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         """Prepare a tool search query (client-side BM25 fallback)."""
@@ -18944,6 +19056,25 @@ class ChatSession:
         msg = f"Preview shown to the user: {title} ({kind}, {len(body):,} bytes)"
         self._report_tool_result(call_id, "open_preview", msg, preview=descriptor)
         return call_id, msg
+
+    def _exec_browser(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Run one browser step and return the page it leads to."""
+        self._check_cancelled()
+        call_id, action = item["call_id"], item["action"]
+        try:
+            page = item["client"].call(action, **item["body"])
+        except BrowserUnavailableError as e:
+            msg = f"Error: {e}"
+            self._report_tool_result(call_id, "browser", msg, is_error=True)
+            return call_id, msg
+        if action == "close":
+            output = "Browser closed."
+        else:
+            if item["find"]:
+                page = filter_elements(page, item["find"])
+            output = self._truncate_output(format_page(page, action))
+        self._report_tool_result(call_id, "browser", output)
+        return call_id, output
 
     def _exec_web_search(self, item: dict[str, Any]) -> tuple[str, str]:
         """Search the web via the configured backend (SearxNG or MCP)."""

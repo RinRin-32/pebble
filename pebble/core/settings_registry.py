@@ -254,6 +254,17 @@ def _build_registry() -> dict[str, SettingDef]:
             reference_url="https://docs.searxng.org/dev/search_api.html",
         ),
         SettingDef(
+            "tools.browser_url",
+            "str",
+            "",
+            "Browser container URL for the browser tool",
+            "tools",
+            help="Address of the sandboxed browser, http://browser-gateway:8000 when the "
+            "'browser' profile of the docker-compose stack is running. Agents then get the "
+            "browser tool, and you are asked before they click or type. Overrides "
+            "$PEBBLE_BROWSER_URL and config.toml [tools] browser_url. Empty turns it off.",
+        ),
+        SettingDef(
             "tools.searxng_engines",
             "str",
             "",

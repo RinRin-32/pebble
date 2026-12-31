@@ -125,6 +125,9 @@ Each item's `execute` callable is invoked:
 - `web_fetch` -- fetches a URL (SSRF-protected, but makes network requests)
 - `web_search` -- web search via self-hosted SearxNG (makes network requests)
 - `task_agent` -- spawns an autonomous sub-agent
+- `browser` -- opening a page, like `web_fetch`. `click`, `fill`, `select` and
+  `press` have their own approval (`browser_act`), which Smart Approvals never
+  gives by itself; looking around on an open page does not ask
 - `open_preview` -- **URL targets only** (network access, gated like `web_fetch`);
   file-path and `attachment:` targets are local reads and run unprompted like
   `read_file`
@@ -161,6 +164,7 @@ Every tool defines a `primary_key`. The mapping is:
 | `web_fetch`  | `url`       |
 | `web_search` | `query`     |
 | `open_preview` | `target`  |
+| `browser` | `action`  |
 | `task_agent` | `prompt`    |
 | `memory`     | `name`      |
 | `recall`     | `query`     |
@@ -346,6 +350,25 @@ pebble-admin rerank-calibrate --apply   # ...and write tools.rerank_bm25_thresho
 ```
 
 It reports the score scale, whether the endpoint cleanly separates relevant from irrelevant probes (a **"no clean separation"** result flags a mis-served or weak reranker), and the suggested floor. Leave the threshold at `0` to rerank-without-filtering.
+
+---
+
+### browser
+
+Use a real web browser. Offered when `tools.browser_url` is set, see
+[the container's README](../pebble/deploy/browser/README.md).
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `open`, `look`, `read`, `scroll`, `back`, `click`, `fill`, `select`, `press` or `close`. |
+| `url`     | string | no       | For `open`. |
+| `ref`     | string | no       | Element from the last page, such as `e12`. |
+| `value`   | string | no       | Text for `fill`, option for `select`, key for `press`, direction for `scroll`. |
+| `find`    | string | no       | For `look`: list only elements containing this text. |
+
+Each chat has its own session, without saved logins. The approval names the
+element and page. If either has changed by the time you answer, nothing is
+clicked and the agent has to look again.
 
 ---
 

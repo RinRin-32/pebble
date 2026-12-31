@@ -1,0 +1,4 @@
+{
+  "default": "deny",
+  "allow": ["navigate", "click", "fill", "interact", "scroll", "wait", "read", "get", "snapshot"]
+}
