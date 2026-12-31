@@ -338,6 +338,38 @@ label.set-row {
 .set-input[aria-invalid] {
   border-color: var(--err);
 }
+/* One server setting: its row, what went wrong, its explanation, its buttons. */
+.set-setting + .set-setting {
+  border-top: 1px solid var(--hair);
+}
+.set-setting > .set-note {
+  margin: 0 18px;
+}
+.set-setting > .set-buttons {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0 18px 14px;
+}
+.set-setting > .set-note:empty,
+.set-setting > .set-buttons:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.set-setting > .set-note:not([hidden], :empty) {
+  margin-bottom: 12px;
+}
+.settings .set-btn--quiet {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  text-decoration: underline;
+}
+.set-note + .set-node,
+.set-node + .set-node {
+  margin-top: 12px;
+}
 .set-state {
   color: var(--ink-3);
   font-size: 13.5px;

@@ -73,6 +73,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   a password went into its feedback field, and Enter approved it. The focus now stays in
   the browser, in a message you are writing and in any other field, and a card takes no
   key in its first half second.
+- **Signing out in an app does the same as on the web page.** An app that sends its login in
+  the `Authorization` header got a yes, but its devices stayed connected and the approval
+  for the location stayed.
 - **Signing out forgets every live picture of a browser**, also of chats closed before. The
   next person in the same tab could see the last one.
 - **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
@@ -356,6 +359,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Nodes, server settings and certificates are pages of the settings**, for the computer and
+  the phone. Server settings have names instead of keys, can be searched, and show what is
+  wrong beside the field. "Voices for everyone" is under Models now.
 - **Coding jobs, Knowledge and the Map of skills are pages of the settings**, for the computer
   and the phone. Each note has a page of its own with links to its neighbours, notes can be
   searched, and a skill in the map opens its page. Coding jobs show the repository's name

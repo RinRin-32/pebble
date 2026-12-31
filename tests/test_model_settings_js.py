@@ -183,8 +183,8 @@ def test_a_model_from_the_config_file_has_no_page() -> None:
         _model("mine"),
         _model("file", definition_id="", source="config"),
     )
-    assert len(out["links"]) == 1
     assert "|mine|" in out["links"][0]
+    assert [t.split("|")[2] for t in out["links"][1:]] == ["Voices for everyone"]
 
 
 def test_the_page_of_a_model_needs_the_right() -> None:
