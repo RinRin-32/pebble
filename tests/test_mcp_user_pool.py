@@ -2265,7 +2265,7 @@ class TestUserTokenFreshnessSweep:
                 "pebble.core.mcp_client.get_user_access_token_classified",
                 new=self._classified("refresh_failed"),
             ),
-            caplog.at_level(logging.WARNING, logger="pebble.core.mcp_client"),
+            caplog.at_level(logging.WARNING, logger="pebble.mcp"),
         ):
             _run_on_loop(loop, mgr._sweep_user_token_freshness())
             _run_on_loop(loop, mgr._sweep_user_token_freshness())  # second tick: no re-badge
