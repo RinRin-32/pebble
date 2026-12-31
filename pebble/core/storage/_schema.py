@@ -557,6 +557,19 @@ workstream_pins = sa.Table(
     sa.PrimaryKeyConstraint("user_id", "ws_id"),
 )
 
+# A person's yes to one step on their device, left by the approve route for the
+# console, which removes it when the step runs.
+device_grants = sa.Table(
+    "device_grants",
+    metadata,
+    sa.Column("ws_id", sa.Text, nullable=False),
+    sa.Column("call_id", sa.Text, nullable=False),
+    sa.Column("step", sa.Text, nullable=False),
+    sa.Column("approver", sa.Text, nullable=False),
+    sa.Column("created", sa.Float, nullable=False),
+    sa.PrimaryKeyConstraint("ws_id", "call_id", "step"),
+)
+
 # Git repositories a workstream can be bound to.  The mirror lives on the shared
 # /workspace volume at repos/<repo_id>.git; each workstream gets a worktree under
 # ws/<ws_id> (see turnstone/core/workspace.py).  The binding itself is stored as

@@ -36,6 +36,7 @@ from pebble.core.storage._schema import (
     channel_routes,
     channel_users,
     conversations,
+    device_grants,
     guild_prefs,
     heuristic_rules,
     intent_verdicts,
@@ -1939,6 +1940,25 @@ class SQLiteBackend:
                     )
                 )
             conn.commit()
+
+    def add_device_grant(self, ws_id: str, call_id: str, step: str, approver: str) -> None:
+        with self._conn() as conn:
+            now = time.time()
+            conn.execute(sa.delete(device_grants).where(device_grants.c.created < now - 86400))
+            key = {"ws_id": ws_id, "call_id": call_id, "step": step}
+            conn.execute(sa.delete(device_grants).filter_by(**key))
+            conn.execute(sa.insert(device_grants).values(**key, approver=approver, created=now))
+            conn.commit()
+
+    def take_device_grant(self, ws_id: str, call_id: str, step: str, max_age: float) -> str:
+        with self._conn() as conn:
+            row = conn.execute(
+                sa.delete(device_grants)
+                .filter_by(ws_id=ws_id, call_id=call_id, step=step)
+                .returning(device_grants.c.approver, device_grants.c.created)
+            ).fetchone()
+            conn.commit()
+        return str(row[0]) if row and row[1] >= time.time() - max_age else ""
 
     def get_guild_persona(self, guild_id: str) -> str | None:
         with self._conn() as conn:

@@ -787,11 +787,16 @@ export function buildConvActions(opts) {
     );
     always.title = opts.alwaysLabel;
     if (opts.onAlways) always.addEventListener("click", opts.onAlways);
+    if (opts.approveBlocked) always.disabled = true;
     actions.appendChild(always);
   }
 
   const approve = buildConvButton("approve", "Approve", kbd.approve, "Approve");
   if (opts.onApprove) approve.addEventListener("click", opts.onApprove);
+  if (opts.approveBlocked) {
+    approve.disabled = true;
+    approve.title = opts.approveBlocked;
+  }
   actions.appendChild(approve);
 
   if (opts.withFeedback) {
