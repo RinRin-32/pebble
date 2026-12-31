@@ -12535,7 +12535,11 @@ async def admin_list_model_definitions(request: Request) -> JSONResponse:
     else:
         default_alias = ""
 
-    return JSONResponse({"models": result, "default_alias": default_alias})
+    # What was chosen in the settings; empty while the default is the usual one.
+    chosen = (cs.get("model.default_alias") or "") if cs else ""
+    return JSONResponse(
+        {"models": result, "default_alias": default_alias, "chosen_default_alias": chosen}
+    )
 
 
 async def admin_create_model_definition(request: Request) -> JSONResponse:

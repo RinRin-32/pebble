@@ -38,6 +38,7 @@ from pebble.console.server import (
     _refresh_coord_registry,
     admin_create_model_definition,
     admin_delete_model_definition,
+    admin_list_model_definitions,
     admin_model_reload,
     admin_update_model_definition,
 )
@@ -1110,3 +1111,27 @@ def test_reload_endpoint_refreshes_registry(
     resp = client.post("/v1/api/admin/model-definitions/reload")
     assert resp.status_code == 200, resp.text
     assert registry.get_config("local").model == "reloaded-model"
+
+
+@pytest.mark.parametrize("picked", ["", "small", "gone"])
+def test_the_list_of_models_tells_a_choice_from_the_usual_default(
+    picked: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    storage = SimpleNamespace(
+        list_model_definitions=lambda: [{"alias": a, "enabled": True} for a in ("big", "small")]
+    )
+
+    async def no_nodes(request: Any) -> dict[str, Any]:
+        return {}
+
+    monkeypatch.setattr("pebble.console.server._collect_model_status", no_nodes)
+    monkeypatch.setattr("pebble.core.config.load_config", lambda: {"model": {"default": "big"}})
+    monkeypatch.setattr(
+        "pebble.core.web_helpers.require_storage_or_503", lambda request: (storage, None)
+    )
+    monkeypatch.setattr("pebble.core.auth.require_permission", lambda request, right: None)
+    app = Starlette(routes=[Route("/models", admin_list_model_definitions)])
+    app.state.config_store = SimpleNamespace(get=lambda key: picked)
+    answer = TestClient(app).get("/models").json()
+    assert answer["chosen_default_alias"] == picked
+    assert answer["default_alias"] == ("small" if picked == "small" else "big")
