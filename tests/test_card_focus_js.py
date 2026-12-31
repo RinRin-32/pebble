@@ -22,17 +22,22 @@ FakeElement.prototype.getContext = () => ({ drawImage() {} });
 globalThis.sessionStorage = globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.location = { href: "https://pebble.example/" };
-globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 const seen = [], sockets = [];
 globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; seen.push(this); } observe() {} };
 globalThis.WebSocket = class {
   constructor() { this.readyState = 1; sockets.push(this); }
   send() {} close() {}
 };
+const heard = {};
+globalThis.addEventListener = (type, fn) => (heard[type] ||= []).push(fn);
+globalThis.dispatchEvent = (e) => (heard[e.type] || []).forEach((fn) => fn(e));
+globalThis.EventSource = class { close() {} addEventListener() {} };
+globalThis.MutationObserver = class { observe() {} disconnect() {} };
 let now = 0;
 globalThis.performance = { now: () => now };
 globalThis.fetch = async () => ({ status: 200, ok: true, headers: new Map(), json: async () => ({}) });
-const { InteractivePane: Pane } = await import("file://ROOT/pebble/shared_static/interactive.js");
+const { InteractivePane: Pane, createInteractivePane } = await import("file://ROOT/pebble/shared_static/interactive.js");
 const { BrowserView } = await import("file://ROOT/pebble/shared_static/browser_view.js");
 function eq(a, b, m) { if (a !== b) throw new Error(m + ": " + String(a) + " is not " + String(b)); }
 const tick = () => new Promise((r) => setTimeout(r, 5));
@@ -72,6 +77,26 @@ function browser(held = true) {
 """
 
 CASES = {
+    "the browser opens the window by itself": """
+const used = (p, id) => { p.showInlineToolBlock([{ call_id: id, func_name: "browser", header: "browser", preview: "" }], true); return p._live.form; };
+eq(pane._live.form, "none", "not before");
+eq(used(pane, "b1"), "small", "opened, here without room for more");
+localStorage.getItem = () => '{"form":"side"}';
+const asked = [];
+window.TS_SHELL = { hasSide: () => true, openBrowser: (ctx, auto) => { asked.push([ctx.wsId, auto].join()); return "shown"; } };
+const open = (id, focused) => {
+  const root = doc.createElement("div");
+  doc.body.appendChild(root);
+  const ctl = createInteractivePane(root, id, {});
+  if (focused) ctl.connect();
+  used(ctl.pane, id);
+  return ctl.pane._live;
+};
+eq(open("behind", false).form, "closed", "a chat behind only offers it");
+eq(asked.length, 0, "and leaves the side panel alone");
+eq(open("front", true).form, "none", "the one in front");
+eq(asked.join("|"), "front,true", "opens the side panel");
+""",
     "typing into the browser": """
 const { field } = browser();
 field.focus();
@@ -90,6 +115,22 @@ eq(doc.activeElement, doc.body, "not moved");
 say({ type: "held", on: false, ready: false });
 pane.resolveApproval(true, false, "", true, "c1");
 eq(doc.activeElement, box, "after the hand back it moves again");
+""",
+    "a button of the live window": """
+pane._live.smallBtn.focus();
+await card();
+eq(doc.activeElement, pane._live.smallBtn, "keeps it");
+""",
+    "signing out and in": """
+const { showLogin } = await import("file://ROOT/pebble/shared_static/auth.js");
+const ctl = createInteractivePane(doc.createElement("div"), "mine", {});
+const live = ctl.pane._live;
+for (const next of [() => { doc.getElementById = () => doc.createElement("div"); try { showLogin(); } catch { /* no real page */ } }, () => ctl.onLogin()]) {
+  live.use("computer");
+  live.chat.computer.shot = { app: "Notes" };
+  next();
+  eq([live.form, live.chat.computer.shot].join(), "none,", "closed and empty");
+}
 """,
     "a takeover that ends by itself": """
 for (const [n, end] of [{ type: "held", on: false, ready: false }, { type: "closed" }].entries()) {
@@ -177,7 +218,7 @@ def test_focus(tmp_path: Path, body: str) -> None:
         pytest.skip("node binary not available on PATH")
     script = tmp_path / "harness.mjs"
     script.write_text(
-        _SETUP.replace("ROOT", str(_ROOT)) + body + "\nconsole.log('OK');\nprocess.exit(0);\n",
+        (_SETUP + body).replace("ROOT", str(_ROOT)) + "\nconsole.log('OK');\nprocess.exit(0);\n",
         encoding="utf-8",
     )
     proc = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=20)

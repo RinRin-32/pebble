@@ -380,10 +380,8 @@ Each chat has its own session, without saved logins. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
 
-You can watch: a **Browser** tab opens in the side panel when the agent starts,
-with the address, the title and a ring where it clicks. Close it any time and
-reopen it with **Show browser** in the chat. On a phone the chat has a small
-live picture; tap it for full screen.
+You can watch in the [live window](#live-window), with the address, the title
+and a ring where the agent clicks.
 
 In a chat you own, **Take over** lets you use the page yourself, for example to
 log in, and the agent waits until you press **Hand back**. On a phone, tap and
@@ -392,6 +390,26 @@ the keyboard out of the page. What you type is not logged and not shown to the
 agent.
 
 ---
+
+### Live window
+
+Opens over the chat when the agent starts using the browser or an app on your
+Mac, and shows what it sees. For an app that is one picture per step, the same
+one the model gets, with a ring where it clicked and the step ("4 of 9") when
+several were approved together.
+
+- Drag it by its title, resize it at the corner. Both also work with the arrow
+  keys. It stays inside the messages and moves out of the way of approvals.
+- **–** makes it small, above the message box. On phones it is always small; tap
+  it for full screen, which ends when an approval comes. While one is open, a tap
+  makes it larger beside the approval instead.
+- **Side** docks it to the side panel.
+- **×** closes it for this turn; **Show live view** brings it back.
+- **Stop** stops the agent, like the button at the message box.
+
+Place, size and form are remembered per person in each browser. Everyone who can
+read a chat can watch its browser. Pictures of your Mac go to you alone, and the
+window keeps only the newest one, in memory. Signing out closes the window.
 
 ### computer
 

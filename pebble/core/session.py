@@ -1686,6 +1686,8 @@ class ChatSession:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
+        # The newest picture of the owner's Mac, for the owner only (server.py).
+        self.computer_view: dict[str, Any] | None = None
         self._app_names: dict[str, dict[str, str]] = {}  # by device
         self._app_names_later: dict[str, float] = {}
         self._agenda_seen = agenda.Seen()
@@ -2244,6 +2246,7 @@ class ChatSession:
         if self._device_client is None or self._device_client.ws_id != self._ws_id:
             self._device_client = DeviceClient(self._ws_id, owner)
             self._computer_seen = None
+            self.computer_view = None
             self._agenda_seen = agenda.Seen()
         return self._device_client
 
@@ -3780,6 +3783,7 @@ class ChatSession:
             # _reset_shared_state below) closes.
             self._envelope_nonce = fence.mint_nonce()
             self._sender_label_nonce = fence.mint_nonce()
+            self.computer_view = None
         self.messages = turns
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
@@ -19507,6 +19511,8 @@ class ChatSession:
                 "app": app,
                 "view": {k: v for k, v in data.items() if k != "screenshot"},
             }
+            before = (seen or {}).get("view") or {}
+            self._show_computer(data, before, item["params"], device)
             output = self._truncate_output(computer.format_view(data, device, item["find"]))
             if image:
                 self._report_tool_result(call_id, "computer", output)
@@ -19516,6 +19522,33 @@ class ChatSession:
                 ]
         self._report_tool_result(call_id, "computer", output)
         return call_id, output
+
+    def _show_computer(
+        self,
+        data: dict[str, Any],
+        before: dict[str, Any],
+        params: dict[str, Any],
+        device: str,
+        step: int = 0,
+        steps: int = 0,
+    ) -> None:
+        """Keep the window the Mac just sent for the owner to look at.
+
+        Everyone who reads the chat gets the event, so it says nothing.  The
+        picture is what the model gets: none if it cannot see pictures.
+        """
+        sees = self._get_capabilities().supports_vision
+        self.computer_view = {
+            "app": computer.line(computer.app_name(data)),
+            "device": computer.line(device),
+            "step": step,
+            "steps": steps,
+            "mark": computer.mark_at(before, data, params),
+            "image": (computer.screenshot(data, _IMAGE_SIZE_CAP) if sees else None) or "",
+        }
+        notify = getattr(self.ui, "on_computer_view", None)
+        if notify is not None:
+            notify()
 
     def _exec_steps(self, item: dict[str, Any]) -> tuple[str, str | list[dict[str, Any]]]:
         """Run approved steps one after the other, and stop at the first doubt.
@@ -19551,6 +19584,12 @@ class ChatSession:
                     "app": step.params["app"],
                     "view": {k: v for k, v in view.items() if k != "screenshot"},
                 }
+                aimed = (before or {}).get("view") or {}
+                try:
+                    target = computer.resolve(step.action, step.params, aimed)
+                except ValueError:
+                    target = {}  # then without a mark
+                self._show_computer(view, aimed, target, device, done, len(steps))
         except DeviceError as e:
             error = e
             if e.undone and before:
@@ -19731,6 +19770,7 @@ class ChatSession:
             self._msg_tokens = []
             old_ws_id = self._ws_id
             self._ws_id = uuid.uuid4().hex
+            self.computer_view = None
             # A brand-new ws_id is the same class of identity change as a
             # non-fork resume(): the old workstream's participant state must
             # not leak into this empty one, its trust nonces must not carry
