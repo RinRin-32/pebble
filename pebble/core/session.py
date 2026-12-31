@@ -9148,6 +9148,17 @@ class ChatSession:
                 }
             elif it.get("mcp_args"):
                 it["func_args"] = it["mcp_args"]
+            elif "func_args" not in it:
+                # No view of its own: the call as the model wrote it.  Left
+                # out when it cannot be read, and Auto then asks a person.
+                raw = it.get("_call_args")
+                with contextlib.suppress(TypeError, ValueError):
+                    parsed = json.loads(raw) if isinstance(raw, str) and raw else raw or {}
+                    if isinstance(parsed, dict):
+                        it["func_args"] = {
+                            k: honest_truncate(v, arg_budget) if isinstance(v, str) else v
+                            for k, v in parsed.items()
+                        }
 
         # Publish this judge generation as the session's current cancel event
         # BEFORE spawning the daemon, so the callback can detect when a later
@@ -9232,14 +9243,53 @@ class ChatSession:
         convo = conversation if conversation is not None else self.messages
         cfg = self._judge_cfg
         llm = not self._batch_auto_approved() or bool(cfg and cfg.llm_when_auto_approved)
-        heuristic_verdicts = judge.evaluate(
-            pending,
-            dicts_from_turns(convo),  # snapshot — daemon thread must not see mutations
-            callback=_on_verdict,
-            cancel_event=cancel_event,
-            done_callback=_on_done,
-            llm=llm,
-        )
+
+        # Auto mode: judged against what the person said in the chat itself,
+        # also inside a sub-agent, whose task the model wrote.
+        def _judge_for_auto(
+            callback: Callable[[Any], None], cancel: threading.Event, done: Callable[[], None]
+        ) -> list[Any]:
+            return judge.evaluate(
+                pending,
+                dicts_from_turns(self.messages),
+                callback=callback,
+                cancel_event=cancel,
+                done_callback=done,
+                for_auto=True,
+            )
+
+        def _judge_again() -> dict[str, dict[str, Any]]:
+            """For a card that is waiting when its chat is switched to Auto.
+
+            Returns the verdicts by call id; they arrive while the card waits.
+            """
+            again = threading.Event()
+            verdicts: dict[str, dict[str, Any]] = {}
+            with self._judge_events_lock:
+                self._judge_cancel_events.add(again)
+
+            def _retire() -> None:
+                with self._judge_events_lock:
+                    self._judge_cancel_events.discard(again)
+
+            _judge_for_auto(lambda v: verdicts.update({v.call_id: v.to_dict()}), again, _retire)
+            return verdicts
+
+        for_auto = llm and ui_takes_event and self.ui.auto_mode()  # type: ignore[attr-defined]
+        for it in pending:
+            it["_judged_for_auto"] = for_auto
+            it["_judge_again"] = _judge_again
+        if for_auto:
+            heuristic_verdicts = _judge_for_auto(_on_verdict, cancel_event, _on_done)
+        else:
+            heuristic_verdicts = judge.evaluate(
+                pending,
+                dicts_from_turns(convo),  # snapshot — daemon thread must not see mutations
+                callback=_on_verdict,
+                cancel_event=cancel_event,
+                done_callback=_on_done,
+                llm=llm,
+            )
 
         # Attach heuristic verdicts to items for the approval UI
         for item, verdict in zip(pending, heuristic_verdicts, strict=True):
@@ -10124,7 +10174,10 @@ class ChatSession:
         from pebble.core.memory import sanitize_error_text
 
         try:
-            return self._prepare_tool(tc)
+            item = self._prepare_tool(tc)
+            # For tools without a view of their own in ``_evaluate_intent``.
+            item["_call_args"] = tc.get("function", {}).get("arguments")
+            return item
         except (KeyboardInterrupt, GenerationCancelled):
             raise
         except Exception as exc:

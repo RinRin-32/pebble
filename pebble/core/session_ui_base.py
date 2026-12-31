@@ -36,6 +36,7 @@ import time
 import uuid
 from typing import Any
 
+from pebble.core import approval_mode
 from pebble.core.log import get_logger
 
 log = get_logger(__name__)
@@ -396,9 +397,21 @@ class AutoApproveReason:
     AUTO_APPROVE_TOOLS = "auto_approve_tools"
     SMART_APPROVAL = "smart_approval"
     FULL_ACCESS = "full_access"
+    #: The chat is on Auto and the judge cleared the call
+    #: (:mod:`pebble.core.approval_mode`).
+    AUTO_MODE = "auto_mode"
 
     ALL: frozenset[str] = frozenset(
-        {SKILL, ALWAYS, POLICY, BLANKET, AUTO_APPROVE_TOOLS, SMART_APPROVAL, FULL_ACCESS}
+        {
+            SKILL,
+            ALWAYS,
+            POLICY,
+            BLANKET,
+            AUTO_APPROVE_TOOLS,
+            SMART_APPROVAL,
+            FULL_ACCESS,
+            AUTO_MODE,
+        }
     )
 
 
@@ -1592,6 +1605,11 @@ class SessionUIBase:
         # ``every_time``: a click or keystroke on the owner's own computer.
         # Nothing set up beforehand answers for it, except a policy that denies.
         must_ask = has_budget_override or any(it.get("every_time") for it in items)
+        # Auto has its own rule for ``every_time``: a tool may call one of its
+        # calls routine (``approval_mode.may_run_in_auto``).
+        auto_possible = not has_budget_override and all(
+            approval_mode.may_run_in_auto(it) for it in items if it.get("needs_approval")
+        )
 
         # -- Tool policy evaluation -----------------------------------------------
         # Check admin-defined tool policies before the auto_approve check.
@@ -1723,14 +1741,16 @@ class SessionUIBase:
         # ``approve``.  Skipped under blanket auto-approve (everything is
         # approved already) and when a ``__budget_override__`` pseudo-tool
         # is present (it must always reach a human).
-        if (
-            pending
-            and self.smart_approvals_enabled
-            and not blanket_active
-            and not full_access_active
-            and not must_ask
-        ):
-            pending = self._apply_smart_approvals(pending)
+        #
+        # The chat's own choice comes first: Auto works without the global
+        # setting and is stricter, Ask switches the setting off for this chat.
+        if pending and not blanket_active and not full_access_active:
+            choice = self._chosen_mode()
+            if choice == approval_mode.AUTO:
+                if auto_possible:
+                    pending = self._apply_smart_approvals(pending, auto_mode=True)
+            elif choice != approval_mode.ASK and self.smart_approvals_enabled and not must_ask:
+                pending = self._apply_smart_approvals(pending)
 
         if not pending or blanket_active or full_access_active:
             if blanket_active and pending:
@@ -1895,11 +1915,13 @@ class SessionUIBase:
         # to restore the normal approve_request → intent_verdict ordering so
         # the live chip updates.  No-op in the normal async flow (cache is
         # empty here) and when the feature is off.
-        if self.smart_approvals_enabled:
+        if self.smart_approvals_enabled or any(it.get("_judged_for_auto") for it in items):
             self._replay_pending_verdicts(items)
-        drained_by_full_access = False
+        drained_by = ""
         try:
-            decided, drained_by_full_access = self._wait_for_decision(cycle, must_ask)
+            decided, drained_by = self._wait_for_decision(
+                cycle, must_ask, pending if auto_possible else []
+            )
             if not decided:
                 # Approval timed out (e.g., user disconnected). Deny via
                 # resolve_approval so verdicts and state are updated
@@ -1921,12 +1943,12 @@ class SessionUIBase:
             self._unregister_approval_cycle(cycle)
         approved, feedback = cycle.result
 
-        if drained_by_full_access:
-            # Armed while this card was showing.  Tag + record like the
+        if drained_by:
+            # Switched while this card was showing.  Tag + record like the
             # pre-prompt drain so the dashboard ring buffer and the
-            # ``tool.auto_approved`` audit row name full access, not a
-            # human, as what cleared these calls.
-            self._tag_auto_approved(pending, AutoApproveReason.FULL_ACCESS)
+            # ``tool.auto_approved`` audit row name full access or Auto, not
+            # a human, as what cleared these calls.
+            self._tag_auto_approved(pending, drained_by)
             self._record_auto_approves(pending)
 
         if not approved:
@@ -1967,8 +1989,30 @@ class SessionUIBase:
             log.debug("full_access.read_failed ws=%s", self.ws_id, exc_info=True)
             return False
 
-    def _wait_for_decision(self, cycle: ApprovalCycle, must_ask: bool) -> tuple[bool, bool]:
-        """Block until *cycle* is resolved: ``(decided, drained_by_full_access)``.
+    def _chosen_mode(self) -> str:
+        """The chat's own choice: ``ask``, ``auto`` or ``""``."""
+        try:
+            from pebble.core.storage._registry import get_storage
+
+            return approval_mode.chosen(get_storage(), self.ws_id)
+        except Exception:
+            log.debug("approval_mode.read_failed ws=%s", self.ws_id, exc_info=True)
+            return approval_mode.ASK
+
+    def auto_mode(self) -> bool:
+        """Whether the judge decides in place of a person right now."""
+        return self._chosen_mode() == approval_mode.AUTO
+
+    def _wait_for_decision(
+        self, cycle: ApprovalCycle, must_ask: bool, for_auto: list[dict[str, Any]]
+    ) -> tuple[bool, str]:
+        """Block until *cycle* is resolved: ``(decided, what drained it)``.
+
+        The second is the auto-approve reason, or ``""`` when a person decided.
+        *for_auto* are the calls the judge may clear if the chat is switched
+        to Auto meanwhile (empty: none).  Their verdict so far does not count:
+        that judge also saw what web pages and files say, so a new one is
+        asked, once per card.
 
         Same total budget as the single ``event.wait`` this replaces.  When
         full access could clear the batch, the wait is sliced so a session
@@ -1978,28 +2022,80 @@ class SessionUIBase:
         never clears it, so polling would be wasted reads.
         """
         timeout = self._APPROVAL_WAIT_TIMEOUT
-        if must_ask or not self.ws_id:
-            return cycle.event.wait(timeout=timeout), False
+        # A judge that already ruled for Auto sent the card here.
+        if any(it.get("_judged_for_auto") or not it.get("_judge_again") for it in for_auto):
+            for_auto = []
+        if (must_ask and not for_auto) or not self.ws_id:
+            return cycle.event.wait(timeout=timeout), ""
+        verdicts: dict[str, dict[str, Any]] | None = None
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                return cycle.event.is_set(), False
+                return cycle.event.is_set(), ""
             if cycle.event.wait(timeout=min(remaining, self._FULL_ACCESS_POLL_SECONDS)):
-                return True, False
-            if not self._full_access_armed():
+                return True, ""
+            if not must_ask and self._full_access_armed():
+                reason = AutoApproveReason.FULL_ACCESS
+            elif for_auto and self.auto_mode():
+                if verdicts is None:
+                    try:
+                        verdicts = for_auto[0]["_judge_again"]()
+                    except Exception:
+                        log.warning("approval_mode.judge_failed", ws_id=self.ws_id, exc_info=True)
+                        for_auto = []
+                    continue
+                if not self._cleared_for_auto(for_auto, verdicts):
+                    continue
+                for it in for_auto:
+                    it["_llm_verdict"] = verdicts[it["call_id"]]
+                reason = AutoApproveReason.AUTO_MODE
+            else:
                 continue
             # ``None`` means a person (or a cancel sweep) resolved this cycle
             # first; their decision stands, and the next wait sees the event.
             if self.resolve_approval(True, None, cycle_id=cycle.cycle_id) is not None:
-                return True, True
+                return True, reason
+
+    def _cleared_for_auto(
+        self, items: list[dict[str, Any]], verdicts: dict[str, dict[str, Any]]
+    ) -> bool:
+        """Whether *verdicts* clear every one of *items* in Auto."""
+        ids = {it.get("call_id", "") for it in items}
+        if "" in ids or len(ids) != len(items):
+            return False
+        return all(
+            approval_mode.judge_sees_whole_call(it)
+            and self._qualifies(verdicts.get(it["call_id"]), it.get("_heuristic_verdict") or {})
+            and approval_mode.judge_finds_harmless(
+                verdicts[it["call_id"]], it.get("_heuristic_verdict") or {}
+            )
+            for it in items
+        )
+
+    def _qualifies(self, llm: dict[str, Any] | None, heuristic: dict[str, Any]) -> bool:
+        """A completed, confident ``approve``, and no fixed rule against it."""
+        return (
+            llm is not None
+            and llm.get("tier") == "llm"
+            and llm.get("recommendation") == "approve"
+            and self._verdict_confidence(llm) >= self.smart_approval_threshold
+            and heuristic.get("recommendation") != "deny"
+            and heuristic.get("risk_level") != "critical"
+        )
 
     # ------------------------------------------------------------------
     # Smart Approvals (judge.smart_approvals)
     # ------------------------------------------------------------------
 
-    def _apply_smart_approvals(self, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _apply_smart_approvals(
+        self, pending: list[dict[str, Any]], *, auto_mode: bool = False
+    ) -> list[dict[str, Any]]:
         """Auto-approve a tool batch the LLM judge cleared confidently.
+
+        With *auto_mode* the chat is on Auto: the caller has checked who may
+        run (``approval_mode.may_run_in_auto``), the judge must have ruled on
+        its Auto view, and the bar is higher.
 
         **Batch-atomic.**  Waits (bounded by ``smart_approval_wait_seconds``)
         for the async LLM verdicts of EVERY pending call, then auto-approves
@@ -2038,7 +2134,11 @@ class SessionUIBase:
             return pending
         # Calls that act on someone's behalf (a click in the browser) are for
         # a person to decide, whatever the judge thinks of them.
-        if any(it.get("human_only") for it in pending):
+        if not auto_mode and any(it.get("human_only") for it in pending):
+            return pending
+        if auto_mode and not all(
+            it.get("_judged_for_auto") and approval_mode.judge_sees_whole_call(it) for it in pending
+        ):
             return pending
         # The whole batch must be eligible before we pay the verdict wait:
         #   - every pending call must be a judged candidate — an unjudged
@@ -2061,7 +2161,6 @@ class SessionUIBase:
             return pending
         self._await_llm_verdicts(needed, self.smart_approval_wait_seconds)
 
-        threshold = self.smart_approval_threshold
         # This batch's judge generation — every cached verdict must have
         # been delivered by THIS spawn's daemon.  A verdict of a stale
         # generation (prior turn's run-to-completion daemon + a provider
@@ -2081,21 +2180,22 @@ class SessionUIBase:
                 # "llm_fallback" error carry-over ("heuristic" never lands in
                 # this cache) — recommending "approve" at/above threshold,
                 # delivered by this batch's own judge generation.
+                hv = it.get("_heuristic_verdict") or {}
                 if (
                     v is None
-                    or v.get("tier") != "llm"
-                    or v.get("recommendation") != "approve"
-                    or self._verdict_confidence(v) < threshold
+                    or not self._qualifies(v, hv)
+                    or (auto_mode and not approval_mode.judge_finds_harmless(v, hv))
                     or (
                         expected_gen is not None
                         and self._verdict_origins.get(cid) != id(expected_gen)
                     )
                 ):
                     return pending  # one fails → none of the batch auto-approves
-                hv = it.get("_heuristic_verdict") or {}
-                if hv.get("recommendation") == "deny" or hv.get("risk_level") == "critical":
-                    return pending  # explicit deterministic danger flag → human
                 qualified[cid] = v
+
+        # The judge can take a while; the person may have switched meanwhile.
+        if auto_mode and not self.auto_mode():
+            return pending
 
         # Whole batch qualified.  Clear the gate flag (mirrors the policy
         # ``allow`` branch) so each call is treated as resolved: the coord
@@ -2107,9 +2207,10 @@ class SessionUIBase:
         for it in candidates:
             it["needs_approval"] = False
             it["_llm_verdict"] = qualified.get(it.get("call_id", ""))
-        self._tag_auto_approved(candidates, AutoApproveReason.SMART_APPROVAL)
-        self._finalize_smart_verdicts(needed)
-        log.info("judge.smart_approval", ws_id=self.ws_id, approved=len(candidates))
+        reason = AutoApproveReason.AUTO_MODE if auto_mode else AutoApproveReason.SMART_APPROVAL
+        self._tag_auto_approved(candidates, reason)
+        self._finalize_smart_verdicts(needed, reason)
+        log.info("judge.smart_approval", reason=reason, ws_id=self.ws_id, approved=len(candidates))
         return []
 
     @staticmethod
@@ -2150,8 +2251,8 @@ class SessionUIBase:
                     return
                 self._verdict_cond.wait(timeout=remaining)
 
-    def _finalize_smart_verdicts(self, smart_ids: set[str]) -> None:
-        """Stamp ``smart_approval`` on the LLM verdicts of auto-approved calls.
+    def _finalize_smart_verdicts(self, smart_ids: set[str], reason: str) -> None:
+        """Stamp *reason* on the LLM verdicts of auto-approved calls.
 
         The verdicts arrived during ``_await_llm_verdicts`` — before any
         cycle existed for this round (the gate registers its
@@ -2170,10 +2271,10 @@ class SessionUIBase:
             for cid in smart_ids:
                 v = self._llm_verdicts.get(cid)
                 if v is not None:
-                    v["user_decision"] = AutoApproveReason.SMART_APPROVAL
+                    v["user_decision"] = reason
                     stamped.append(v)
         if stamped:
-            self._persist_verdict_decisions(stamped, AutoApproveReason.SMART_APPROVAL)
+            self._persist_verdict_decisions(stamped, reason)
 
     def _replay_pending_verdicts(self, items: list[dict[str, Any]]) -> None:
         """Re-emit already-cached LLM verdicts for the human-pending calls.

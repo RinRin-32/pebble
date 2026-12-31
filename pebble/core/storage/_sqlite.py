@@ -82,6 +82,7 @@ from pebble.core.storage._schema import (
     user_capabilities,
     user_git_credentials,
     user_roles,
+    user_settings,
     users,
     voice_settings,
     watches,
@@ -1691,6 +1692,7 @@ class SQLiteBackend:
             conn.execute(sa.delete(mcp_oauth_pending).where(mcp_oauth_pending.c.user_id == user_id))
             conn.execute(sa.delete(user_allowed_tts).where(user_allowed_tts.c.user_id == user_id))
             conn.execute(sa.delete(voice_settings).where(voice_settings.c.user_id == user_id))
+            conn.execute(sa.delete(user_settings).where(user_settings.c.user_id == user_id))
             result = conn.execute(sa.delete(users).where(users.c.user_id == user_id))
             conn.commit()
             return result.rowcount > 0
@@ -1910,6 +1912,26 @@ class SQLiteBackend:
                 insert(voice_settings)
                 .values(user_id=user_id, **values)
                 .on_conflict_do_update(index_elements=["user_id"], set_=values)
+            )
+            conn.commit()
+
+    def get_user_setting(self, user_id: str, key: str) -> str:
+        with self._conn() as conn:
+            row = conn.execute(
+                sa.select(user_settings.c.value).where(
+                    user_settings.c.user_id == user_id, user_settings.c.key == key
+                )
+            ).fetchone()
+            return str(row[0]) if row else ""
+
+    def set_user_setting(self, user_id: str, key: str, value: str) -> None:
+        from sqlalchemy.dialects.sqlite import insert
+
+        with self._conn() as conn:
+            conn.execute(
+                insert(user_settings)
+                .values(user_id=user_id, key=key, value=value)
+                .on_conflict_do_update(index_elements=["user_id", "key"], set_={"value": value})
             )
             conn.commit()
 

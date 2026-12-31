@@ -1080,6 +1080,14 @@ class StorageBackend(Protocol):
         """Store them."""
         ...
 
+    def get_user_setting(self, user_id: str, key: str) -> str:
+        """One of the person's own settings, or ``""``."""
+        ...
+
+    def set_user_setting(self, user_id: str, key: str, value: str) -> None:
+        """Store it."""
+        ...
+
     def list_workstream_pins(self, user_id: str) -> list[str]:
         """Ws_ids the user pinned, oldest pin first."""
         ...

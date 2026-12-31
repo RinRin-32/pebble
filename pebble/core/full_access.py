@@ -258,14 +258,16 @@ def set_armed(
 
     before = _config(storage, ws_id) or {}
     was_armed = before.get(KEY_ARMED) == _ARMED
-    storage.save_workstream_config(
-        ws_id,
-        {
-            KEY_ARMED: _ARMED if armed else _DISARMED,
-            KEY_BY: actor,
-            KEY_AT: datetime.now(UTC).isoformat(timespec="seconds"),
-        },
-    )
+    change = {
+        KEY_ARMED: _ARMED if armed else _DISARMED,
+        KEY_BY: actor,
+        KEY_AT: datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    if armed:
+        # Disarming promises that calls ask again, so an earlier choice of
+        # Auto (pebble.core.approval_mode) must not come back then.
+        change["approval_mode"] = ""
+    storage.save_workstream_config(ws_id, change)
     # Actor and surface only — the request's token never reaches the audit
     # row or the log.
     record_audit(

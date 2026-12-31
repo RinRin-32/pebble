@@ -57,6 +57,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Choose how each chat asks for approval.** At the message box: Ask, Auto, or
+  Full access for those who may use it. In Auto, calls the judge finds harmless
+  run by themselves and everything else asks you. You can switch at any time,
+  also while a card waits, and set what your new chats start with under
+  Approvals. In Auto the judge does not see web pages or files, so their text
+  cannot talk it into a yes. Migration 087. See `docs/auto-approve.md`.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked
