@@ -273,11 +273,16 @@ def test_other_text_is_pasted_as_always_and_a_bad_one_stays() -> None:
 
 
 def test_the_check_says_what_it_found() -> None:
-    found = {"details": {"supply_chain": {"score": 2.5, "flags": ["pipe_to_shell"]}, "content": {}}}
+    found = {
+        "details": {
+            "supply_chain": {"score": 2.5, "flags": ["pipe_to_shell", "unknown_tool(read_file)"]},
+            "content": {},
+        }
+    }
     skill = _skill(risk_level="medium", scan_report=json.dumps(found))
     run = _run("skill-review1", 'await press("Check again");', skill)
     assert "Some risk" in run["text"]
-    assert "What it downloads|2.5 of 4, pipe to shell" in run["text"]
+    assert "What it downloads|2.5 of 4, pipe to shell, unknown tool(read_file)" in run["text"]
     assert "Ways to misuse it" not in run["text"]
     assert run["sent"] == [["POST", _SKILLS + "/review1/rescan", None]]
 

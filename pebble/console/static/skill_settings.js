@@ -252,7 +252,10 @@
           label,
           [
             (d.score || 0).toFixed(1) + " of 4",
-            ...(d.flags || []).map((f) => f.replaceAll("_", " ")),
+            ...(d.flags || []).map((f) =>
+              // Not in the name of a tool that follows in brackets.
+              f.replace(/^\w+/, (what) => what.replaceAll("_", " ")),
+            ),
           ].join(", "),
         ),
       );
