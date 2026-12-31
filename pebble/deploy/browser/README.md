@@ -20,7 +20,7 @@ Then set **Settings → tools → browser_url** to `http://browser-gateway:8000`
 
 With all browsers taken, a chat may take over one that was idle for 2 minutes.
 A browser unused for 10 minutes is closed, and
-one that was left running without a chat is ended within a minute. Nothing is kept, unless a person
+one that was left running without a chat is ended after about a minute. Nothing is kept, unless a person
 switched on [saved logins](#saved-logins).
 
 ## Watching it
