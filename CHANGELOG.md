@@ -359,6 +359,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Nodes, server settings and certificates are pages of the settings**, for the computer and
+  the phone. Server settings have names instead of keys, can be searched, and show what is
+  wrong beside the field. "Voices for everyone" is under Models now.
 - **Coding jobs, Knowledge and the Map of skills are pages of the settings**, for the computer
   and the phone. Each note has a page of its own with links to its neighbours, notes can be
   searched, and a skill in the map opens its page. Coding jobs show the repository's name

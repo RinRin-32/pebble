@@ -532,7 +532,11 @@
       lead: "The machines pebble runs on, and how they are set up.",
       icon: "M6 4h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M6 13h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2M8 7.5v0M8 16.5v0",
       tabs: { "node-metadata": "Nodes", settings: "Server settings", tls: "Certificates" },
-      voices: true,
+      loads: {
+        "node-metadata": "loadNodes",
+        settings: "loadServerSettings",
+        tls: "loadCertificates",
+      },
     },
   ];
 
@@ -604,21 +608,11 @@
         button("Open", () => window.TS_SHELL.openAdmin(tab), { name: label }),
       ]),
     );
-    if (entry.voices && holds("admin.models"))
-      rows.push(
-        row("Voices for everyone", "Used by people who choose none.", [
-          button("Open", () => window.TS_SHELL.settings.open("everyones-voices"), {
-            name: "Voices for everyone",
-          }),
-        ]),
-      );
     root.append(card(...rows));
   }
 
   function administration() {
-    return ADMIN.filter(
-      (e) => openTabs(e).length || (e.voices && holds("admin.models")),
-    ).map((e) =>
+    return ADMIN.filter((e) => openTabs(e).length).map((e) =>
       e.loads
         ? tabPage(e, openTabs(e)[0][0], e.id)
         : { ...e, render: (root) => renderEntry(e, root) },
@@ -693,7 +687,7 @@
     id: "everyones-voices",
     label: "Voices for everyone",
     lead: "Used by people who choose none.",
-    parent: "server",
+    parent: "models",
     render: (root) => window.loadVoiceSettings(root, "everyone"),
   };
 
