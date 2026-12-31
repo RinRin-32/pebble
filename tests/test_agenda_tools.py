@@ -568,6 +568,29 @@ def test_a_look_that_failed_otherwise_stays_there(session: Any, code: str) -> No
     assert [device for device, _, _ in client.sent] == ["phone"]
 
 
+def test_a_device_that_is_just_gone_is_passed_over(session: Any) -> None:
+    client = session._device_client
+    client.here = [MAC, PHONE]
+    session._agenda_seen.device.clear()
+    client.on_mac = {
+        action: DeviceError("disconnected", undone=True)
+        for action in ("calendar_list", "calendar_create")
+    }
+    assert "Calendars on My iPhone" in _run(session, "calendar", action="calendars")
+
+
+@pytest.mark.parametrize("code", ["denied", "stopped", "cancelled"])
+def test_a_no_on_the_second_device_is_final(session: Any, code: str) -> None:
+    client = session._device_client
+    client.here = [MAC, PHONE, {**PHONE, "device_id": "third"}]
+    session._agenda_seen.device.clear()
+    client.on_mac = {"calendar_list": DeviceError("off")}
+    client.answers["calendar_list"] = DeviceError(code)
+    client.sent.clear()
+    assert _run(session, "calendar", action="calendars").startswith("Error")
+    assert [device for device, _, _ in client.sent] == ["mac", "phone"]
+
+
 def _unclear(
     s: Any, tool: str = "calendar", device: str = "phone", name: str = "", **new: Any
 ) -> None:

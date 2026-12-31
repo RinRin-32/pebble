@@ -11935,6 +11935,7 @@ class ChatSession:
             "params": plan.params,
             "device_id": device_id,
             "device": name,
+            "any_device": True,
             "asks": asks,
             "judge_args": {"action": plan.action, "what": "\n".join(lines)},
         }
@@ -20198,31 +20199,45 @@ class ChatSession:
             ]
         return call_id, output
 
-    def _ask_agenda(self, item: dict[str, Any]) -> dict[str, Any] | str:
-        """The device's answer, or the error text, already reported.
+    def _look_or_next(self, item: dict[str, Any]) -> dict[str, Any]:
+        """The device's answer.  *item* then names the device it came from.
 
-        A look goes to another device when this one cannot be read now.  A change
-        never does.
+        A look goes to the next device while one cannot be read now.  A change never
+        does (``any_device``), and any other refusal, such as the person's, is final.
         """
+        action = item["plan"].action
+        try:
+            return self._send_to_device(item, action, 30)
+        except DeviceError as e:
+            if not item["any_device"] or not e.not_now:
+                raise
+            first = e
+        moved = f"{item['device']} could not be read: {computer.line(str(first), 300)}"
+        for other in self._other_devices(item["func_name"], item["device_id"]):
+            there = {
+                "device_id": str(other.get("device_id")),
+                "device": computer.line(other.get("name")),
+            }
+            try:
+                data = self._send_to_device({**item, **there}, action, 30)
+            except DeviceError as e:
+                if e.code == "not_approved":  # the location, which each device needs a yes for
+                    item.setdefault("needs_yes", there)
+                elif not e.not_now:
+                    item.update(there)
+                    raise
+                continue
+            item.update(there, moved=moved)
+            return data
+        raise first
+
+    def _ask_agenda(self, item: dict[str, Any]) -> dict[str, Any] | str:
+        """The device's answer, or the error text, already reported."""
         plan = item["plan"]
         try:
-            return self._send_to_device(item, plan.action, 30)
+            return self._look_or_next(item)
         except DeviceError as e:
             error = e
-        if item["any_device"] and error.code in ("locked", "off", "permission"):
-            for other in self._other_devices(item["func_name"], item["device_id"]):
-                there = {
-                    **item,
-                    "device_id": str(other.get("device_id")),
-                    "device": computer.line(other.get("name")),
-                    "moved": f"{item['device']} could not be read: {computer.line(str(error), 300)}",
-                }
-                try:
-                    data = self._send_to_device(there, plan.action, 30)
-                except DeviceError:
-                    continue
-                item.update(there)
-                return data
         if plan.changes and error.maybe_saved:
             self._agenda_seen.unclear(plan, item["device_id"], item["device"])
         return self._device_failed(item, error, acting=plan.changes, refusal_is_no=True)
@@ -20291,7 +20306,7 @@ class ChatSession:
         call_id, device_id, plan = item["call_id"], item["device_id"], item["plan"]
         try:
             try:
-                data = self._send_to_device(item, plan.action, 30)
+                data = self._look_or_next(item)
             except DeviceError as e:
                 if e.code == "not_approved":
                     self._location_until.pop(device_id, None)
@@ -20304,10 +20319,16 @@ class ChatSession:
             output = places.answer(plan, data, item["device"])
         except (DeviceError, ValueError) as e:
             why = places.why_not(e, item["device"]) if isinstance(e, DeviceError) else str(e)
+            if other := item.get("needs_yes"):
+                self._location_until.pop(other["device_id"], None)
+                self._agenda_seen.device["location"] = other["device_id"]
+                why += f". Or call it again: then the user is asked for {other['device']}"
             self._report_tool_result(call_id, "location", f"Error: {why}", is_error=True)
             self._check_cancelled()
             return call_id, f"Error: {why}"
-        self._agenda_seen.device["location"] = device_id
+        if moved := item.get("moved"):
+            output = f"{moved}\n{output}"
+        self._agenda_seen.device["location"] = item["device_id"]
         self._report_tool_result(call_id, "location", output)
         return call_id, output
 
