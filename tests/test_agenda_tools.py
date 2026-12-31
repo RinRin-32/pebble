@@ -619,6 +619,7 @@ def test_nothing_is_added_twice_on_one_device(
     now = time.monotonic()
     monkeypatch.setattr(time, "monotonic", lambda: now + agenda.DOUBT_SECONDS + 1)
     _run(session, "calendar", action="calendars")
+    assert not _prepare(session, "calendar", **NEW)["routine"]
     client.answers["calendar_events"] = DeviceError("failed")
     _run(session, "calendar", **events)
     session._agenda_seen.looked("calendar", "phone", before)
