@@ -295,6 +295,7 @@ async def delete_profile(folder: Path) -> None:
 async def end_strays(suspects: set[int]) -> set[int]:
     """End browsers that belong to no open session.  Returns the next *suspects*."""
     # No waiting between looking and ending: a new session could take the name.
+    alone: set[int]
     left, alone = strays(set(sessions), suspects)
     for pid in left:
         with contextlib.suppress(OSError):
