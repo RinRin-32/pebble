@@ -11,7 +11,8 @@ import os
 import subprocess
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
@@ -354,6 +355,43 @@ class TestPublish:
         agent("fetch", "-q", "origin")
         agent("merge", "-q", "--no-edit", "origin/main")
         publish.push_branch(wt, CRED, "pebble/ws1", URL)
+
+    def test_only_that_branch_while_it_publishes(
+        self, host: Host, acting: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        wt = _worktree()
+        _run("commit", "-qm", "work", "--allow-empty", cwd=wt)
+        before = _run("rev-parse", "main", cwd=host.repo)
+        others: list[int] = []
+
+        def run(args: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
+            if "push" in args:  # another command that found the address
+                other = ["git", "push", URL, "HEAD:refs/heads/main"]
+                others.append(subprocess.run(other, **kw).returncode)
+            return subprocess.run(args, **kw)
+
+        monkeypatch.setattr(publish, "subprocess", SimpleNamespace(run=run))
+        publish.push_branch(wt, CRED, "pebble/ws1", URL)
+        assert others and others[0] != 0
+        assert _run("rev-parse", "main", cwd=host.repo) == before
+
+    def test_tags_are_left_out(self, host: Host, acting: None) -> None:
+        wt = _worktree()
+        _run("config", "push.followTags", "true", cwd=wt)
+        _run("commit", "-qm", "work", "--allow-empty", cwd=wt)
+        _run("tag", "-a", "v1", "-m", "v1", cwd=wt)
+        publish.push_branch(wt, CRED, "pebble/ws1", URL)
+        assert _run("tag", cwd=host.repo) == ""
+
+    def test_missing_older_commits_are_named(self, host: Host, acting: None) -> None:
+        wt = _worktree()
+        _run("commit", "-qm", "two", "--allow-empty", cwd=host.root / "seed")
+        _run("push", "-q", "origin", "HEAD:main", cwd=host.root / "seed")
+        with git_access(CRED, URL) as access:
+            fetch = ["git", "fetch", "-q", "--depth", "1", "origin", "main"]
+            subprocess.run(fetch, cwd=wt, env=access.env, check=True)
+        with pytest.raises(publish.PublishError, match="--unshallow"):
+            publish.push_branch(wt, CRED, "pebble/ws1", URL)
 
 
 class TestExpiredToken:

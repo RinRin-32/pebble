@@ -315,8 +315,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 - **Binding a repository no longer deletes unpublished branches of other chats.** The
   refresh of the shared mirror removed every branch the remote did not have. The remote's
-  branches are now kept apart, as `origin/<branch>`; existing mirrors are changed at the
-  next `bind_repo`.
+  branches are now kept apart, as `origin/<branch>`; existing mirrors are changed when a
+  node starts. In those, a plain `git push` also deleted branches on the remote.
+- **A chat's files can no longer end up in another repository.** Binding a second
+  repository kept the files of the first and published them to the second. It is refused
+  now, and the approval card of `publish_work` names the repository.
+- **A new worktree continues from the chat's branch if there is one**, instead of
+  resetting it and losing commits that were not pushed.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.

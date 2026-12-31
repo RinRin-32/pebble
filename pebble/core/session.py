@@ -18118,7 +18118,7 @@ class ChatSession:
             f"Working directory is now {info.path} — shell and file tools run there."
             f"{graph_note}"
         )
-        out += "".join(f"\nWarning: {note}" for note in notes)
+        out += "".join(f"\nNote: {note}" for note in [*notes, info.note] if note)
         self._report_tool_result(call_id, "bind_repo", out)
         return call_id, out
 
@@ -18316,17 +18316,19 @@ class ChatSession:
             "push": "\U0001f4e4 publish_work (push branch)",
             "pr": "\U0001f4e4 publish_work (open pull request)",
         }[action]
-        branch = ""
+        branch = repo_id = repo_url = ""
         cwd = self._workspace_cwd() if action != "status" else None
         if cwd:
             from pathlib import Path
 
             from pebble.core import publish
             from pebble.core.git_identity import ResolvedCredential
-            from pebble.core.workspace import default_branch
+            from pebble.core.workspace import check_worktree, default_branch
 
             nobody = ResolvedCredential(token="", host="", login="", source="none")
+            repo_id, repo_url = self._bound_repo_id(), self._bound_repo_url()
             try:
+                check_worktree(repo_id, self._ws_id)
                 branch = publish.current_branch(Path(cwd), nobody)
             except Exception as exc:
                 return {
@@ -18334,18 +18336,27 @@ class ChatSession:
                     "func_name": "publish_work",
                     "error": f"Error reading worktree: {exc}",
                 }
-            if branch in ("HEAD", default_branch(self._bound_repo_id() or "")):
+            if branch in ("HEAD", default_branch(repo_id)):
                 return {
                     "call_id": call_id,
                     "func_name": "publish_work",
                     "error": f"Error: {branch} is not pushed. Switch to a branch for this "
                     "work first (git switch -c <name>).",
                 }
-            header += f" {branch}"
+            if not repo_url:
+                return {
+                    "call_id": call_id,
+                    "func_name": "publish_work",
+                    "error": "Error: the repository of this chat is not registered any more, or "
+                    "could not be looked up. Nothing was pushed.",
+                }
+            header += f": {branch} to {repo_url}"
         return {
             "call_id": call_id,
             "func_name": "publish_work",
             "branch": branch,
+            "repo_id": repo_id,
+            "repo_url": repo_url,
             "header": header,
             "preview": f"    {DIM}{(args.get('message') or '')[:120]}{RESET}",
             # Pushing is outward-facing and hard to take back: it puts code on
@@ -18368,7 +18379,7 @@ class ChatSession:
         from pathlib import Path
 
         from pebble.core import publish
-        from pebble.core.workspace import default_branch
+        from pebble.core.workspace import check_worktree, default_branch
 
         def _fail(msg: str) -> tuple[str, str]:
             self._report_tool_result(call_id, "publish_work", msg, is_error=True)
@@ -18385,6 +18396,7 @@ class ChatSession:
 
         if action == "status":
             try:
+                check_worktree(self._bound_repo_id(), self._ws_id)
                 branch = publish.current_branch(cwd, cred)
                 pending = publish.pending_changes(cwd, cred)
             except Exception as exc:
@@ -18414,6 +18426,13 @@ class ChatSession:
 
         message = item["message"]
         try:
+            # What was approved: this branch of this repository.
+            if self._bound_repo_id() != item["repo_id"]:
+                return _fail(
+                    "Error: this chat was bound to another repository after the approval. "
+                    "Nothing was pushed."
+                )
+            check_worktree(item["repo_id"], self._ws_id)
             branch = publish.current_branch(cwd, cred)
             if branch != item["branch"]:
                 return _fail(
@@ -18429,20 +18448,20 @@ class ChatSession:
                         "and a commit needs a message describing them."
                     )
                 sha = publish.commit_all(cwd, cred, message)
-            publish.push_branch(cwd, cred, branch, self._bound_repo_url())
+            publish.push_branch(cwd, cred, branch, item["repo_url"])
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
 
         parts = [f"Pushed {branch}" + (f" ({sha})" if sha else " (no new commits)")]
         parts.append(f"Credential: {cred.source}")
         if action == "pr":
-            base = item["base"] or default_branch(self._bound_repo_id() or "") or "main"
+            base = item["base"] or default_branch(item["repo_id"]) or "main"
             title = item["title"] or (message.splitlines() or ["Automated change"])[0]
             body = item["body"] or "Opened by pebble from a dispatched coding run."
             try:
                 url = publish.open_pull_request(
                     cred,
-                    self._bound_repo_url(),
+                    item["repo_url"],
                     title=title,
                     body=body,
                     base=base,
@@ -18562,6 +18581,14 @@ class ChatSession:
             return call_id, msg
 
         denial = self._code_dispatch_denied()
+        if not denial:
+            # The agent can push while it runs.
+            from pebble.core.workspace import check_worktree
+
+            try:
+                check_worktree(self._bound_repo_id(), self._ws_id)
+            except WorkspaceError as exc:
+                denial = f"Error: {exc}"
         if denial:
             self._report_tool_result(call_id, "dispatch_agent", denial, is_error=True)
             return call_id, denial

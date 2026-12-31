@@ -65,6 +65,8 @@ class WorktreeInfo:
     repo_id: str
     path: Path
     branch: str
+    #: What the person should know, "" for nothing.
+    note: str = ""
 
 
 def workspace_root() -> Path:
@@ -276,12 +278,32 @@ def _mirror_lock(mirror: Path, *, timeout: int = 120) -> Iterator[None]:
 _REMOTE_BRANCHES = "+refs/heads/*:refs/remotes/origin/*"
 
 
-def _separate_remote_branches(mirror: Path) -> None:
-    """Make ``git fetch`` in the worktrees safe, also for older mirrors."""
+def _separate_remote_branches(mirror: Path, *, timeout: int = 120) -> None:
+    """Make git in the worktrees safe, also for older mirrors.
+
+    In those a plain ``git push`` made the remote a copy of the mirror: it
+    deleted what was missing here and reset the rest.
+    """
     git_dir = ("--git-dir", str(mirror))
-    with _mirror_lock(mirror):
+    with contextlib.suppress(WorkspaceError):  # git fails if one is not set
+        fetch = _git(*git_dir, "config", "--get-all", "remote.origin.fetch").split()
+        if fetch == [_REMOTE_BRANCHES] and (
+            _git(*git_dir, "config", "--get-all", "remote.origin.mirror").split() == ["false"]
+        ):
+            return
+    with _mirror_lock(mirror, timeout=timeout):
         _git(*git_dir, "config", "--replace-all", "remote.origin.fetch", _REMOTE_BRANCHES)
         _git(*git_dir, "config", "--replace-all", "remote.origin.mirror", "false")
+
+
+def separate_all_mirrors() -> None:
+    """At the start of a node, for worktrees that are already there."""
+    for mirror in sorted((workspace_root() / "repos").glob("*.git")):
+        try:
+            _separate_remote_branches(mirror, timeout=10)
+        except (WorkspaceError, OSError):
+            # Tried again before anything is dispatched there.
+            log.warning("workspace.mirror_not_converted", mirror=mirror.name, exc_info=True)
 
 
 def ensure_mirror(repo_id: str, git_url: str, notes: list[str] | None = None) -> Path:
@@ -329,6 +351,15 @@ def default_branch(repo_id: str) -> str:
     return out.strip().rsplit("/", 1)[-1]
 
 
+def _existing_worktree(repo_id: str, ws_id: str, branch: str) -> WorktreeInfo:
+    wt = worktree_path(ws_id)
+    _check_repo(wt, repo_id)
+    with contextlib.suppress(WorkspaceError):
+        # The person or an agent may have switched to another one.
+        branch = _git("symbolic-ref", "--short", "HEAD", cwd=wt, timeout=30).strip()
+    return WorktreeInfo(ws_id, repo_id, wt, branch, _lost_branch(wt))
+
+
 def _find_ref(mirror: Path, name: str) -> str:
     """*name* as the remote has it, else as a local ref or commit, else ""."""
     if not name or name.startswith("-"):
@@ -338,6 +369,53 @@ def _find_ref(mirror: Path, name: str) -> str:
             _git("--git-dir", str(mirror), "rev-parse", "--verify", f"{ref}^{{commit}}", timeout=30)
             return ref
     return ""
+
+
+def _lost_branch(wt: Path) -> str:
+    """What to say if the branch of *wt* is gone, "" if it is there."""
+    with contextlib.suppress(WorkspaceError):
+        _git("rev-parse", "--verify", "HEAD^{commit}", cwd=wt, timeout=30)
+        return ""
+    try:
+        ref = _git("symbolic-ref", "HEAD", cwd=wt, timeout=30).strip()
+        git_dir = Path(_git("rev-parse", "--absolute-git-dir", cwd=wt, timeout=30).strip())
+        lines = (git_dir / "logs" / "HEAD").read_text("utf-8", "replace").splitlines()
+        # Lines of "old new ...".  All zeros: the branch was deleted.
+        commit = [c for line in lines if (c := line.split()[1]).strip("0")][-1]
+        _git("cat-file", "-e", f"{commit}^{{commit}}", cwd=wt, timeout=30)
+    except (WorkspaceError, OSError, IndexError):
+        return "The branch of this worktree is gone. The files are still there."
+    return (
+        f"The branch {ref.removeprefix('refs/heads/')} of this worktree is gone. The files are "
+        f"still there. To bring it back with its commits: git update-ref {ref} {commit}"
+    )
+
+
+def _check_repo(wt: Path, repo_id: str) -> None:
+    """Refuse a worktree of another repository.
+
+    Its files would be pushed to the address of *repo_id*.
+    """
+    if _repo_of_worktree(wt) != repo_id:
+        raise WorkspaceError(
+            "this chat already has files of another repository. Start a new chat for this one, "
+            "or bind the first one again"
+        )
+
+
+def check_worktree(repo_id: str, ws_id: str) -> None:
+    """Raise unless it is safe to push from the worktree of *ws_id* to *repo_id*."""
+    wt = worktree_path(ws_id)
+    if not wt.exists():
+        return
+    if repo_id:
+        _check_repo(wt, repo_id)
+    owner = _repo_of_worktree(wt)
+    if not owner:
+        return
+    _separate_remote_branches(mirror_path(owner))
+    if lost := _lost_branch(wt):
+        raise WorkspaceError(lost)
 
 
 def create_worktree(
@@ -359,19 +437,30 @@ def create_worktree(
     wt = worktree_path(ws_id)
     target_branch = branch or f"pebble/{ws_id[:12]}"
     if wt.exists():
-        return WorktreeInfo(ws_id=ws_id, repo_id=repo_id, path=wt, branch=target_branch)
+        return _existing_worktree(repo_id, ws_id, target_branch)
     wt.parent.mkdir(parents=True, exist_ok=True)
     with _mirror_lock(mirror):
         # Re-check inside the lock: a concurrent caller for the SAME ws_id may
         # have created it while we waited.
         if wt.exists():
-            return WorktreeInfo(ws_id=ws_id, repo_id=repo_id, path=wt, branch=target_branch)
+            return _existing_worktree(repo_id, ws_id, target_branch)
         # Prune first: a worktree dir deleted out from under git leaves a stale
         # admin entry that makes `worktree add` fail with "already registered".
         try:
             _git("--git-dir", str(mirror), "worktree", "prune")
         except WorkspaceError:
             log.debug("workspace.prune_failed", repo_id=repo_id, exc_info=True)
+        # The branch of an earlier worktree may hold commits nobody pushed.
+        note = ""
+        add = ("--git-dir", str(mirror), "worktree", "add", "--force")
+        with contextlib.suppress(WorkspaceError):
+            local = f"refs/heads/{target_branch}"
+            _git("--git-dir", str(mirror), "rev-parse", "--verify", local, timeout=30)
+            note = f"The branch {target_branch} was there already, so this continues from it."
+        if note:
+            _git(*add, str(wt), target_branch)
+            _write_local_excludes(mirror)
+            return WorktreeInfo(ws_id, repo_id, wt, target_branch, note)
         # A registered default_branch can disagree with the remote's real HEAD
         # ("main" vs "master"), which fails with an opaque "invalid reference".
         # Fall back to what the mirror actually has rather than surfacing that.
@@ -387,15 +476,11 @@ def create_worktree(
                     resolved=start,
                 )
         _git(
-            "--git-dir",
-            str(mirror),
-            "worktree",
-            "add",
-            "--force",
+            *add,
             # --no-track avoids writing upstream config into the shared mirror,
             # which is what made concurrent adds contend on config.lock at all.
             "--no-track",
-            "-B",
+            "-b",
             target_branch,
             str(wt),
             start,

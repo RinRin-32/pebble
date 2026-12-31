@@ -225,6 +225,11 @@ push such a message and says how to reword it.
 address, with git hooks off. It never pushes the default branch. If the token has expired,
 public repositories can still be read, and `bind_repo` says when it starts from an older copy.
 
+A chat keeps the repository it was bound to first. Binding another one is refused, since the
+files of the first would be pushed to the second; start a new chat for it. If a chat was
+recorded for the wrong one by an older version, `publish_work` and `dispatch_agent` refuse
+until it is bound to its first repository again.
+
 `gh` has no login. `publish_work` opens the pull request, in the registered
 repository; for a fork, that is the fork itself.
 

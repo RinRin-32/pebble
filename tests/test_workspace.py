@@ -7,14 +7,11 @@ over ``git``, so mocking the subprocess would test nothing that matters.
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
 from pebble.core import workspace
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _run(*args: str, cwd: Path) -> None:
@@ -291,6 +288,105 @@ class TestRefreshKeepsLocalWork:
         assert _out("rev-parse", "origin/main", cwd=info.path) == newest
 
 
+def _commit(message: str, cwd: Path) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@t")
+    _run("git", *who, "commit", "-qm", message, "--allow-empty", cwd=cwd)
+    return _out("rev-parse", "HEAD", cwd=cwd)
+
+
+def _old_mirror(origin: Path, repo_id: str) -> None:
+    path = workspace.mirror_path(repo_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _run("git", "clone", "-q", "--mirror", str(origin), str(path), cwd=origin)
+
+
+class TestOldMirrors:
+    def _bare(self, origin: Path, tmp_path: Path) -> Path:
+        remote = tmp_path / "remote.git"
+        _run("git", "clone", "-q", "--bare", str(origin), str(remote), cwd=tmp_path)
+        return remote
+
+    @pytest.mark.parametrize("when", ["at the start", "before a dispatch"])
+    def test_a_plain_push_leaves_the_remote_alone(
+        self, origin: Path, tmp_path: Path, when: str
+    ) -> None:
+        remote = self._bare(origin, tmp_path)
+        _old_mirror(remote, "r1")
+        wt = workspace.create_worktree("r1", "ws-a").path
+        _commit("work", wt)
+        # Meanwhile somebody else pushes a branch.
+        _run("git", "branch", "theirs", "main", cwd=remote)
+        before = _out("for-each-ref", cwd=remote)
+        if when == "at the start":
+            workspace.separate_all_mirrors()
+        else:
+            workspace.check_worktree("r1", "ws-a")
+        subprocess.run(["git", "push"], cwd=wt, capture_output=True)
+        assert _out("for-each-ref", cwd=remote) == before
+
+    def test_one_broken_mirror_does_not_stop_the_others(self, origin: Path) -> None:
+        workspace.mirror_path("a-broken").mkdir(parents=True)
+        _old_mirror(origin, "r1")
+        workspace.separate_all_mirrors()
+        config = _out("config", "remote.origin.mirror", cwd=workspace.mirror_path("r1"))
+        assert config == "false"
+
+    def test_the_server_does_it_at_the_start(self) -> None:
+        from pebble import server
+
+        source = Path(server.__file__).read_text("utf-8")
+        start = source.index("async def _lifespan(")
+        assert "to_thread(separate_all_mirrors)" in source[start : source.index("    yield", start)]
+
+
+class TestWhichRepository:
+    def test_files_of_one_repository_are_not_bound_to_another(self, origin: Path) -> None:
+        for repo in ("a", "b"):
+            workspace.ensure_mirror(repo, str(origin))
+        workspace.create_worktree("a", "ws-1")
+        with pytest.raises(workspace.WorkspaceError, match="another repository"):
+            workspace.create_worktree("b", "ws-1")
+        # A chat recorded for the wrong one by an older version.
+        with pytest.raises(workspace.WorkspaceError, match="another repository"):
+            workspace.check_worktree("b", "ws-1")
+        workspace.check_worktree("a", "ws-1")
+        assert workspace.create_worktree("a", "ws-1").note == ""
+
+    def test_a_folder_that_is_no_worktree(self, origin: Path) -> None:
+        workspace.ensure_mirror("a", str(origin))
+        workspace.worktree_path("ws-1").mkdir(parents=True)
+        with pytest.raises(workspace.WorkspaceError, match="another repository"):
+            workspace.check_worktree("a", "ws-1")
+
+
+class TestBranchesWithWork:
+    def test_a_new_worktree_continues_from_an_existing_branch(self, origin: Path) -> None:
+        import shutil
+
+        workspace.ensure_mirror("r1", str(origin))
+        info = workspace.create_worktree("r1", "ws-a")
+        work = _commit("not pushed", info.path)
+        shutil.rmtree(info.path)
+        again = workspace.create_worktree("r1", "ws-a")
+        assert _out("rev-parse", "HEAD", cwd=again.path) == work
+        assert info.branch in again.note and not info.note
+
+    @pytest.mark.parametrize("inside", [True, False])
+    def test_a_lost_branch_is_said_with_the_way_back(self, origin: Path, inside: bool) -> None:
+        workspace.ensure_mirror("r1", str(origin))
+        info = workspace.create_worktree("r1", "ws-a")
+        work = _commit("work", info.path)
+        where = info.path if inside else workspace.mirror_path("r1")
+        _run("git", "update-ref", "-d", f"refs/heads/{info.branch}", cwd=where)
+        note = workspace.create_worktree("r1", "ws-a").note
+        with pytest.raises(workspace.WorkspaceError, match="is gone") as err:
+            workspace.check_worktree("r1", "ws-a")
+        assert note == str(err.value) and info.branch in note
+        _run(*note.split("commits: ")[1].split(), cwd=info.path)
+        assert _out("rev-parse", "HEAD", cwd=info.path) == work
+        workspace.check_worktree("r1", "ws-a")
+
+
 class TestReaping:
     """Worktrees were never removed, so every bind leaked one forever.
 
@@ -473,6 +569,7 @@ class TestNoSilentInstanceFallback:
             raise RuntimeError("db down")
 
         monkeypatch.setattr("pebble.core.git_identity.resolve_for_user", broken)
+        monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
         with acting_user("u1", _NoCredStore()):
             cred = _git_cred.get()
             assert cred is not None and not cred.ok

@@ -115,12 +115,20 @@ def push_branch(cwd: Path, cred: ResolvedCredential, branch: str, repo_url: str)
     pushing.  Hooks are off, they are files agents can write.
     """
     _refuse_proxy_address(cwd, cred, branch)
+    if _run(["git", "rev-parse", "--is-shallow-repository"], cwd=cwd, cred=cred) == "true":
+        raise PublishError(
+            "older commits are missing here, from a `git fetch --depth`. "
+            "Get them first: git fetch --unshallow origin"
+        )
     return _run(
         [
             "git",
             "-c",
             "core.hooksPath=/dev/null",
             "push",
+            # Settings of the worktree could add these; only the branch was approved.
+            "--no-follow-tags",
+            "--no-recurse-submodules",
             repo_url,
             f"refs/heads/{branch}:refs/heads/{branch}",
         ],
