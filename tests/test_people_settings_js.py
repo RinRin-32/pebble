@@ -376,3 +376,11 @@ def test_a_new_role() -> None:
     steps = "fill('Name', 'Night Shift!'); tick('Read'); await press('Add');"
     (sent,) = _run("role-new", steps)["sent"]
     assert sent[2] == {"name": "night-shift", "display_name": "Night Shift!", "permissions": "read"}
+
+
+def test_removing_a_person_says_what_goes() -> None:
+    ask = "globalThis.confirm = (t) => { said.push(t); return false; };"
+    out = _run("user-ben", ask + "await press('Remove');")
+    assert out["sent"] == [] and len(out["said"]) == 1
+    for part in ("API tokens", "extra rights", "GitHub token", "switches off their schedules"):
+        assert part in out["said"][0]
