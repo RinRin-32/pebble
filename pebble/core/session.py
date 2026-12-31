@@ -832,15 +832,15 @@ _MEMORY_READERS = {
 }
 
 
-def _rule_name(item: dict[str, Any]) -> str:
-    return str(item.get("approval_label") or item.get("func_name"))
-
-
-def _forbidden(name: str) -> bool:
-    """Whether an admin's rule forbids this tool.  Rules that cannot be read forbid nothing."""
+def _forbidden(name: str, approval_name: str = "") -> bool:
+    """Whether an admin's rule forbids this tool, by either name (``write_file`` asks as
+    ``overwrite_file``).  Rules that cannot be read forbid nothing."""
     try:
         storage = get_storage()
-        return storage is not None and evaluate_tool_policy(storage, name) == "deny"
+        return (
+            storage is not None
+            and evaluate_tool_policy(storage, name, other_name=approval_name) == "deny"
+        )
     except Exception:
         log.debug("Tool policy evaluation failed", exc_info=True)
         return False
@@ -4160,6 +4160,8 @@ class ChatSession:
             for t in self._tools
             if "function" in t and self._persona_tool_visible(name := t["function"]["name"])
         )
+        if _forbidden("web_search"):
+            tool_names -= {"web_search"}
         # Load DB prompt policies if storage is available
         db_policies: list[dict[str, Any]] = []
         try:
@@ -10349,11 +10351,11 @@ class ChatSession:
     def _prepare_guarded(self, tc: dict[str, Any]) -> dict[str, Any]:
         """Prepare a call, for the chat and its sub-agents, with the checks for every tool."""
         item = self._guard_position(self._prepare_tool(tc), tc)
-        # The gate refuses what a rule forbids, but only looks at calls that ask.
-        if not item.get("needs_approval") and not item.get("error"):
-            name = _rule_name(item)
-            if _forbidden(name):
-                item["error"] = f"Blocked by tool policy (pattern match for '{name}')"
+        # The gate only looks at calls that ask, and only at the name they ask with.
+        name = tc["function"]["name"].strip()
+        approval_name = str(item.get("approval_label") or name)
+        if not item.get("error") and _forbidden(name, approval_name):
+            item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
         return item
 
     def _safe_prepare_tool(self, tc: dict[str, Any]) -> dict[str, Any]:
@@ -16952,15 +16954,14 @@ class ChatSession:
     def _agent_call_asks(self, item: dict[str, Any]) -> bool:
         """Whether a sub-agent's call goes to the gate although its tool runs unasked.
 
-        For what could carry data out and what an admin forbids, if the chat itself
-        would ask at all.  The gate refuses it when nobody is there, instead of waiting.
+        For what could carry data out, if the chat itself would ask at all.  The gate refuses it when nobody is there, instead of waiting.
         """
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
         asks = bool(item["carries_data"] or item.get("carries_position"))
         item["nobody_there"] = asks and not self._somebody_there()
-        return asks or _forbidden(_rule_name(item))
+        return asks
 
     def _somebody_there(self) -> bool:
         """Whether a person started this turn and can answer.
@@ -17422,7 +17423,10 @@ class ChatSession:
         # autonomous task-agent identity — NEVER the skill.  The one-shot,
         # tool-over-narration operating guidance always layers on top: these
         # are sub-agent semantics a persona builds on, not replaces.
-        identity = item.get("persona_prompt") or self._TASK_DEFAULT_IDENTITY
+        default = self._TASK_DEFAULT_IDENTITY
+        if _forbidden("web_search"):
+            default = default.replace("web_fetch, and web_search", "and web_fetch")
+        identity = item.get("persona_prompt") or default
         identity = identity + "\n\n" + self._TASK_OPERATING_GUIDANCE
         # Task agent gets the base system prompt (tool patterns) merged with
         # its identity in a single system message. No conversation history —

@@ -20,6 +20,7 @@ workspace.
 - Current status of external services, outages, or recent announcements
 
 **When searching:**
+- Call `web_search(query='current population of Tokyo')`.
 - One query at a time. Evaluate results before searching again.
 - Keep queries specific: `httpx 0.28 changelog` not `httpx python http client latest version changes`
 - Link to sources when citing external information. Bare URLs are fine.
