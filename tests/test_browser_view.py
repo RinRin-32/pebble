@@ -66,7 +66,7 @@ def serve_ws(handler: Callable[[Any], Any]) -> tuple[int, Callable[[], None]]:
 @pytest.fixture
 def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     """The container's server over a fake agent-browser and a fake stream."""
-    seen: dict[str, Any] = {"acks": [], "connections": 0}
+    seen: dict[str, Any] = {"acks": [], "input": [], "connections": 0}
 
     async def stream(sock: Any) -> None:
         seen["connections"] += 1
@@ -85,8 +85,12 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         await frame(2)
         try:
             async for raw in sock:
-                seen["acks"].append(json.loads(raw)["seq"])
-                if seen["acks"][-1] == 2:
+                message = json.loads(raw)
+                if message["type"] != "ack":
+                    seen["input"].append(message)
+                    continue
+                seen["acks"].append(message["seq"])
+                if message["seq"] == 2:
                     await frame(3)
         except ConnectionClosed:
             pass
@@ -112,9 +116,13 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     close()
 
 
+FREE = {"type": "held", "on": False, "ready": False}
+
+
 def test_a_viewer_gets_pictures_and_nothing_else(box: Any) -> None:
     _open(box.client)
     with box.client.websocket_connect("/v1/one/watch") as sock:
+        assert sock.receive_json() == FREE
         assert sock.receive_json() == {"type": "page", "url": "https://a.example/", "title": "A"}
         # The command with the typed text, the console and the non-picture are gone.
         assert sock.receive_json() == {"type": "size", "width": 1280.0, "height": 633.0}
@@ -131,8 +139,8 @@ def test_nothing_is_streamed_while_nobody_looks(box: Any) -> None:
     _open(box.client)
     assert box.seen["connections"] == 0
     with box.client.websocket_connect("/v1/one/watch") as sock:
-        sock.receive_json()
-        sock.receive_json()
+        for _ in ("held", "page", "size"):
+            sock.receive_json()
         sock.receive_bytes()
     for _ in range(50):
         if box.seen.get("closed"):
@@ -144,8 +152,8 @@ def test_nothing_is_streamed_while_nobody_looks(box: Any) -> None:
 def test_the_viewer_sees_where_the_agent_acts(box: Any) -> None:
     _open(box.client)
     with box.client.websocket_connect("/v1/one/watch") as sock:
-        sock.receive_json()
-        sock.receive_json()
+        for _ in ("held", "page", "size"):
+            sock.receive_json()
         sock.receive_bytes()
         # The viewer never drew that picture, and the agent does not wait for it.
         assert box.client.post("/v1/one/click", json=BUY).status_code == 200
@@ -157,6 +165,7 @@ def test_watching_says_closed_and_opens_nothing(box: Any) -> None:
         assert sock.receive_json() == {"type": "closed"}
         assert not server.sessions
         _open(box.client)
+        assert sock.receive_json() == FREE
         assert sock.receive_json()["type"] == "page"
 
 
@@ -187,6 +196,153 @@ def test_the_number_of_viewers_is_limited(box: Any, monkeypatch: pytest.MonkeyPa
             pass
 
 
+# -- taking over --------------------------------------------------------------
+
+
+@pytest.fixture
+def held(box: Any) -> Iterator[Any]:
+    """The box with a page open and a person using it."""
+    _open(box.client)
+    with box.client.websocket_connect("/v1/one/watch") as sock:
+        for _ in ("held", "page", "size"):
+            sock.receive_json()
+        sock.receive_bytes()
+        sock.send_json({"type": "take"})
+        assert sock.receive_json() == {"type": "held", "on": True, "ready": False}
+        assert sock.receive_json() == {"type": "held", "on": True, "ready": True}
+        box.sock = sock
+        yield box
+
+
+def _wait(done: Callable[[], Any]) -> None:
+    for _ in range(100):
+        if done():
+            return
+        time.sleep(0.02)
+    raise AssertionError("it never happened")
+
+
+def test_the_agent_waits_while_a_person_uses_the_browser(
+    held: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "HOLD_WAIT", 0.05)
+    held.fake.log.clear()
+    for action, body in {"look": {}, "state": {}, "close": {}, "click": BUY}.items():
+        reply = held.client.post(f"/v1/one/{action}", json=body)
+        assert reply.status_code == 423 and "person is using the browser" in reply.json()["error"]
+    assert _open(held.client).status_code == 423
+    monkeypatch.setattr(server, "YIELD_SECONDS", 0)
+    assert _open(held.client, "two").status_code == 409  # nor does another chat get it
+    assert not held.fake.log
+
+
+def test_handing_back_lets_a_waiting_call_go_on(held: Any) -> None:
+    replies: list[Any] = []
+    call = threading.Thread(
+        target=lambda: replies.append(held.client.post("/v1/one/look", json={}))
+    )
+    call.start()
+    time.sleep(0.1)
+    assert not replies
+    held.sock.send_json({"type": "release"})
+    call.join(5)
+    assert replies[0].status_code == 200
+
+
+def test_after_handing_back_the_agent_must_look_again(held: Any) -> None:
+    held.sock.send_json({"type": "release"})
+    assert held.sock.receive_json() == FREE
+    assert held.client.post("/v1/one/click", json=BUY).status_code == 409
+    held.client.post("/v1/one/look", json={})
+    assert held.client.post("/v1/one/click", json=BUY).status_code == 200
+
+
+def test_input_reaches_the_page_only_while_held(held: Any) -> None:
+    click = {"type": "mouse", "event": "down", "x": 5, "y": 6, "button": "left", "clicks": 1}
+    held.sock.send_json(click)
+    _wait(lambda: any(m["type"] == "input_mouse" for m in held.seen["input"]))
+    held.sock.send_json({"type": "release"})
+    assert held.sock.receive_json() == FREE
+    held.seen["input"].clear()
+    held.sock.send_json(click)
+    held.sock.send_json({"type": "take"})
+    assert held.sock.receive_json()["on"]
+    assert not any(m["type"] == "input_mouse" for m in held.seen["input"])
+
+
+def test_a_person_who_left_does_not_keep_the_browser(
+    held: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = server.sessions["one"]
+    monkeypatch.setattr(server, "HOLD_SECONDS", 0)
+    real = asyncio.sleep
+    monkeypatch.setattr(server.asyncio, "sleep", lambda t: real(min(t, 0.02)))
+
+    async def once() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(server.reap(), 0.2)
+
+    held.client.portal.call(once)
+    assert not s.held and "one" in server.sessions
+
+
+def test_what_a_person_typed_is_not_shown_to_the_agent(held: Any) -> None:
+    for text in ("hunter", "3"):
+        held.sock.send_json({"type": "text", "text": text})
+    held.sock.send_json({"type": "key", "event": "down", "key": "Backspace", "code": "Backspace"})
+    held.sock.send_json({"type": "text", "text": "2 x"})
+    held.sock.send_json({"type": "release"})
+    assert held.sock.receive_json() == FREE
+
+    real = held.fake.run
+
+    async def run(session: str, *args: str) -> dict[str, Any]:
+        if args[0] == "snapshot":
+            return {
+                "snapshot": '- textbox "Name" [ref=e1]: hunter2 x\nsecond line\n- button "Go" [ref=e2]',
+                "refs": {"e2": {"role": "button", "name": "Search Hunter2 X"}},
+            }
+        if args[:2] == ("get", "text"):
+            return {"text": "Results for hunter2 x"}
+        if args[:2] == ("get", "url"):
+            return {"url": "https://a.example/?q=hunter2+x&r=hunter2%20x"}
+        return await real(session, *args)
+
+    server.run = run
+    page = held.client.post("/v1/one/look", json={}).json()
+    state = held.client.post("/v1/one/state", json={}).json()
+    assert "hunter2" not in json.dumps([page, state]).lower()
+    assert "second line" not in page["elements"] and 'button "Go"' in page["elements"]
+    # The page is still recognised by the address the agent was shown.
+    body = {"url": state["url"], "ref": "e2", "expect": state["refs"]["e2"]}
+    assert held.client.post("/v1/one/click", json=body).status_code == 200
+
+
+def test_fields_keep_their_text_when_no_person_typed() -> None:
+    text = '- textbox "Name" [ref=e1]: from the agent'
+    assert server.Typed().hide_fields(text) == text
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ({"type": "mouse", "event": "wheel", "x": 1, "y": 2, "dy": 30}, [("mouseWheel", None)]),
+        ({"type": "key", "event": "down", "key": "Enter"}, [("keyDown", "\r")]),
+        ({"type": "key", "event": "down", "key": "a", "mods": 2}, [("keyDown", None)]),
+        ({"type": "text", "text": "é日"}, [("char", "é"), ("char", "日")]),
+        ({"type": "text", "text": "a"}, [("keyDown", "a"), ("keyUp", None)]),
+        ({"type": "text", "text": "\x00\x1b"}, []),
+        ({"type": "text", "text": ["a"]}, []),
+        ({"type": "key", "event": "down", "key": "<script>"}, []),
+        ({"type": "mouse", "event": "explode"}, []),
+        ({"type": "screencast_start"}, []),
+    ],
+)
+def test_only_known_input_is_translated(message: Any, expected: Any) -> None:
+    events = server.to_input(message)
+    assert [(e["eventType"], e.get("text")) for e in events] == expected
+
+
 # -- node ---------------------------------------------------------------------
 
 
@@ -214,16 +370,17 @@ def _bearer(aud: str = JWT_AUD_SERVER) -> str:
 
 @pytest.fixture
 def container() -> Iterator[Any]:
-    seen: dict[str, Any] = {"got": []}
+    seen: dict[str, Any] = {"got": [], "first": [JPEG], "reply": '{"type":"closed"}'}
 
     async def handler(sock: Any) -> None:
         seen["path"] = sock.request.path
         seen["headers"] = sock.request.headers
         await sock.send('{"type":"command","params":{"value":"hunter2"}}')
-        await sock.send(JPEG)
+        for message in seen["first"]:
+            await sock.send(message)
         async for data in sock:
             seen["got"].append(data)
-            await sock.send('{"type":"closed"}')
+            await sock.send(seen["reply"])
 
     port, close = serve_ws(handler)
     seen["url"] = f"http://127.0.0.1:{port}"
@@ -240,11 +397,13 @@ def node(container: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
         lambda *a, **k: ("u1", None) if state.allowed else ("", JSONResponse({"error": "no"}, 403)),
     )
     monkeypatch.setattr("pebble.core.browser.get_browser_url", lambda: state.url)
+    chat = SimpleNamespace(user_id="somebody else")
+    state.chat = chat
     app = Starlette(
         routes=[WebSocketRoute("/v1/api/workstreams/{ws_id}/browser", node_mod.browser_view_socket)]
     )
     app.state.jwt_secret = SECRET
-    app.state.workstreams = None
+    app.state.workstreams = SimpleNamespace(get=lambda ws_id: chat)
     state.http = TestClient(app)
     return state
 
@@ -256,14 +415,57 @@ def _auth(**extra: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {_bearer()}", **extra}
 
 
-def test_the_node_relays_and_lets_only_acks_through(node: Any, container: Any) -> None:
+def test_a_viewer_can_only_watch(node: Any, container: Any) -> None:
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
         assert sock.receive_bytes() == JPEG
-        sock.send_text('{"type":"input_mouse","eventType":"mousePressed","x":1,"y":1}')
+        for kind in ("take", "mouse", "text", "input_mouse", "config"):
+            sock.send_json({"type": kind})
+        sock.send_text("x" * 20_000)
+        sock.send_text('{"type":"ack","more":1}')
         assert sock.receive_json() == {"type": "closed"}
     assert container["got"] == ['{"type":"ack"}']
     assert container["path"] == "/v1/ws-A/watch"
     assert "Authorization" not in container["headers"]
+
+
+def test_the_owner_can_take_over(node: Any, container: Any) -> None:
+    node.chat.user_id = "u1"
+    with node.http.websocket_connect(PATH, headers=_auth()) as sock:
+        assert sock.receive_json() == {"type": "owner"}
+        assert sock.receive_bytes() == JPEG
+        sock.send_json({"type": "take"})
+        assert sock.receive_json() == {"type": "closed"}
+        sock.send_json({"type": "screencast_start"})
+    assert container["got"] == ['{"type": "take"}']
+
+
+def test_nobody_owns_a_chat_without_an_owner(node: Any) -> None:
+    node.chat.user_id = ""
+    with node.http.websocket_connect(PATH, headers=_auth()) as sock:
+        assert sock.receive_bytes() == JPEG  # no "owner" before it
+
+
+def test_others_do_not_see_what_the_owner_does(node: Any, container: Any) -> None:
+    page = '{"type":"page","url":"https://bank.example/","title":"Bank"}'
+    pointer = '{"type":"pointer","x":1,"y":1}'
+    held = '{"type":"held","on":true,"ready":true}'
+    free = '{"type":"held","on":false,"ready":false}'
+    container["first"] = [held, page, JPEG, pointer, free]
+    with node.http.websocket_connect(PATH, headers=_auth()) as sock:
+        assert sock.receive_json()["on"] is True
+        assert sock.receive_json() == json.loads(free)
+        # The skipped frame was answered, so new ones follow.
+        assert sock.receive_json() == {"type": "closed"}
+    assert container["got"] == ['{"type":"ack"}']
+
+
+def test_input_is_not_logged_even_at_debug_level() -> None:
+    import logging
+
+    from pebble.core import log
+
+    log.configure_logging(level="DEBUG")
+    assert not logging.getLogger("websockets.client").isEnabledFor(logging.DEBUG)
 
 
 @pytest.mark.parametrize("case", ["anonymous", "cross-site", "no access", "no browser"])
@@ -319,7 +521,7 @@ def test_the_console_relays_as_the_user(container: Any) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_marks_land_on_the_picture_or_nowhere(tmp_path: Path) -> None:
-    for name in ("browser_view", "redact_credentials"):
+    for name in ("browser_view", "browser_input", "redact_credentials"):
         shutil.copy(SHARED / f"{name}.js", tmp_path / f"{name}.js")
     (tmp_path / "package.json").write_text('{"type":"module"}')
     code = f"""
@@ -337,6 +539,32 @@ console.log(JSON.stringify([
         capture_output=True, text=True, timeout=30, check=True,
     ).stdout  # fmt: skip
     assert json.loads(out) == [{"left": 50, "top": 10}, None, None, "shop.example", ""]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_which_keys_are_sent_and_where_a_click_lands(tmp_path: Path) -> None:
+    (tmp_path / "input.mjs").write_text((SHARED / "browser_input.js").read_text(encoding="utf-8"))
+    code = f"""
+import {{ keyToSend, pagePoint }} from {json.dumps((tmp_path / "input.mjs").as_uri())};
+const k = (key, more, mac) => keyToSend({{ key, code: "", ...more }}, mac);
+const rect = {{ left: 10, top: 20, width: 400, height: 200 }};
+const size = {{ width: 1200, height: 600 }};
+console.log(JSON.stringify([
+  k("a"), k("Backspace"), k("Shift", {{ shiftKey: true }}),
+  k("a", {{ metaKey: true }}, true), k("v", {{ metaKey: true }}, true),
+  k("Enter", {{ isComposing: true }}), k("@", {{ ctrlKey: true, altKey: true }}),
+  pagePoint(rect, size, 210, 120), pagePoint(rect, size, 5, 120), pagePoint(rect, null, 210, 120),
+]));"""
+    out = subprocess.run(
+        ["node", "--input-type=module", "-e", code],
+        capture_output=True, text=True, timeout=30, check=True,
+    ).stdout  # fmt: skip
+    assert json.loads(out) == [
+        None, {"key": "Backspace", "code": "", "mods": 0}, None,
+        {"key": "a", "code": "", "mods": 2}, None,
+        None, None,
+        {"x": 600, "y": 300}, None, None,
+    ]  # fmt: skip
 
 
 def test_both_pages_load_the_stylesheet() -> None:

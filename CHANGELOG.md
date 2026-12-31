@@ -27,6 +27,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   beside the chat, with its address and a mark where the agent clicks. On a
   phone the chat shows a small picture that opens full screen. Rebuild the
   `browser` and `browser-gateway` containers for it.
+- **Take the browser over.** In your own chats you can use the page yourself,
+  with mouse, keyboard or touch, while the agent waits. What you type is not
+  logged and is removed from what the agent reads.
 - **Approve tools in voice mode.** The approval card appears there, with the
   call, its safety rating and the buttons, instead of sending you to the chat.
 - **Camera in voice mode.** With a model that watches video (the new "Video

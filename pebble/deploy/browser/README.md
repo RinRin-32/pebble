@@ -33,6 +33,21 @@ container through the gateway, a node and the console to the page:
   open.
 - The last picture stays in the viewer's own page until it is reloaded.
 
+## Taking over
+
+The chat's owner can press **Take over** and use the page with mouse, keyboard
+or touch, for a login or a captcha, and **Hand back** when done.
+
+- The agent's calls wait up to 30 seconds, then answer that a person is using
+  the browser. Afterwards it has to look again before it can click.
+- Other people who can read the chat see no pictures meanwhile.
+- After 5 minutes without input the browser is handed back by itself.
+- What was typed is not logged. The container remembers it until the browser is
+  closed, to take it out of what the agent reads: fields come without their
+  contents, and typed text of 4 characters or more is replaced by `•••` in the
+  page's text, labels, title and address. A page that shows it in another form,
+  or cut into pieces, can still give it away.
+
 ## What keeps it shut in
 
 - **Network.** `browser` is only on `browser-net`, which has no route out.

@@ -1693,7 +1693,8 @@ async def voice_socket(websocket: WebSocket) -> None:
 async def browser_view_socket(websocket: WebSocket) -> None:
     """WS /v1/api/workstreams/{ws_id}/browser — watch this chat's browser.
 
-    For anyone who may read the chat.  Messages: ``pebble.core.browser_view``.
+    For anyone who may read the chat; only its owner can take the browser over.
+    Messages: ``pebble.core.browser_view``.
     """
     from pebble.core.auth import authenticate_websocket
     from pebble.core.browser import browser_url
@@ -1717,7 +1718,18 @@ async def browser_view_socket(websocket: WebSocket) -> None:
         await websocket.close(1008)
         return
     await websocket.accept()
-    await relay(websocket, base, ws_id)
+    owner = await asyncio.to_thread(_owns_ws, websocket, ws_id, state.workstreams)
+    await relay(websocket, base, ws_id, owner=owner)
+
+
+def _owns_ws(websocket: WebSocket, ws_id: str, mgr: SessionManager) -> bool:
+    """Whether the caller is the chat's recorded owner.  Nobody owns an unowned one."""
+    from pebble.core.memory import get_workstream_row
+    from pebble.core.web_helpers import auth_user_id
+
+    live = mgr.get(ws_id)
+    owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
+    return bool(owner) and owner == auth_user_id(websocket)  # type: ignore[arg-type]
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:

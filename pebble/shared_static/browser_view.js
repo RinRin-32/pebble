@@ -1,16 +1,21 @@
-// The live view of a chat's browser: a picture with its address, nothing to
-// interact with.
+// The live view of a chat's browser: a picture with its address.  The chat's
+// owner can take it over and use the page themselves (browser_input.js); the
+// agent waits until they hand it back.
 //
 // One WebSocket per chat (server.py browser_view_socket), open only while a
 // view of it is on screen.  Frames arrive as JPEGs and are drawn on canvases;
 // each is acknowledged once drawn, which asks for the next.  Address and title
 // come from web pages, so they are only ever set as text.
 
+import { BrowserInput } from "./browser_input.js";
 import { redactCredentials } from "./redact_credentials.js";
 
 const RECONNECT_MS = [300, 1000, 3000, 10000];
 const MARK_MS = 1600;
 const KEPT = 6; // chats whose last picture is remembered
+// The connection is renewed now and then; what is typed meanwhile waits.
+const WAITING_INPUT = 200;
+const WAITING_MS = 5000;
 
 const STATE_TEXT = {
   connecting: "Connecting…",
@@ -62,6 +67,26 @@ class BrowserFeed {
     this.picture = null; // ImageBitmap, kept after the browser closed
     this.tries = 0;
     this.timer = 0;
+    this.owner = false;
+    this.held = { on: false, ready: false };
+    this.waiting = []; // input for the next connection
+  }
+
+  /** Input for the page, in order, across a renewed connection. */
+  send(message) {
+    if (this.socket && this.socket.readyState === 1 && !this.waiting.length) {
+      this.socket.send(JSON.stringify(message));
+    } else if (this.waiting.length < WAITING_INPUT) {
+      this.waiting.push({ at: Date.now(), message });
+    }
+  }
+
+  sendWaiting() {
+    const waiting = this.waiting;
+    this.waiting = [];
+    if (!this.held.ready) return;
+    for (const { at, message } of waiting)
+      if (Date.now() - at < WAITING_MS) this.send(message);
   }
 
   add(view) {
@@ -86,6 +111,7 @@ class BrowserFeed {
     this.tries = 0;
     if (this.socket) this.socket.close();
     this.socket = null;
+    this.waiting = [];
   }
 
   connect() {
@@ -142,8 +168,17 @@ class BrowserFeed {
     } else if (msg.type === "pointer") {
       const at = markAt(msg, this.size);
       if (at) for (const view of this.views) view.mark(at);
+    } else if (msg.type === "owner") {
+      this.owner = true;
+      this.render();
+    } else if (msg.type === "held") {
+      this.held = { on: !!msg.on, ready: !!msg.ready };
+      this.render();
+      this.sendWaiting();
     } else if (msg.type === "closed") {
+      this.held = { on: false, ready: false };
       this.set("closed");
+      this.render();
     }
   }
 
@@ -200,7 +235,8 @@ function feedFor(ctx) {
  * nothing.
  */
 export class BrowserView {
-  constructor() {
+  /** @param {boolean} [small] only a picture, as in the chat's card */
+  constructor(small) {
     this.feed = null;
     this.visible = false;
     this.root = make("span", "browser-view");
@@ -217,15 +253,68 @@ export class BrowserView {
     this.markEl = make("span", "browser-mark");
     this.markEl.hidden = true;
     this.emptyEl = make("span", "browser-empty");
+    this.noteEl = make("span", "browser-note");
+    this.noteEl.setAttribute("role", "status");
     this.frameEl.append(this.canvas, this.markEl);
     this.stage.append(this.frameEl, this.emptyEl);
-    this.root.append(bar, this.stage);
+    this.root.append(bar, this.noteEl, this.stage);
+    if (!small) this.addControls(bar);
     this.markTimer = 0;
     // Also reports "gone" when the element is hidden or taken out of the page.
     new IntersectionObserver((entries) => {
       this.visible = entries[entries.length - 1].isIntersecting;
       this.sync();
     }).observe(this.stage);
+  }
+
+  addControls(bar) {
+    const button = (label, onClick) => {
+      const node = make("button", "browser-button", label);
+      node.type = "button";
+      node.hidden = true;
+      node.addEventListener("click", onClick);
+      bar.append(node);
+      return node;
+    };
+    const send = (message) => this.feed && this.feed.send(message);
+    this.keysBtn = button("Keyboard", () =>
+      this.input.field.focus({ preventScroll: true }),
+    );
+    this.takeBtn = button("Take over", () => {
+      send({ type: this.feed.held.on ? "release" : "take" });
+    });
+    this.input = new BrowserInput({
+      stage: this.stage,
+      frame: this.frameEl,
+      canvas: this.canvas,
+      size: () => this.feed && this.feed.size,
+      send,
+      leave: () => this.takeBtn.focus(),
+    });
+    this.input.field.hidden = true;
+    this.root.append(this.input.field);
+  }
+
+  renderControls(feed) {
+    const { on, ready } = feed.held;
+    const live = feed.state === "live" || feed.state === "waiting";
+    this.noteEl.textContent = !on
+      ? ""
+      : !feed.owner
+        ? "The owner of this chat is using the browser."
+        : ready
+          ? "You are using the browser. The agent waits."
+          : "Waiting for the agent to finish its step…";
+    this.noteEl.hidden = !on;
+    // Somebody else's view stays blank while the owner is at it.
+    this.root.dataset.blank = String(on && !feed.owner);
+    if (!this.input) return;
+    this.takeBtn.hidden = !(feed.owner && (live || on));
+    this.takeBtn.textContent = on ? "Hand back" : "Take over";
+    this.keysBtn.hidden =
+      !(feed.owner && ready) || !matchMedia("(pointer: coarse)").matches;
+    this.root.dataset.using = String(feed.owner && ready);
+    this.input.setActive(feed.owner && ready);
   }
 
   /** Show the browser of this chat ({base, wsId}). */
@@ -262,6 +351,7 @@ export class BrowserView {
     this.emptyEl.textContent = EMPTY_TEXT[feed.state] || "";
     this.emptyEl.hidden = !!feed.picture;
     this.frameEl.hidden = !feed.picture;
+    this.renderControls(feed);
   }
 
   draw(picture) {
@@ -297,7 +387,7 @@ export function buildBrowserCard(ctx, onOpen) {
   const card = make("button", "browser-card");
   card.type = "button";
   card.setAttribute("aria-label", "Show the browser");
-  const view = new BrowserView();
+  const view = new BrowserView(true);
   view.show(ctx);
   card.append(make("span", "browser-card-label", "Show browser"), view.root);
   card.addEventListener("click", () => onOpen());

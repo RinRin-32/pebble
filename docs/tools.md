@@ -373,7 +373,13 @@ clicked and the agent has to look again.
 You can watch: a **Browser** tab opens in the side panel when the agent starts,
 with the address, the title and a ring where it clicks. Close it any time and
 reopen it with **Show browser** in the chat. On a phone the chat has a small
-live picture; tap it for full screen. It is view only.
+live picture; tap it for full screen.
+
+In a chat you own, **Take over** lets you use the page yourself, for example to
+log in, and the agent waits until you press **Hand back**. On a phone, tap and
+drag as usual, pinch to enlarge, and use **Keyboard** to type. Shift+Esc takes
+the keyboard out of the page. What you type is not logged and not shown to the
+agent.
 
 ---
 
