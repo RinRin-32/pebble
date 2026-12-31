@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+# A name of its own, because DeviceClient has a method called list.
+Devices = list[dict[str, Any]]
+
 PROTOCOL = 1
 CAPABILITIES = ("computer", "calendar", "reminders")
 
@@ -75,6 +78,14 @@ class DeviceError(Exception):
         """
         lost = self.code in ("timeout", "disconnected", "cancelled")
         return not self.undone and (lost or self.answered)
+
+    @property
+    def maybe_saved(self) -> bool:
+        """The same for a calendar app, which refuses only before it changes anything.
+
+        Stop may come while it saves.
+        """
+        return self.unclear and (self.code == "stopped" or not self.answered)
 
     @property
     def answered(self) -> bool:
@@ -203,13 +214,15 @@ class DeviceClient:
             self._listed_at = time.monotonic()
         return self._listed
 
+    def having(self, capability: str, *, fresh: bool = False) -> Devices:
+        """The connected devices with *capability*, most recently active first."""
+        return [d for d in self.list(fresh=fresh) if capability in (d.get("capabilities") or [])]
+
     def find(self, capability: str, device_id: str = "") -> dict[str, Any] | None:
         """The device to use for *capability*, or None.  *device_id*: that one only."""
         for fresh in (False, True):
-            for device in self.list(fresh=fresh):
-                if capability in (device.get("capabilities") or []) and (
-                    not device_id or device.get("device_id") == device_id
-                ):
+            for device in self.having(capability, fresh=fresh):
+                if not device_id or device.get("device_id") == device_id:
                     return device
         return None
 
@@ -241,7 +254,10 @@ class DeviceClient:
                 ' already, they have to remove it with "-" and add it again'
             )
         else:
-            why = "the pebble app there says it is not ready"
+            why = (
+                "computer use is switched off or stopped there. The user can switch it on in"
+                " the pebble app"
+            )
         return f"{name} is connected, but {why}. Tell the user this"
 
     def request(

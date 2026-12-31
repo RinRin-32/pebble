@@ -97,6 +97,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Agents follow links by address.** The browser tool lists where links lead, and the
   agent opens that address instead of clicking. In Auto this can run without asking,
   but not after a sign-in or with unusual data in the address.
+- **Calendar and reminders on two devices.** With phone and Mac connected, a chat stays
+  with one of them and can look on the other. Nothing is changed on a device it was not
+  listed on. A repeating reminder is only marked as done for the day you saw.
 - **Less asking on your Mac.** With a Mac app that has Touch ID, sensitive steps are
   asked there and no longer in the chat. Harmless ones run by themselves in apps you
   let work on their own, a small part of them in chats on Auto, and all of them

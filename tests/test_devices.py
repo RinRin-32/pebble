@@ -778,7 +778,9 @@ def test_the_model_learns_what_a_mac_is_missing(server: _Console) -> None:
     assert "Accessibility" in said and "Screen Recording" not in said and 'with "-"' in said
     said = after(enabled=True, permissions={"screen": False, "accessibility": False})
     assert "Accessibility and Screen Recording" in said
-    assert "not ready" in after(enabled=True)
+    # Both permissions are there, and the calendar is on without computer use.
+    said = after(enabled=True, capabilities=["calendar"])
+    assert "computer use is switched off or stopped there" in said
     assert client.list(fresh=True)[0]["permissions"] == {"screen": True, "accessibility": True}
 
 

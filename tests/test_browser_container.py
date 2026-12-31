@@ -253,6 +253,24 @@ def test_a_long_list_loses_addresses_before_elements() -> None:
     assert 1000 < len(shown) < 5000 and set(shown) <= set(many)
 
 
+def test_a_look_shows_no_more_than_fits(
+    box: tuple[TestClient, _Fake], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, fake = box
+    rows = "\n".join(f'- button "{i}" [ref=e{i}]' for i in range(100))
+    real = fake.run
+
+    async def run(session: str, *args: str) -> dict[str, Any]:
+        return (
+            {"snapshot": rows, "refs": {}} if args[0] == "snapshot" else await real(session, *args)
+        )
+
+    monkeypatch.setattr(server, "run", run)
+    monkeypatch.setattr(server, "MAX_ELEMENTS", 500)
+    shown = _open(client).json()["elements"]
+    assert 400 < len(shown) <= 500 and rows.startswith(shown + "\n")
+
+
 def test_links_are_asked_for(box: tuple[TestClient, _Fake]) -> None:
     client, fake = box
     _open(client)

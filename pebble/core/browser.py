@@ -222,6 +222,13 @@ _LARGE = frozenset(
 )
 
 
+# "co.jp" and the like: one more label belongs to the ending.
+_SECOND = frozenset(
+    ("ac", "co", "com", "ed", "edu", "gob", "gouv", "gov", "go", "gr", "lg", "mil")
+    + ("ne", "net", "nom", "or", "org", "sch")
+)
+
+
 class Opened:
     """The addresses a chat opened in one turn, by site."""
 
@@ -235,8 +242,7 @@ class Opened:
             labels = (urlsplit(url).hostname or "").rstrip(".").split(".")
         except ValueError:
             return ""
-        # "co.jp" and the like: one more label.
-        short = len(labels) > 2 and len(labels[-1]) == 2 and len(labels[-2]) <= 3
+        short = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND
         return ".".join(labels[-3 if short else -2 :])
 
     def often(self, url: str) -> bool:
