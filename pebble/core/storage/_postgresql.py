@@ -1557,6 +1557,10 @@ class PostgreSQLBackend:
                 .where(scheduled_tasks.c.created_by == user_id)
                 .values(enabled=0, next_run="")
             )
+            chats = sa.select(workstreams.c.ws_id).where(workstreams.c.user_id == user_id)
+            conn.execute(
+                sa.update(watches).where(watches.c.ws_id.in_(chats)).values(active=0, next_poll="")
+            )
             result = conn.execute(sa.delete(users).where(users.c.user_id == user_id))
             conn.commit()
             return result.rowcount > 0

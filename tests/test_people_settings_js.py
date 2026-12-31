@@ -476,5 +476,10 @@ def test_removing_a_person_says_what_goes() -> None:
     ask = "globalThis.confirm = (t) => { said.push(t); return false; };"
     out = _run("user-ben", ask + "await press('Remove');")
     assert out["sent"] == [] and len(out["said"]) == 1
-    for part in ("API tokens", "extra rights", "GitHub token", "switches off their schedules"):
+    for part in (
+        "API tokens",
+        "extra rights",
+        "GitHub token",
+        "switches off their schedules and watches",
+    ):
         assert part in out["said"][0]

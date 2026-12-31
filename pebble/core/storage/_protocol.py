@@ -940,7 +940,8 @@ class StorageBackend(Protocol):
         ...
 
     def delete_user(self, user_id: str) -> bool:
-        """Delete a user with their tokens, rights and logins, and switch off their schedules.
+        """Delete a user with their tokens, rights and logins, and switch off their schedules
+        and the watches in their chats.
 
         Returns True if existed.
         """

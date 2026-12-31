@@ -746,6 +746,8 @@ class TestServerHealthMetrics:
         assert 'endpoint="/health"' in body
 
     def test_metrics_histogram_present(self):
+        # A request is counted once it is answered, so one has to come before.
+        self._get("/health")
         _, _, body = self._get("/metrics")
         assert "turnstone_http_request_duration_seconds" in body
         assert 'le="' in body
