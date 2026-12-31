@@ -1,6 +1,12 @@
 """Tests for pebble.core.safety — is_command_blocked and sanitize_command."""
 
-from pebble.core.safety import is_command_blocked, sanitize_command
+import random
+import re
+import time
+
+import pytest
+
+from pebble.core.safety import _strip_data_heredocs, is_command_blocked, sanitize_command
 
 
 class TestIsCommandBlocked:
@@ -103,3 +109,46 @@ class TestDataHeredocsAndWordBoundaries:
     def test_block_message_says_report_not_rephrase(self):
         msg = is_command_blocked("reboot")
         assert msg is not None and "tell the user" in msg and "do not rephrase" in msg
+
+
+class TestHeredocSearch:
+    """It goes in steps and finds exactly what this one pattern finds."""
+
+    AS_ONE_PATTERN = re.compile(
+        r"\b(?:cat|tee)\b[^\n]*?<<-?\s*(['\"])(?P<tag>[A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n"
+        r"(?P<body>.*?)^[ \t]*(?P=tag)[ \t]*$",
+        re.DOTALL | re.MULTILINE,
+    )
+    PIECES = (
+        ["cat", "tee ", "concat", "<<", "<<'A'", "<<'A'\n", '<<"B"', "<<-'A'\n", "<< 'A'"]
+        + ["<<A\n", "<<\n'A'", "<<<'A'\n", "'", "A", "A\n", "\nA\n", "\nB\n", "\n\tA \n", "\nA"]
+        + ["\nAB\n", "\n", " ", "x > f", "reboot", "rm -rf /", "é", "&&", "\r"]
+    )
+
+    def test_same_as_one_pattern(self):
+        rnd = random.Random(1)
+        taken_out = 0
+        for n in range(40_000):
+            text = "".join(
+                rnd.choice(self.PIECES) + rnd.choice(["", "", " "])
+                for _ in range(rnd.randint(2, 14))
+            )
+            if n % 2:
+                text = f"cat <<'A'\n{text}\nA\n{text}"
+            expected = self.AS_ONE_PATTERN.sub(
+                lambda m: m.group(0).replace(m.group("body"), ""), text
+            )
+            assert _strip_data_heredocs(text) == expected, repr(text)
+            taken_out += expected != text
+        assert taken_out > 10_000
+
+    @pytest.mark.parametrize(
+        "piece",
+        ["cat ", "tee ", "cat <<", "cat <<'A' ", "cat <<'A'\n", "cat <<'A'\nA\n", "<<'A' ", "\n"],
+    )
+    def test_a_long_command_does_not_hold_up_the_node(self, piece):
+        command = "cat <<'A' " + (piece * 100_000)[:100_000]
+        start = time.perf_counter()
+        is_command_blocked(command)
+        assert time.perf_counter() - start < 1
+        assert is_command_blocked(command + "\nreboot\n")

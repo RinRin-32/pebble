@@ -209,6 +209,7 @@ from pebble.core.tools import (
     merge_mcp_tools,
 )
 from pebble.core.trajectory import (
+    FILE_NOT_COPIED,
     EffectStatus,
     Role,
     TextBlock,
@@ -3940,7 +3941,7 @@ class ChatSession:
                 sender = msg.get("_sender")
                 content = msg.get("content", "")
                 if isinstance(content, list):  # the column holds text
-                    content = "\n".join(p.get("text", "[file, not copied]") for p in content)
+                    content = "\n".join(p.get("text", FILE_NOT_COPIED) for p in content)
                 meta_json: str | None
                 if isinstance(sm, dict) and sm:
                     meta_json = json.dumps(sm)

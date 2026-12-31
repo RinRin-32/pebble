@@ -38,6 +38,7 @@ import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
 import { BrowserPanel } from "./browser_view.js";
 import { LiveView } from "./live_view.js";
+import { attachSwipe } from "./swipe_menu.js";
 import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
 
 function make(tag, className, text) {
@@ -610,6 +611,13 @@ async function mountShell() {
   };
   shell.burger.addEventListener("click", () => setDrawer(!drawerOpen()));
   shell.scrim.addEventListener("mousedown", () => setDrawer(false));
+  attachSwipe({
+    app: shell.app,
+    rail: shell.rail,
+    phone: () => window.innerWidth <= 768,
+    isOpen: drawerOpen,
+    setOpen: setDrawer,
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drawerOpen()) {
       setDrawer(false);

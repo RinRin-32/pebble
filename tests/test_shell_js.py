@@ -54,6 +54,7 @@ _ESM_BUNDLES = [
     _SHARED / "preview.js",
     _SHARED / "browser_view.js",
     _SHARED / "browser_input.js",
+    _SHARED / "swipe_menu.js",
     _SHARED / "redact_credentials.js",
 ]
 
@@ -79,6 +80,7 @@ _ESM_NO_VAR_BUNDLES = [
     _SHARED / "preview.js",
     _SHARED / "browser_view.js",
     _SHARED / "browser_input.js",
+    _SHARED / "swipe_menu.js",
     _SHARED / "redact_credentials.js",
 ]
 
