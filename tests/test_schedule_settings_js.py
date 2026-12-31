@@ -80,7 +80,7 @@ def test_each_part_needs_its_own_right() -> None:
     both = _page("automation")["text"]
     assert "|Schedules|" in both and "|Watches|" in both
     assert "|Watches|" not in _page("automation", rights="read,admin.schedules")["text"]
-    assert "|Schedules|" not in _page("schedules", rights="read,admin.watches")["text"]
+    assert "|Schedules|" not in _page("automation", rights="read,admin.watches")["text"]
     # One schedule's page is for who may see schedules.
     assert _page(rights="read,admin.watches")["text"] == ""
 
@@ -184,6 +184,17 @@ def test_what_is_wrong_is_at_the_top() -> None:
     assert text.index("It does not run now|Because.") < text.index("Say hello")
 
 
+def test_runs_that_do_not_load_leave_the_rest() -> None:
+    steps = """
+      const real = authFetch;
+      globalThis.authFetch = async (url, o) =>
+        url.includes('/runs') ? { ok: false, json: async () => ({}) } : real(url, o);
+      tick('Switched on'); await wait();
+    """
+    text = _page(steps=steps)["text"]
+    assert "Say hello" in text and "Could not load the runs" in text
+
+
 # ----- a new one -----
 _NEW = "await press('New schedule'); fill('Name', 'N');" + (
     "root.all().find((e) => e.tag === 'textarea').value = 'Do it';"
@@ -245,6 +256,30 @@ def test_the_next_times_are_asked_and_only_ordinary_personas_offered() -> None:
     assert "|Chat|" in text and "|Lead|" not in text
     wrong = {f"{_URL}/preview": {"valid": False, "next": [], "error": "No such day"}}
     assert "No such day" in _page("automation", steps, also=wrong)["text"]
+
+
+def test_a_late_answer_does_not_cover_a_newer_choice() -> None:
+    steps = """
+      let answer;
+      const real = authFetch;
+      globalThis.authFetch = (url, o) => url.endsWith('/preview')
+        ? new Promise((done) => (answer = () => done(real(url, o)))) : real(url, o);
+      await press('New schedule'); await new Promise((d) => setTimeout(d, 300));
+      choose('It runs', 'weekly'); answer(); await wait();
+    """
+    text = _page("automation", steps)["text"]
+    assert "Choose at least one day" in text and "Next, in your time" not in text
+
+
+def test_a_place_that_was_removed_is_not_told() -> None:
+    steps = """
+      await press('Change');
+      const line = root.all().find((e) => e.kids[2]?.attrs?.['aria-label'] === 'Remove: this place');
+      line.remove = () => {};
+      await press('Remove: this place'); await press('Save');
+    """
+    out = _page(steps=steps, notify_targets=[{"channel_type": "slack", "user_id": "U1"}])
+    assert out["sent"][0][2]["notify_targets"] == []
 
 
 def test_who_is_told() -> None:
