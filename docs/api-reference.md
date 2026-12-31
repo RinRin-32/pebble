@@ -1474,13 +1474,14 @@ in the `interface` section are accepted; other keys return `400`.
 ### `GET /v1/api/watches`
 
 List active watches on this server node. Optionally filter by workstream.
-Requires `write` scope.
+Requires `write` scope. Shows the watches of the caller's own chats, and all of them to
+holders of `admin.watches`.
 
 **Query parameters:**
 
 | Parameter | Type   | Required | Description                        |
 |-----------|--------|----------|------------------------------------|
-| `ws_id`   | string | no       | Filter to watches for this workstream. If omitted, returns all watches on the node. |
+| `ws_id`   | string | no       | Filter to watches for this workstream. If omitted, returns those of every workstream on the node. |
 
 **Response:**
 
@@ -1512,7 +1513,8 @@ Requires `write` scope.
 ### `POST /v1/api/watches/{watch_id}/cancel`
 
 Cancel an active watch. Sets `active=0` and clears `next_poll`.
-Requires `write` scope. Verifies node ownership in multi-node deployments.
+Requires `write` scope, and to own the chat or hold `admin.watches`. Verifies node
+ownership in multi-node deployments.
 
 **Path parameters:**
 

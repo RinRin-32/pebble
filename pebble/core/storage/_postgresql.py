@@ -1548,6 +1548,19 @@ class PostgreSQLBackend:
             conn.execute(sa.delete(user_allowed_tts).where(user_allowed_tts.c.user_id == user_id))
             conn.execute(sa.delete(voice_settings).where(voice_settings.c.user_id == user_id))
             conn.execute(sa.delete(user_settings).where(user_settings.c.user_id == user_id))
+            conn.execute(sa.delete(user_capabilities).where(user_capabilities.c.user_id == user_id))
+            conn.execute(
+                sa.delete(user_git_credentials).where(user_git_credentials.c.user_id == user_id)
+            )
+            conn.execute(
+                sa.update(scheduled_tasks)
+                .where(scheduled_tasks.c.created_by == user_id)
+                .values(enabled=0, next_run="")
+            )
+            chats = sa.select(workstreams.c.ws_id).where(workstreams.c.user_id == user_id)
+            conn.execute(
+                sa.update(watches).where(watches.c.ws_id.in_(chats)).values(active=0, next_poll="")
+            )
             result = conn.execute(sa.delete(users).where(users.c.user_id == user_id))
             conn.commit()
             return result.rowcount > 0

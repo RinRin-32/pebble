@@ -940,7 +940,11 @@ class StorageBackend(Protocol):
         ...
 
     def delete_user(self, user_id: str) -> bool:
-        """Delete user and cascade-delete all their tokens. Returns True if existed."""
+        """Delete a user with their tokens, rights and logins, and switch off their schedules
+        and the watches in their chats.
+
+        Returns True if existed.
+        """
         ...
 
     def create_api_token(

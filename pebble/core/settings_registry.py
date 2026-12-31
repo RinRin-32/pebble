@@ -65,7 +65,7 @@ def _build_registry() -> dict[str, SettingDef]:
             "model's own serving default applies \u2014 recommended for modern models, "
             "which ship tuned sampling defaults and often reject explicit values. "
             "Set a number only to force one temperature everywhere; per-model "
-            "overrides can be set in the Models tab.",
+            "overrides can be set in the settings, Models.",
             reference_url="https://arxiv.org/abs/1904.09751",
         ),
         SettingDef(
@@ -77,7 +77,7 @@ def _build_registry() -> dict[str, SettingDef]:
             min_value=1,
             help="Default max output tokens for models without a per-model override. "
             "Upper limit on how long each response can be. One token is roughly 4 characters "
-            "of English text. Per-model overrides can be set in the Models tab.",
+            "of English text. Per-model overrides can be set in the settings, Models.",
         ),
         SettingDef(
             "model.reasoning_effort",
@@ -92,7 +92,7 @@ def _build_registry() -> dict[str, SettingDef]:
             "default applies. \u2018none\u2019 explicitly disables reasoning where the model "
             "supports that; higher effort improves quality on complex tasks but is "
             "slower and uses more tokens. Per-model overrides can be set in the "
-            "Models tab.",
+            "settings, under Models.",
         ),
         SettingDef(
             "model.task_alias",
@@ -303,7 +303,7 @@ def _build_registry() -> dict[str, SettingDef]:
             True,
             "Rerank web_search results when a rerank endpoint is configured",
             "tools",
-            help="When a reranker model is selected (Models -> Roles -> Reranker), re-order "
+            help="When a reranker model is selected (Models -> Sorting search results), re-order "
             "web_search results by query relevance before returning the top hits. No effect "
             "when no reranker is selected. Disable to keep the search backend's native ranking.",
         ),
@@ -313,9 +313,9 @@ def _build_registry() -> dict[str, SettingDef]:
             "",
             "Model alias of the reranker (a model with supports_rerank), or empty",
             "tools",
-            help="Selects a reranker added in the admin Models tab: create a model definition "
+            help="Selects a reranker added in the settings, Models: create a model definition "
             'with capability {"supports_rerank": true} and its base_url set to a Cohere/Jina-'
-            "compatible /rerank endpoint, then pick it under Models -> Roles -> Reranker. "
+            "compatible /rerank endpoint, then pick it under Models -> Sorting search results. "
             "Empty disables reranking (there is no global endpoint fallback).",
         ),
         SettingDef(
@@ -340,7 +340,7 @@ def _build_registry() -> dict[str, SettingDef]:
             "tools",
             help="0-1 relevance-probability FALLBACK floor for PROACTIVE memory surfacing, used "
             "only when the active reranker model has no per-model calibration (calibrate a "
-            "reranker via the Models tab to set its own floor, which takes precedence); 0 "
+            "reranker in the settings, Models, to set its own floor, which takes precedence); 0 "
             "disables it. Reranker scores are normalised to 0-1 first (logit rerankers like "
             "bge/TEI are sigmoid-mapped), so the scale is uniform across endpoints.",
         ),
@@ -514,7 +514,7 @@ def _build_registry() -> dict[str, SettingDef]:
             "audio-capable backend (e.g. an OpenAI gpt-4o-transcribe alias, or a local vLLM "
             "whisper endpoint). Empty disables the microphone affordance — there is no "
             "audio-capable session fallback, so this must name a transcription model. The "
-            "curated, capability-gated picker lives in Models -> Roles.",
+            "curated, capability-gated picker is in the settings, Models.",
         ),
         SettingDef(
             "audio.stt_prompt",
@@ -536,7 +536,7 @@ def _build_registry() -> dict[str, SettingDef]:
             help="Which registered model alias synthesizes assistant speech. Point it at an "
             "audio-capable backend (e.g. an OpenAI gpt-4o-mini-tts alias, or a local "
             "vLLM-Omni speech endpoint). Empty disables the playback affordance. The curated, "
-            "capability-gated picker lives in Models -> Roles.",
+            "capability-gated picker is in the settings, Models.",
         ),
         SettingDef(
             "audio.tts_voice",
@@ -567,10 +567,10 @@ def _build_registry() -> dict[str, SettingDef]:
             "Model alias for LLM judge (empty = same as session)",
             "judge",
             help="The judge can use a different AI model than the main conversation. "
-            "Specify a registered alias from the Models tab, or leave empty to use the "
+            "Specify a registered alias from the settings, Models, or leave empty to use the "
             "same model as the session (self-consistency). Values that aren’t "
             "registered aliases inherit the session model and log a warning — "
-            "register the model in the Models tab and reference it by alias.",
+            "register the model in the settings, Models and reference it by alias.",
         ),
         # -- model roles ----------------------------------------------------
         # Three roles, deliberately separate.  The default writes prose and
@@ -900,7 +900,7 @@ def _build_registry() -> dict[str, SettingDef]:
             "Model alias used for coordinator workstreams",
             "coordinator",
             help="Which model alias the console-hosted coordinator sessions run on. "
-            "Must match an entry in the Models tab. Coordinator sessions create and "
+            "Must match an entry in the settings, Models. Coordinator sessions create and "
             "drive child workstreams on your server nodes; point this at a capable "
             "model so the orchestration reasoning is solid. When empty, "
             "POST /v1/api/workstreams/new returns 503 with a remediation message.",

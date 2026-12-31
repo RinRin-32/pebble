@@ -3522,7 +3522,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
     if coord_mgr is None:
         registry_err = getattr(request.app.state, "coord_registry_error", "") or ""
         msg = "Coordinator subsystem not initialized. " + (
-            registry_err or "Add a model definition in the admin Models tab."
+            registry_err or "Add a model in the settings, under Models."
         )
         return None, JSONResponse({"error": msg}, status_code=503)
     if config_store is None:
@@ -3553,7 +3553,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
             {
                 "error": (
                     f"{hint} does not resolve: {exc}. "
-                    "Add or enable a model in the admin Models tab."
+                    "Add or switch on a model in the settings, under Models."
                 )
             },
             status_code=503,
@@ -5901,9 +5901,20 @@ async def admin_delete_user(request: Request) -> JSONResponse:
         return err
     # Look up username for the audit trail before deleting
     target_user = storage.get_user(user_id)
+    schedules = [
+        t["task_id"]
+        for t in storage.list_scheduled_tasks()
+        if t.get("created_by") == user_id and t.get("enabled")
+    ]
     if storage.delete_user(user_id):
+        from datetime import UTC, datetime
+
+        from pebble.console.scheduler import MAKER_GONE, record_failed_run
         from pebble.core.audit import record_audit
 
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        for task_id in schedules:
+            record_failed_run(storage, task_id, now, MAKER_GONE)
         audit_uid, ip = _audit_context(request)
         record_audit(
             storage,
@@ -5911,7 +5922,10 @@ async def admin_delete_user(request: Request) -> JSONResponse:
             "user.delete",
             "user",
             user_id,
-            {"username": target_user.get("username", "") if target_user else ""},
+            {
+                "username": target_user.get("username", "") if target_user else "",
+                "schedules_off": schedules,
+            },
             ip,
         )
         await browser_logins.forget_user(request, user_id)
@@ -10032,7 +10046,7 @@ def _emit_models_changed(request: Request) -> None:
 
 # Settings whose change should refresh the model dropdown / Roles UI in
 # every connected browser — covers the global default plus the per-role
-# overrides surfaced in the admin Models → Roles sub-tab.  Additions
+# overrides surfaced in the settings, Models.  Additions
 # here are purely additive (e.g. future ``perception.*.model`` keys).
 _MODEL_AFFECTING_SETTING_KEYS: frozenset[str] = frozenset(
     {

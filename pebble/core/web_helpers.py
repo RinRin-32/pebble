@@ -462,10 +462,12 @@ def owns_workstream(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
 
     Nobody owns an unowned one.  Taking over needs what approving a tool does.
     """
-    from pebble.core.memory import get_workstream_row
+    return request.state.auth_result.has_scope("approve") and is_owner(request, ws_id, mgr)
 
-    if not request.state.auth_result.has_scope("approve"):
-        return False
+
+def is_owner(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
+    """The same without a word on what they may do there."""
+    from pebble.core.memory import get_workstream_row
 
     live = mgr.get(ws_id)
     owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
