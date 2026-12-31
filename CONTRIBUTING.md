@@ -37,6 +37,8 @@ mypy turnstone
 pytest
 ```
 
+`pytest -n 4 --dist loadgroup` runs the tests in four processes, as CI does.
+
 ## Guidelines
 
 - Keep pull requests focused — one change per PR
