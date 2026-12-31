@@ -17,7 +17,7 @@ from starlette.staticfiles import StaticFiles
 
 if TYPE_CHECKING:
     from starlette.middleware import Middleware
-    from starlette.requests import Request
+    from starlette.requests import HTTPConnection, Request
     from starlette.responses import JSONResponse, Response
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -443,6 +443,21 @@ def person_id(request: Request) -> str:
     if "service" in (getattr(auth, "scopes", None) or ()):
         return ""
     return auth_user_id(request)
+
+
+def owns_workstream(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
+    """Whether the caller is the chat's recorded owner, in person.
+
+    Nobody owns an unowned one.  Taking over needs what approving a tool does.
+    """
+    from pebble.core.memory import get_workstream_row
+
+    if not request.state.auth_result.has_scope("approve"):
+        return False
+
+    live = mgr.get(ws_id)
+    owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
+    return bool(owner) and owner == person_id(request)  # type: ignore[arg-type]
 
 
 def resolve_workstream_owner(

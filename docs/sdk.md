@@ -132,6 +132,7 @@ SSE events are deserialized into typed dataclasses. Use `event.type` to discrimi
 | `approve_request` | `ApproveRequestEvent` | `items` |
 | `tool_result` | `ToolResultEvent` | `call_id`, `name`, `output`, `is_error` |
 | `tool_output_chunk` | `ToolOutputChunkEvent` | `call_id`, `chunk` |
+| `computer_view` | `ComputerViewEvent` | — |
 | `status` | `StatusEvent` | `prompt_tokens`, `total_tokens`, `pct`, `effort`, `cache_creation_tokens`, `cache_read_tokens` |
 | `error` | `ErrorEvent` | `message` |
 | `info` | `InfoEvent` | `message` |

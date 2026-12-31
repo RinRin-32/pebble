@@ -507,6 +507,8 @@ function _showError(msg) {
 export function showLogin(reason, oidcError) {
   const overlay = document.getElementById("login-overlay");
   if (!overlay) return;
+  // Live pictures of a browser or a Mac go away with the person.
+  window.dispatchEvent(new Event("pebble:signed-out"));
   overlay.style.display = "flex";
   document.body.style.overflow = "hidden";
   const logoutBtn = document.getElementById("logout-btn");

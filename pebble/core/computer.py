@@ -28,6 +28,33 @@ _PRESSED = (
 
 _MAX_ELEMENTS = 400
 
+NO_PICTURE = "[picture of the owner's Mac, which only they can see]"
+
+
+def hide_pictures(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*messages* with a short text for each picture of the owner's Mac.
+
+    A result whose call is not among them counts as one of the Mac.
+    """
+    tools: dict[Any, str] = {}  # some models use an id again, so in order
+    out = []
+    for msg in messages:
+        for call in msg.get("tool_calls") or ():
+            tools[call.get("id")] = (call.get("function") or {}).get("name", "")
+        content = msg.get("content")
+        if (
+            msg.get("role") == "tool"
+            and isinstance(content, list)
+            and tools.get(msg.get("tool_call_id"), "computer") == "computer"
+        ):
+            msg = {k: v for k, v in msg.items() if k != "_attachments_meta"}
+            msg["content"] = [
+                p if p.get("type") == "text" else {"type": "text", "text": NO_PICTURE}
+                for p in content
+            ]
+        out.append(msg)
+    return out
+
 
 def line(value: Any, limit: int = 80) -> str:
     """*value* as one line without control or direction-changing characters."""
@@ -245,7 +272,7 @@ def plan_steps(raw: Any, view: dict[str, Any], *, vision: bool) -> list[Step]:
                 step.params.update(role=role, name=name, box=_box(step.element))
         except ValueError as e:
             raise ValueError(f"step {n}: {e}") from None
-        step.params.update(_place(view), n=n, of=len(raw), screenshot=vision and n == len(raw))
+        step.params.update(_place(view), n=n, of=len(raw), screenshot=vision)
         steps.append(step)
     if approval_text.too_long("\n".join(s.text for s in steps)):
         raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
@@ -368,6 +395,27 @@ def format_view(
         f"{shown or ('(nothing matches)' if find else '(none)')}"
         f"{f'{chr(10)}{chr(10)}Note from the Mac: {note}' if note else ''}"
     )
+
+
+def mark_at(before: dict[str, Any], after: dict[str, Any], params: dict[str, Any]) -> Any:
+    """Where a step landed, in percent of the window; None if that is not known.
+
+    Positions count in the window the step was aimed at, so they say nothing about
+    one of another size.
+    """
+    x, y = _number(params.get("x")), _number(params.get("y"))
+    element = find_element(before, str(params.get("ref"))) if params.get("ref") else None
+    if element:
+        left, top, w, h = (_number(element.get(k)) for k in ("x", "y", "w", "h"))
+        if None not in (left, top, w, h):
+            x, y = (left or 0) + (w or 0) / 2, (top or 0) + (h or 0) / 2
+    size = [_number(before.get(k)) for k in ("width", "height")]
+    if x is None or y is None or size != [_number(after.get(k)) for k in ("width", "height")]:
+        return None
+    width, height = size
+    if not width or not height or not (0 <= x <= width and 0 <= y <= height):
+        return None
+    return {"left": 100 * x / width, "top": 100 * y / height}
 
 
 def screenshot(view: dict[str, Any], limit: int) -> str | None:

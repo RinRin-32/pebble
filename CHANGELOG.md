@@ -18,6 +18,18 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A new approval card no longer takes the keys from somebody who types.** A card that
+  arrived while you typed into the browser you had taken over took the focus: the rest of
+  a password went into its feedback field, and Enter approved it. The focus now stays in
+  the browser, in a message you are writing and in any other field, and a card takes no
+  key in its first half second.
+- **Signing out forgets every live picture of a browser**, also of chats closed before. The
+  next person in the same tab could see the last one.
+- **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
+  copy of a chat gave them to anybody who may read the chat. Others now get a short text
+  in their place.
+- A copy of a chat with files or pictures in it is saved. Before, it was empty after a
+  restart. The files themselves are not copied.
 - **`publish_work` pushes only the approved branch.** The card names it, the push goes to
   the registered address, hooks of the worktree do not run, and the default branch is
   refused.
@@ -83,9 +95,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   every bit of typing, naming the button and the page. The browser can reach
   the public internet only, never your own network. Off until you start the
   `browser` profile of the compose stack.
-- **Watch the browser.** When an agent uses the browser, the page appears live
-  beside the chat, with its address and a mark where the agent clicks. On a
-  phone the chat shows a small picture that opens full screen. Rebuild the
+- **See what the agent sees.** When an agent uses the browser or an app on your
+  Mac, a window opens over the chat with the live page, or the picture of each
+  step, and a mark where it clicks. Move it, resize it, make it small, dock it to
+  the side or stop the agent from it. On a phone a small picture stands above the
+  message box and opens full screen. Pictures of your Mac go to you alone, also
+  in shared chats. For the browser, rebuild the
   `browser` and `browser-gateway` containers for it.
 - **Take the browser over.** In your own chats you can use the page yourself,
   with mouse, keyboard or touch, while the agent waits. What you type is not

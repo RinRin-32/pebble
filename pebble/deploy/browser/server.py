@@ -49,6 +49,8 @@ YIELD_SECONDS = float(os.environ.get("BROWSER_YIELD_SECONDS", "120"))
 COMMAND_TIMEOUT = 45.0
 MAX_CHARS = 60_000
 ASK_SECONDS = 5.0  # for the address when a view opens
+MAX_INPUTS = 1000  # a person's, waiting for the page
+SETTLE_SECONDS = 1.0
 MAX_WATCHERS = 64
 MAX_WATCHERS_PER_SESSION = 16  # more than the node allows one user
 MAX_FPS = 5
@@ -421,6 +423,7 @@ class Watcher:
         self.drawn = asyncio.Event()
         self.stream: ClientConnection | None = None
         self.linked = asyncio.Event()  # `stream` is there
+        self.inputs: asyncio.Queue[tuple[Session, dict[str, Any]]] = asyncio.Queue(MAX_INPUTS)
         # From other tasks, so nobody waits for a slow viewer.
         self.post: asyncio.Queue[dict[str, Any]] = asyncio.Queue(20)
         self.url = ""  # from the stream, if that is newer than the last look
@@ -469,16 +472,32 @@ class Watcher:
                         take(s)
                     else:
                         tell_viewers(s, "refused")
-                elif kind == "window" and s.held and s.ready:
-                    s.held_at = time.monotonic()
-                    await self.next_window(s)
                 elif kind == "release" and s.held:
+                    await self.settle()
                     release(s)
                 elif s.held and s.ready:
-                    await self.use(s, message)
+                    with contextlib.suppress(asyncio.QueueFull):
+                        self.inputs.put_nowait((s, message))
+        await self.settle()
+
+    async def settle(self) -> None:
+        """What was typed last still counts, but a dead page holds nobody up."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.inputs.join(), SETTLE_SECONDS)
+
+    async def work(self) -> None:
+        """Input in its order; apart from `listen`, so letting go never waits for it."""
+        while True:
+            s, message = await self.inputs.get()
+            if s.held and s.ready:
+                await self.use(s, message)
+            self.inputs.task_done()
 
     async def use(self, s: Session, message: dict[str, Any]) -> None:
         s.held_at = time.monotonic()
+        if message.get("type") == "window":
+            await self.next_window(s)
+            return
         note_typing(s.typed, message)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.linked.wait(), LINK_SECONDS)
@@ -779,7 +798,8 @@ async def watch(ws: WebSocket) -> None:
     tasks: list[asyncio.Task[None]] = []
     try:
         await ws.accept()
-        tasks = [asyncio.create_task(t()) for t in (watcher.listen, watcher.show, watcher.deliver)]
+        parts = (watcher.listen, watcher.show, watcher.deliver, watcher.work)
+        tasks = [asyncio.create_task(part()) for part in parts]
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         await asyncio.wait(tasks[:1], timeout=1)  # what they typed last still counts
     finally:

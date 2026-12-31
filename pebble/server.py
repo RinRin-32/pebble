@@ -1699,7 +1699,7 @@ async def browser_view_socket(websocket: WebSocket) -> None:
     from pebble.core.auth import authenticate_websocket
     from pebble.core.browser import browser_url
     from pebble.core.browser_view import relay
-    from pebble.core.web_helpers import auth_user_id
+    from pebble.core.web_helpers import auth_user_id, owns_workstream
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
@@ -1719,25 +1719,26 @@ async def browser_view_socket(websocket: WebSocket) -> None:
         await websocket.close(1008)
         return
     await websocket.accept()
-    owner = await asyncio.to_thread(_owns_ws, websocket, ws_id, state.workstreams)
+    owner = await asyncio.to_thread(owns_workstream, websocket, ws_id, state.workstreams)
     user_id = auth_user_id(websocket)  # type: ignore[arg-type]
     await relay(websocket, base, ws_id, user_id, owner=owner)
 
 
-def _owns_ws(websocket: WebSocket, ws_id: str, mgr: SessionManager) -> bool:
-    """Whether the caller is the chat's recorded owner, in person.
+async def computer_view(request: Request) -> JSONResponse:
+    """GET /v1/api/workstreams/{ws_id}/computer — the newest picture of the owner's Mac.
 
-    Nobody owns an unowned one.  Taking over needs what approving a tool does.
+    Only for the chat's owner in person, also in a shared chat.
     """
-    from pebble.core.memory import get_workstream_row
-    from pebble.core.web_helpers import person_id
+    from pebble.core.web_helpers import owns_workstream
 
-    if not websocket.state.auth_result.has_scope("approve"):
-        return False
-
+    ws_id = request.path_params["ws_id"]
+    mgr: SessionManager = request.app.state.workstreams
+    headers = {"Cache-Control": "no-store"}
+    if not await asyncio.to_thread(owns_workstream, request, ws_id, mgr):
+        return JSONResponse({"error": "Not found"}, status_code=404, headers=headers)
     live = mgr.get(ws_id)
-    owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
-    return bool(owner) and owner == person_id(websocket)  # type: ignore[arg-type]
+    view = live.session.computer_view if live and live.session else None
+    return JSONResponse({"view": view}, headers=headers)
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
@@ -5007,6 +5008,7 @@ def create_app(
     v1_routes.append(Route("/api/tts", text_to_speech, methods=["POST"]))
     v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/voice", voice_socket))
     v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/browser", browser_view_socket))
+    v1_routes.append(Route("/api/workstreams/{ws_id}/computer", computer_view))
     # Full access: arm/disarm/read on a live session.  The interactive pane
     # calls this through its transport base, so the console reaches it via
     # the /node/{id} proxy with the user's identity re-minted.  Authority

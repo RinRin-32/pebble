@@ -428,6 +428,8 @@ Each item in `items` (shared by `tool_info` and `approve_request`):
 {"type": "tool_output_chunk", "call_id": "call_abc123", "chunk": "Building project...\n"}
 ```
 
+**`computer_view`** -- there is a new picture of the owner's Mac. The event has no other fields, as everyone who can read the chat gets it. The chat's owner in person fetches the picture with `GET /v1/api/workstreams/{ws_id}/computer`: `{"view": {"app", "device", "step", "steps", "mark": {"left", "top"} | null, "image"}}`, with the mark in percent and `image` a JPEG data URI, or empty if the model cannot see pictures. Everybody else gets a 404.
+
 **`tool_result`** -- final output from a completed tool execution. The `call_id` matches the corresponding `tool_info`/`approve_request` item and any preceding `tool_output_chunk` events. For bash tools, this arrives after all streaming chunks and includes both stdout and stderr. The `is_error` field is `true` when the tool execution failed (e.g. bash exit code >= 2 or signal, file not found, timeout). Exit code 1 is ambiguous (e.g. `grep` no-match) and is not flagged. User denials are tracked separately via a `denied` flag. Clients should use `is_error` instead of text-prefix heuristics.
 
 ```json

@@ -12,8 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pebble import server as node_mod
 from pebble.core import computer
 from pebble.core import session as session_mod
+from pebble.core.auth import AuthResult
 from pebble.core.devices import DeviceError, step_hash
 from pebble.core.session_routes import (
     SessionEndpointConfig,
@@ -21,6 +23,7 @@ from pebble.core.session_routes import (
     make_approve_handler,
     make_retry_handler,
 )
+from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.tools import TASK_AGENT_TOOLS
 from pebble.core.trajectory import EffectStatus
 from pebble.core.web_helpers import person_id
@@ -320,6 +323,114 @@ def test_the_picture_goes_only_to_a_model_that_sees(session: Any) -> None:
     out = _run(session, action="observe", app=APP)
     assert isinstance(out, str) and JPEG not in out
     assert session._device_client.sent[-1][1]["screenshot"] is False
+
+
+def test_the_owner_sees_each_step(session: Any) -> None:
+    told = session.ui.on_computer_view = MagicMock()
+    _look(session)
+    view = session.computer_view
+    assert (view["app"], view["device"], view["mark"]) == (APP, "My Mac", None)
+    assert view["image"] == f"data:image/jpeg;base64,{JPEG}"
+    _run(session, action="click", ref="e2")
+    middle = {"left": 100 * 60 / 460, "top": 100 * 350 / 816}
+    assert session.computer_view["mark"] == middle
+    _run(session, action="click", x=46, y=816)
+    assert session.computer_view["mark"] == {"left": 10, "top": 100}
+    _run(session, action="key", keys="return")
+    assert session.computer_view["mark"] is None
+    # Everybody reads the events, so they say nothing.
+    assert told.call_args_list == [((), {})] * 4
+    # What the model is not shown is not kept for the page either.
+    session._get_capabilities().supports_vision = False
+    _look(session)
+    assert session.computer_view["image"] == ""
+
+
+@pytest.mark.parametrize(
+    ("after", "params"),
+    [
+        ({"width": 461}, {"x": 1, "y": 1}),
+        ({}, {"x": 461, "y": 1}),
+        ({}, {"x": -1, "y": 1}),
+        ({}, {"ref": "gone"}),
+        ({}, {"x": "1", "y": 1}),
+        ({"width": 0}, {"x": 0, "y": 0}),
+    ],
+)
+def test_no_mark_where_it_is_not_known(after: dict[str, Any], params: dict[str, Any]) -> None:
+    before = {**VIEW, "width": 0} if after.get("width") == 0 else VIEW
+    assert computer.mark_at(before, {**VIEW, **after}, params) is None
+
+
+def test_every_step_of_a_list_is_shown(session: Any) -> None:
+    shown = []
+    item = _steps(session, _click("e7"), _click("e2"), {"action": "key", "keys": "tab"}, view=ONE)
+    session.ui.on_computer_view = lambda: shown.append(session.computer_view)
+    approved = [dict(step.params) for step in item["steps"]]
+    session._exec_steps(item)
+    assert [(v["step"], v["steps"]) for v in shown] == [(1, 3), (2, 3), (3, 3)]
+    assert all(v["image"].startswith("data:image/jpeg") for v in shown)
+    assert shown[0]["mark"] == {"left": 100 * 54.5 / 460, "top": 100 * 4.5 / 816}
+    assert shown[2]["mark"] is None
+    assert [step.params for step in item["steps"]] == approved
+
+
+def test_the_picture_does_not_follow_into_another_chat(session: Any, tmp_db: Any) -> None:
+    from pebble.core.memory import register_workstream, save_message
+
+    register_workstream("other", user_id="ann")
+    save_message("other", "user", "hello")
+    for command in ("/resume other", "/new"):
+        _look(session)
+        assert session.computer_view
+        session.handle_command(command)
+        assert session.computer_view is None
+
+
+def test_the_picture_goes_when_the_id_of_the_chat_changes(session: Any) -> None:
+    _look(session)
+    assert session.computer_view
+    session._ws_id = "other"
+    session._devices()
+    assert session.computer_view is None
+
+
+def test_the_event_carries_nothing() -> None:
+    ui = SessionUIBase("ws-1", "ann")
+    sent: list[dict[str, Any]] = []
+    ui._enqueue = lambda data: sent.append(data) or 0  # type: ignore[method-assign,func-returns-value]
+    ui.on_computer_view()
+    assert sent == [{"type": "computer_view"}]
+
+
+@pytest.mark.parametrize(
+    ("user", "source", "scopes", "status"),
+    [
+        ("ann", "test", ("read", "write", "approve"), 200),
+        ("bob", "test", ("read", "write", "approve"), 404),
+        ("ann", "coordinator", ("read", "write", "approve"), 404),
+        ("ann", "test", ("read", "write", "approve", "service"), 404),
+        ("ann", "test", ("read",), 404),
+        ("", "test", ("read", "write", "approve"), 404),
+    ],
+)
+def test_the_picture_goes_only_to_the_owner_in_person(
+    user: str, source: str, scopes: tuple[str, ...], status: int
+) -> None:
+    view = {"app": "Notes", "image": JPEG}
+    live = SimpleNamespace(
+        user_id="ann" if user else "", session=SimpleNamespace(computer_view=view)
+    )
+    request = _auth(user, source, *scopes)
+    request.state.auth_result = AuthResult(user, frozenset(scopes), source)
+    request.path_params = {"ws_id": "ws-1"}
+    request.app = SimpleNamespace(
+        state=SimpleNamespace(workstreams=SimpleNamespace(get=lambda ws_id: live))
+    )
+    answer = asyncio.run(node_mod.computer_view(request))
+    assert answer.status_code == status
+    assert (JPEG in bytes(answer.body).decode()) is (status == 200)
+    assert answer.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize("data", [None, 5, "", "%%%", "aGVsbG8="])
@@ -638,6 +749,10 @@ KEYS = {
 }
 
 
+# With one "Twice", so it can be aimed at.
+ONE = {**KEYS, "elements": [e for e in KEYS["elements"] if e["ref"] != "e6"]}
+
+
 def _steps(s: Any, *steps: dict[str, Any], view: Any = KEYS) -> dict[str, Any]:
     s._devices().touch = True
     s._device_client.answer = view
@@ -818,7 +933,7 @@ def test_all_steps_run_without_the_model(session: Any, storage: Any) -> None:
     _, output = session._exec_steps(item)
     sent = session._device_client.sent[1:]
     assert [a for a, _ in sent] == ["click", "click", "click", "type", "key"]
-    assert [p["step"]["screenshot"] for _, p in sent] == [False] * 4 + [True]
+    assert all(p["step"]["screenshot"] for _, p in sent)  # for the live window
     assert {k["call_id"] for k in session._device_client.kwargs[1:]} == {"c"}
     assert output[0]["text"].startswith("All 5 steps done.") and "Multiply" in output[0]["text"]
     assert output[1]["type"] == "image_url"
