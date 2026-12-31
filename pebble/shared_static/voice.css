@@ -182,6 +182,49 @@
   width: 64px;
   margin: 0;
 }
+/* The details scroll; the buttons always stay in view. */
+.voice-ask {
+  width: min(100%, 560px);
+  min-height: 0;
+  flex: 0 1 auto;
+  display: flex;
+  border: 1px solid var(--warn);
+  border-radius: 16px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.voice-ask:focus {
+  outline: none;
+}
+.voice-ask > div {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.voice-calls {
+  min-height: 0;
+  max-height: 34vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.voice-ask .conv-actions {
+  flex: none;
+  gap: 10px;
+  padding: 12px;
+}
+.voice-ask .conv-actions-spacer {
+  display: none;
+}
+.voice-ask .conv-actions button {
+  flex: 1;
+  justify-content: center;
+  min-height: 48px;
+}
+.voice--asking .voice-orb {
+  width: 64px;
+  margin: 0;
+}
 .voice--docked {
   inset: auto 0 0;
   flex-direction: row;
@@ -201,6 +244,7 @@
   border-radius: 8px;
 }
 .voice--docked .voice-flip,
+.voice--docked .voice-ask,
 .voice--docked .voice-words {
   display: none;
 }

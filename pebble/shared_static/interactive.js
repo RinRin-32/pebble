@@ -691,6 +691,44 @@ class Pane {
     this.approvalBlockEl = active ? active.blockEls[0] : null;
     this.inputEl.disabled = this.pendingApproval;
     this._reconcileSendDisabled();
+    this._syncVoiceApproval();
+  }
+
+  // Voice mode covers the chat, so it shows the oldest open approval itself.
+  _syncVoiceApproval() {
+    if (!this._onVoiceApproval) return;
+    const id = this._oldestCycleId() || "";
+    if (id === this._voiceApprovalId) return;
+    this._voiceApprovalId = id;
+    this._voiceCard = id ? this._buildVoiceApproval(id) : null;
+    this._onVoiceApproval(this._voiceCard);
+  }
+
+  _buildVoiceApproval(id) {
+    const items = this.approvalCycles.get(id).items;
+    const card = document.createElement("div");
+    const calls = document.createElement("div");
+    calls.className = "voice-calls";
+    items.forEach((item, idx) => {
+      const verdict =
+        item.judge_verdict || item.heuristic_verdict || item.verdict;
+      // First, so a long command cannot push the warning out of sight.
+      if (verdict) calls.appendChild(buildConvVerdict(verdict));
+      calls.appendChild(buildToolDiv(item, indexLabel(idx, items.length)));
+    });
+    const names = alwaysApproveNames(items);
+    const decide = (approved, always) => () =>
+      this.resolveApproval(approved, always, "", false, id);
+    card.append(
+      calls,
+      buildConvActions({
+        alwaysLabel: names.length ? "Always approve " + names.join(", ") : "",
+        onApprove: decide(true, false),
+        onDeny: decide(false, false),
+        onAlways: decide(true, true),
+      }),
+    );
+    return card;
   }
 
   _oldestCycleId() {
@@ -700,7 +738,7 @@ class Pane {
 
   _registerApprovalCycle(cycleId, blockEls, items) {
     const callIds = (items || []).map((it) => it && it.call_id).filter(Boolean);
-    this.approvalCycles.set(cycleId, { blockEls, callIds });
+    this.approvalCycles.set(cycleId, { blockEls, callIds, items });
     this._syncApprovalState();
   }
 
@@ -805,6 +843,16 @@ class Pane {
   updateVerdictBadge(verdict) {
     if (!verdict || !verdict.call_id) return;
     const escapedId = CSS.escape(verdict.call_id);
+    for (const { items } of this.approvalCycles.values()) {
+      const item = items.find((it) => it.call_id === verdict.call_id);
+      if (item) item.judge_verdict = verdict; // for a card built after this
+    }
+    const spoken =
+      this._voiceCard &&
+      this._voiceCard.querySelector(
+        '.conv-verdict[data-call-id="' + escapedId + '"]',
+      );
+    if (spoken) replaceVerdict(spoken, verdict);
     // Badges anchor either inside the row (solo verdicts, replay) or at the
     // batch-block level (judge-pending panels) — scope the query to the
     // row's batch, which covers both, instead of scanning the whole
@@ -830,11 +878,7 @@ class Pane {
     }
     // Replace the badge (+ its detail sibling) with a freshly-built one so the
     // landed LLM verdict, its risk stripe, and the detail all refresh at once.
-    const detail = badge.nextElementSibling;
-    if (detail && detail.classList.contains("conv-verdict-detail")) {
-      detail.remove();
-    }
-    badge.replaceWith(buildConvVerdict(verdict, { judgePending: false }));
+    replaceVerdict(badge, verdict);
 
     this.updateVerdictGlow(
       verdict.recommendation,
@@ -2534,6 +2578,13 @@ class Pane {
           attachments,
         }),
       onInterrupt: () => this.cancelGeneration(),
+      // `show(card)` now and whenever the open approval changes; null for none.
+      onApproval: (show) => {
+        this._onVoiceApproval = show;
+        this._voiceApprovalId = "";
+        this._voiceCard = null;
+        if (show) this._syncVoiceApproval();
+      },
     };
   }
 
@@ -3637,15 +3688,7 @@ class Pane {
     if (autoApproved) {
       block.appendChild(buildConvStatus({ auto: true }));
     } else {
-      const alwaysNames = items
-        .filter(
-          (it) =>
-            it.needs_approval &&
-            it.func_name &&
-            it.func_name !== "__budget_override__" &&
-            !it.error,
-        )
-        .map((it) => it.approval_label || it.func_name);
+      const alwaysNames = alwaysApproveNames(items);
       block.dataset.alwaysNames = JSON.stringify(alwaysNames);
       const actions = buildConvActions({
         kbd: { approve: "y", deny: "n", always: "a" },
@@ -4774,6 +4817,26 @@ function _convApprovalHead(kickerText, items) {
     items.length >= 2 ? first + " + " + (items.length - 1) + " more" : first;
   head.appendChild(summary);
   return head;
+}
+
+// The tools "Approve all" would stop asking about.
+function alwaysApproveNames(items) {
+  return items
+    .filter(
+      (it) =>
+        it.needs_approval &&
+        it.func_name &&
+        it.func_name !== "__budget_override__" &&
+        !it.error,
+    )
+    .map((it) => it.approval_label || it.func_name);
+}
+
+function replaceVerdict(badge, verdict) {
+  const detail = badge.nextElementSibling;
+  if (detail && detail.classList.contains("conv-verdict-detail"))
+    detail.remove();
+  badge.replaceWith(buildConvVerdict(verdict, { judgePending: false }));
 }
 
 function buildToolDiv(item, indexLabel) {

@@ -17,7 +17,8 @@ Browsers allow the microphone only over HTTPS or on `localhost`.
 - Talk over a reply, or tap the circle, to interrupt it. Very short sounds, such as a cough, only pause it.
 - What you say while it is working silently is sent when that turn ends.
 - The camera button lets the model see. While it is on, each thing you say goes with a short video: one picture a second, from 3 seconds before you began to speak until you finished, at most 8. Nothing is sent while you are silent, and the camera is off until you turn it on.
-- **Show chat** shrinks voice mode to a bar. This happens by itself when a tool needs your approval.
+- **Show chat** shrinks voice mode to a bar.
+- When a tool needs your approval, the same card as in the chat appears in voice mode. Answer in either place.
 - Escape or the X button ends it.
 
 ## Engines and voices
