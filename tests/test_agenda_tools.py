@@ -740,6 +740,7 @@ def test_any_list_settles_another_unclear_change(session: Any) -> None:
         "phone",
         "My iPhone",
     )
+    _run(session, "reminders", action="items")  # not one of the other tool
     assert not _prepare(session, "calendar", **NEW)["routine"]
     session._device_client.answers["calendar_events"] = {"events": [], "more": True}
     look = _prepare(session, "calendar", action="events", **RANGE, query="x")
