@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib
 import json
+import sys
+from collections import OrderedDict
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from starlette.testclient import TestClient
 
-from pebble.channels._routing import ChannelRouter
+from pebble.channels._routing import ASKS_NO_RIGHT, ASKS_UNKNOWN, ChannelRouter
 from pebble.console.scheduler import TaskScheduler
 from pebble.core.access import AUTO_APPROVE_SETTING, NEEDS_FULL_ACCESS, may_auto_approve
 from pebble.core.auth import JWT_AUD_CONSOLE, JWT_AUD_SERVER, create_jwt
 from pebble.core.storage import get_storage
 from pebble.sdk._types import TurnstoneAPIError
+from pebble.sdk.events import ApproveRequestEvent
 from tests import test_console_routing_proxy as console
+from tests.test_channel_slack import _make_bot
 from tests.test_rights_limits import _plan, planner, site  # noqa: F401
 from tests.test_scheduler import _make_node, _make_task
 from tests.test_server_attachments_on_create import _TEST_JWT_SECRET, app_client  # noqa: F401
@@ -186,6 +192,12 @@ def test_who_switches_it_off(site: Any) -> None:  # noqa: F811
     assert site.do("ann", "PUT", _KEY, {"value": False}) == 200
     assert site.do("settings", "DELETE", _KEY) == 200
     assert not may_auto_approve(site.db, "vic")
+    # Approving everything on the node is the same thing with another name.
+    skip = "settings/tools.skip_permissions"
+    assert site.do("settings", "PUT", skip, {"value": True}) == 403
+    assert "switch this on" in site.error
+    assert site.do("ann", "PUT", skip, {"value": True}) == 200
+    assert site.do("settings", "PUT", skip, {"value": False}) == 200
     other = "settings/tools.allow_private_network"
     assert site.do("settings", "PUT", other, {"value": False}) == 200
 
@@ -254,40 +266,205 @@ def test_the_list_of_runs_says_why(status: int, said: str) -> None:
 
 
 # ----- chat apps with --auto-approve -----
-@pytest.mark.anyio
-@pytest.mark.parametrize("through", ["server", "console"])
-@pytest.mark.parametrize("as_", ["acting_user_id", "writer_user_id"])
-async def test_a_chat_app_asks_for_who_writes(db: Any, as_: str, through: str) -> None:
+def _router(db: Any, through: str = "server", auto_approve: bool = True) -> tuple[Any, AsyncMock]:
+    """A router whose chats are always "ws-1", and what creates them."""
     db.create_user("ann", "ann", "Ann", "hash")
     db.set_user_capabilities("ann", ["full_access"])
     url = "http://localhost:8081" if through == "console" else ""
-    router = ChannelRouter("http://localhost:8080", db, auto_approve=True, console_url=url)
-    create = AsyncMock()
-    if through == "console":
-        router._console.route_create_workstream = create  # type: ignore[union-attr,method-assign]
+    router: Any = ChannelRouter(
+        "http://localhost:8080", db, auto_approve=auto_approve, console_url=url
+    )
+    router._is_ws_alive = AsyncMock(return_value=True)
+    if url:
+        create = router._console.route_create_workstream = AsyncMock(return_value={"ws_id": "ws-1"})
+        router._console.route_send = AsyncMock()
     else:
-        router._server.create_workstream = create  # type: ignore[union-attr,method-assign]
-    router._is_ws_alive = AsyncMock(return_value=True)  # type: ignore[method-assign]
+        create = router._server.create_workstream = AsyncMock(return_value=MagicMock(ws_id="ws-1"))
+        router._server.send = AsyncMock()
+    return router, create
 
-    async def write(channel: str, who: str) -> tuple[str, bool]:
-        ws = "ws-" + channel
-        create.return_value = {"ws_id": ws} if url else MagicMock(ws_id=ws)
-        create.reset_mock()
-        await router.get_or_create_workstream("discord", channel, **{as_: who})  # type: ignore[arg-type]
-        return ws, await router.auto_approves(ws)
 
-    assert await write("1", "ben") == ("ws-1", False)
-    sent = create.call_args.kwargs
-    assert sent["auto_approve"] is False
-    assert sent["acting_user_id"] == ("ben" if as_ == "acting_user_id" else "")
-    assert await write("2", "ann") == ("ws-2", True)
-    sent = create.call_args.kwargs
-    assert sent["auto_approve"] is True and sent["acting_user_id"] == "ann"
-    # In a shared chat it is whoever wrote last.
-    assert await write("2", "ben") == ("ws-2", False)
-    create.assert_not_called()
-    assert await router.auto_approves("ws-unknown") is False
+@pytest.mark.anyio
+@pytest.mark.parametrize("through", ["server", "console"])
+async def test_a_chat_app_asks_for_who_writes(db: Any, through: str) -> None:
+    router, create = _router(db, through)
+    await router.get_or_create_workstream("discord", "1", acting_user_id="ann")
+    assert not create.call_args.kwargs.get("auto_approve")
+    # Opening a chat is not writing in it.
+    assert not await router.auto_approves("ws-1") and router.why_asks("ws-1") == ASKS_UNKNOWN
+
+    async def write(who: str | None) -> bool:
+        await router.send_message("ws-1", "hi", writer=who)
+        return bool(await router.auto_approves("ws-1"))
+
+    assert await write("ann")
+    assert not await write("ben") and router.why_asks("ws-1") == ASKS_NO_RIGHT
+    assert await write("ann")
+    assert not await write(None) and router.why_asks("ws-1") == ASKS_UNKNOWN
     _switch(db, False)
-    assert await router.auto_approves("ws-2") is True
+    assert await write("ben")
     router._auto_approve = False
-    assert await router.auto_approves("ws-2") is False
+    assert not await write("ann")
+
+
+@pytest.mark.anyio
+async def test_a_message_that_did_not_arrive_does_not_count(db: Any) -> None:
+    router, _ = _router(db)
+    await router.send_message("ws-1", "hi", writer="ann")
+    router._server.send.side_effect = TurnstoneAPIError(500, "no")
+    with pytest.raises(TurnstoneAPIError):
+        await router.send_message("ws-1", "hi", writer="ann")
+    assert not await router.auto_approves("ws-1")
+
+
+def test_the_node_asks_in_a_chat_a_chat_app_opened(app_client: Any) -> None:  # noqa: F811
+    """What the router sends, given to a real node: also for somebody with the right."""
+    client, sessions, _ = app_client
+    router, create = _router(get_storage())
+    asyncio.run(router.get_or_create_workstream("discord", "1", acting_user_id="ann"))
+    headers = _token("some-service", JWT_AUD_SERVER, "channel", "service")
+    sent = client.post("/v1/api/workstreams/new", json=create.call_args.kwargs, headers=headers)
+    assert sent.status_code == 200
+    assert not sessions[-1].ui.auto_approve
+
+
+@pytest.fixture
+def discord(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Enough of the library for the bot: CI does not install it."""
+    fake = MagicMock()
+    fake.Thread = type("Thread", (MagicMock,), {})
+    fake.TextChannel = type("TextChannel", (MagicMock,), {})
+    monkeypatch.setitem(sys.modules, "discord", fake)
+    monkeypatch.setitem(sys.modules, "discord.ext", fake.ext)
+    for name in ("cog", "views"):  # loaded with the stand-in, and not left behind
+        full = f"pebble.channels.discord.{name}"
+        monkeypatch.delitem(sys.modules, full, raising=False)
+        monkeypatch.setitem(sys.modules, full, importlib.import_module(full))
+    return fake
+
+
+def _discord_bot(router: Any, auto_approve: bool = True) -> Any:
+    from pebble.channels.discord.bot import TurnstoneBot
+    from pebble.channels.discord.config import DiscordConfig
+
+    with patch.object(TurnstoneBot, "__init__", return_value=None):
+        bot: Any = TurnstoneBot(None, "", None)  # type: ignore[arg-type]
+    bot.config = DiscordConfig(auto_approve=auto_approve)
+    bot.router = router
+    bot.storage = router._storage
+    bot._session_owners = {"ws-1": "1"}
+    bot._thread_invokers, bot._channel_sessions = OrderedDict(), {}
+    bot._pending_approval_msgs = {}
+    bot._notify_ws_map, bot._notify_reply_channels = {}, {}
+    bot._subscribed_ws = {"ws-1"}
+    bot.subscribe_ws = AsyncMock()
+    return bot
+
+
+async def _asks(bot: Any, discord: Any) -> str:
+    """Send the bot a card.  "" if it approved, otherwise the reason it shows."""
+    bot.router.send_approval = AsyncMock()
+    fields = discord.Embed.return_value.add_field
+    fields.reset_mock()
+    card = ApproveRequestEvent(ws_id="ws-1", items=[{"func_name": "bash", "needs_approval": True}])
+    await bot._handle_approve_request("ws-1", MagicMock(send=AsyncMock()), card)
+    if bot.router.send_approval.await_count:
+        assert bot.router.send_approval.await_args.kwargs["approved"] is True
+        return ""
+    return " ".join(c.kwargs["value"] for c in fields.call_args_list) or "no reason"
+
+
+@pytest.mark.anyio
+async def test_the_discord_bot_checks_each_card(db: Any, discord: Any) -> None:
+    router, _ = _router(db)
+    bot = _discord_bot(router)
+    assert await _asks(bot, discord) == ASKS_UNKNOWN
+    await router.send_message("ws-1", "hi", writer="ann")
+    assert await _asks(bot, discord) == ""
+    await router.send_message("ws-1", "hi", writer="ben")
+    assert await _asks(bot, discord) == ASKS_NO_RIGHT
+    bot.config.auto_approve = False
+    assert await _asks(bot, discord) == "no reason"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("way", ["thread", "session", "mention", "reply", "ask", "orchestrate"])
+async def test_every_way_to_write_on_discord_counts(db: Any, discord: Any, way: str) -> None:
+    """Ann (1) is linked and has the right.  The others share the server's account,
+    here Ann's too: that one says who the chat acts as, not who wrote."""
+    from pebble.channels.discord.cog import MessageCog
+
+    router, _ = _router(db)
+    db.create_channel_user("discord", "1", "ann")
+    db.create_channel_user("guild", "7", "ann")
+    bot = _discord_bot(router)
+    with patch.object(MessageCog, "__init__", return_value=None):
+        cog: Any = MessageCog(None)  # type: ignore[arg-type]
+    cog.ts, cog.bot = bot, MagicMock()
+    cog._upload_discord_attachments = AsyncMock(return_value=[])
+    cog._enrich_message = AsyncMock(return_value="hi")
+    cog._check_guild_access = AsyncMock(return_value=True)
+    channel = discord.Thread() if way == "thread" else discord.TextChannel()
+    channel.id, channel.parent_id, channel.name = 5, 4, "c"
+    channel.send = AsyncMock()
+    channel.create_thread = AsyncMock(return_value=channel)
+    if way == "thread":
+        db.create_channel_route("discord", "5", "ws-1")
+    if way == "session":
+        bot._channel_sessions = {5: ("ws-1", "1")}
+
+    async def write(who: int) -> bool:
+        author = MagicMock(id=who, bot=False)
+        if way in ("ask", "orchestrate"):
+            act = MagicMock(user=author, guild_id=7, channel=channel)
+            act.response, act.followup = AsyncMock(), AsyncMock()
+            await getattr(cog, f"_cmd_{way}")(act, "hi")
+        else:
+            if way == "mention":
+                bot._channel_sessions = {}
+            message = MagicMock(author=author, channel=channel, content="hi")
+            message.guild.id = 7
+            if way == "reply":
+                message.guild, message.reference.message_id = None, 9
+                bot._notify_ws_map[9] = ("ws-1", str(who))
+            await cog._on_message(message)
+        return await _asks(bot, discord) == ""
+
+    if way == "reply":  # only for linked people
+        db.create_channel_user("discord", "2", "ben")
+    assert await write(1)
+    assert not await write(2)
+    assert await write(1)
+    assert router._server.send.await_count == 3
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("way", ["thread", "reply", "direct"])
+async def test_every_way_to_write_on_slack_counts(db: Any, way: str) -> None:
+    from pebble.channels.slack.routes import SlackRoute
+
+    router, _ = _router(db)
+    db.create_channel_user("slack", "U1", "ann")
+    db.create_channel_user("slack", "U2", "ben")
+    bot, _, _ = _make_bot()
+    bot.router = router
+    bot.subscribe_ws = AsyncMock()
+
+    async def write(who: str) -> bool:
+        event = {"channel": "C01SAPU5414", "user": who, "text": "hi", "ts": "2.0"}
+        if way == "direct":
+            event["channel"] = "D1"
+        else:
+            event["thread_ts"] = "1.0"
+        if way == "thread":
+            bot._channel_sessions[("C01SAPU5414", who)] = ("ws-1", "1.0")
+        if way == "reply":
+            route = SlackRoute(channel="C01SAPU5414", user_id=who, thread_ts="1.0")
+            bot._notify_ws_map["1.0"] = ("ws-1", route)
+        await bot._on_message(event, AsyncMock())
+        return bool(await router.auto_approves("ws-1"))
+
+    assert await write("U1")
+    assert not await write("U2")
+    assert await write("U1")
+    assert router._server.send.await_count == 3

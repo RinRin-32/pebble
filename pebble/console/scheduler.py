@@ -44,6 +44,23 @@ def _pick_best_node(collector: ClusterCollector) -> str:
     return best_id
 
 
+#: Shown in the run history of a schedule that was switched off.
+MAKER_GONE = "Switched off: the person who made this schedule was removed"
+
+
+def record_failed_run(storage: StorageBackend, task_id: str, now: str, error: str) -> None:
+    storage.record_task_run(
+        run_id=uuid.uuid4().hex,
+        task_id=task_id,
+        node_id="",
+        ws_id="",
+        correlation_id="",
+        started=now,
+        status="failed",
+        error=error,
+    )
+
+
 class TaskScheduler:
     """Background scheduler for dispatching timed workstreams."""
 
@@ -207,6 +224,12 @@ class TaskScheduler:
         """Dispatch a single task as one or more CreateWorkstreamMessages."""
         target_mode = task["target_mode"]
         task_id = task["task_id"]
+        maker = task.get("created_by", "")
+        if maker and self._storage.get_user(maker) is None:
+            # It would run with the rights of somebody who was removed.
+            self._storage.update_scheduled_task(task_id, enabled=False, next_run="")
+            self._record_failure(task, now, MAKER_GONE)
+            return
         dispatched = False
 
         if target_mode == "all":
@@ -359,16 +382,7 @@ class TaskScheduler:
 
     def _record_failure(self, task: dict[str, Any], now: str, error: str) -> None:
         """Record a failed dispatch attempt."""
-        self._storage.record_task_run(
-            run_id=uuid.uuid4().hex,
-            task_id=task["task_id"],
-            node_id="",
-            ws_id="",
-            correlation_id="",
-            started=now,
-            status="failed",
-            error=error,
-        )
+        record_failed_run(self._storage, task["task_id"], now, error)
         log.warning("scheduler.dispatch_failed", task_id=task["task_id"], error=error)
 
     @staticmethod

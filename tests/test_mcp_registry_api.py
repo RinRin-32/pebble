@@ -267,6 +267,30 @@ class TestRegistrySearch:
 # ---------------------------------------------------------------------------
 
 
+def _install_from_two_versions(client: TestClient, asked: str, *, latest: bool = True) -> Any:
+    """Ask for *asked* from a list that has the old version first, with another package."""
+    entries = [
+        RegistryServer(
+            name="io.example/files",
+            version=version,
+            packages=[RegistryPackage(registry_type="npm", identifier=package, version=version)],
+            meta=RegistryServerMeta(status="active", is_latest=is_latest),
+        )
+        for version, package, is_latest in (
+            ("1.0.0", "old-files", False),
+            ("2.0.0", "new-files", latest),
+        )
+    ]
+    search = AsyncMock(return_value=_mock_search_result(entries))
+    reload = "pebble.console.server._notify_nodes_mcp_reload"
+    with (
+        patch("pebble.core.mcp_registry.MCPRegistryClient.search", search),
+        patch(reload, new_callable=AsyncMock, return_value={}),
+    ):
+        body = {"registry_name": "io.example/files", "source": "package", "version": asked}
+        return client.post("/v1/api/admin/mcp-registry/install", json=body), search
+
+
 class TestRegistryInstall:
     def test_install_remote_server(self, client: TestClient, storage: SQLiteBackend) -> None:
         srv = _sample_remote_server()
@@ -416,6 +440,28 @@ class TestRegistryInstall:
 
         assert resp.status_code == 404
         assert "not found" in resp.json()["error"]
+
+    @pytest.mark.parametrize(
+        ("asked", "runs"),
+        [("2.0.0", "new-files@2.0.0"), ("1.0.0", "old-files@1.0.0"), ("", "new-files@2.0.0")],
+    )
+    def test_install_takes_exactly_the_version_asked_for(
+        self, client: TestClient, storage: SQLiteBackend, asked: str, runs: str
+    ) -> None:
+        resp, search = _install_from_two_versions(client, asked)
+        assert resp.status_code == 200
+        (row,) = storage.list_mcp_servers()
+        assert json.loads(row["args"]) == ["-y", runs]
+        assert row["registry_version"] == runs.split("@")[1]
+        assert search.call_args.kwargs["version"] == (asked or "latest")
+
+    @pytest.mark.parametrize("latest", [True, False])
+    def test_install_refuses_a_version_that_is_not_there(
+        self, client: TestClient, storage: SQLiteBackend, latest: bool
+    ) -> None:
+        resp, _ = _install_from_two_versions(client, "3.0.0" if latest else "", latest=latest)
+        assert resp.status_code == 404
+        assert storage.list_mcp_servers() == []
 
     def test_install_custom_name(self, client: TestClient, storage: SQLiteBackend) -> None:
         srv = _sample_remote_server()

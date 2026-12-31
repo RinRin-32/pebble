@@ -136,12 +136,12 @@ The captured credential is a single per-user secret that can mint for every `oau
 
 ## Admin status indicators
 
-The MCP Servers admin tab shows per-server status pills (Phase 9):
+A server's page in the settings (Skills and MCP servers → MCP servers) shows:
 
-- **Consented users count** — distinct users with a non-expired token for this server. Surfaced as a `bulk-revoke (N)` button when ≥1; clicking it opens a confirmation dialog. Hidden when 0.
-- **Last refresh** — timestamp + outcome (`ok` / `error:ClassName`) of the most recent manual or auto-reconnect refresh. Per node. Absent until at least one refresh has occurred (renders as "never" in the admin UI).
+- **Linked accounts**: how many people have a token for this server that has not expired. "Take back" removes them all after a question. Not shown when there are none.
+- **The state on each node**: connected with its number of tools, or that it does not work. The error itself is in the logs of the node.
 
-Additional indicators (circuit-breaker state, encryption-key mismatch) are exposed via `get_server_status` on the API but do not yet have a dedicated admin pill — operators see them today via the per-server status text + error tooltip and in audit logs. A future phase may surface these as discrete pills.
+More (whether pebble paused after failures, a changed encryption key) is in `get_server_status` of the API and in the audit log.
 
 ---
 

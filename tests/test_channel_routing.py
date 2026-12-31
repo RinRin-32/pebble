@@ -63,7 +63,7 @@ class TestSendMessage:
         assert router._server is not None
         mock_send = AsyncMock()
         monkeypatch.setattr(router._server, "send", mock_send)
-        await router.send_message("ws-1", "hello world")
+        await router.send_message("ws-1", "hello world", writer="ann")
         mock_send.assert_awaited_once_with("hello world", "ws-1", attachment_ids=None)
 
     @pytest.mark.anyio
@@ -73,7 +73,7 @@ class TestSendMessage:
         assert console_router._console is not None
         mock_send = AsyncMock()
         monkeypatch.setattr(console_router._console, "route_send", mock_send)
-        await console_router.send_message("ws-1", "hello world")
+        await console_router.send_message("ws-1", "hello world", writer="ann")
         mock_send.assert_awaited_once_with("hello world", "ws-1", attachment_ids=None)
 
 

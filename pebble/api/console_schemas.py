@@ -955,6 +955,7 @@ class RegistryPackageInfo(BaseModel):
     identifier: str = ""
     version: str = ""
     transport_type: str = "stdio"
+    problem: str = ""  # why pebble cannot run it; empty if it can
     environment_variables: list[dict[str, Any]] = Field(default_factory=list)
 
 
@@ -983,6 +984,7 @@ class RegistrySearchResponse(BaseModel):
 
 class RegistryInstallRequest(BaseModel):
     registry_name: str
+    version: str = ""  # exactly this one; empty for the latest
     source: str  # "remote" | "package"
     index: int = 0
     name: str = ""

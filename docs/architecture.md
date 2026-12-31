@@ -521,7 +521,7 @@ bridges this with a background asyncio event loop in a daemon thread.
 
 **Configuration sources:** MCP servers can be defined in config files (TOML/JSON)
 or in the database via the admin UI. Database-backed definitions are managed
-through the console admin panel's MCP Servers tab and stored in the
+through the console's settings (Skills and MCP servers) and stored in the
 `mcp_servers` table. On startup, `load_mcp_config(storage=)` uses
 first-match-wins priority: DB rows (if any enabled) take precedence over
 config files. The console can trigger a cluster-wide reload (`POST
@@ -816,7 +816,7 @@ the levers live in the chat template, reached through
 `chat_template_kwargs` in the request body. Two channels, dynamic first:
 
 * **Session effort knob (dynamic).** Set the model's thinking mode to
-  "Effort-knob controlled" in the admin Models form (or
+  "As the thinking level says" on its page in the settings (**Models → Own server → Thinks**) (or
   `thinking_mode = "manual"` + `thinking_param` under
   `[models.*.capabilities]`) and the provider maps the session's
   reasoning-effort knob onto the template toggle per-request: effort
@@ -869,7 +869,7 @@ the levers live in the chat template, reached through
   openai-compatible, the `effort_param`-or-fallback template key on
   anthropic-compatible when reasoning control is engaged.
 * **Operator pin (static).** Entries under `{"chat_template_kwargs":
-  ...}` in the admin Models extra-body field ride the SDK's
+  ...}` under **Extra values** on the page of a model ride the SDK's
   `extra_body` unconditionally and win over the knob mapping on key
   collision — e.g. pin `{"enable_thinking": true}` to keep thinking on
   regardless of the session knob. (Server type and API surface remain
@@ -923,7 +923,7 @@ Verified quirks of vLLM's Anthropic endpoint:
   opt in per model via `supports_mid_conversation_system`.
 
 **Database model definitions:** On server entry points, models can also be
-defined in the `model_definitions` table (admin Models tab). DB models support
+defined in the `model_definitions` table (settings, **Models**). DB models support
 the same per-model sampling overrides. Config.toml models override DB models
 with the same alias in-memory (the DB rows are never modified).
 
@@ -1652,7 +1652,7 @@ enforcement tracks consumption in `session.send()` with 80% warning and
 
 The console admin panel exposes these capabilities as 18 permission-gated
 tabs: Users, API Tokens, Channels, Schedules, Watches, Roles, Policies,
-Prompts, Judge, Skills, MCP Servers, Usage, Audit, Memories, Models, Nodes,
+Prompts, Judge, Skills, Usage, Audit, Memories, Models, Nodes,
 Settings, and TLS.
 Both Python and TypeScript SDKs expose governance methods on the console
 client.

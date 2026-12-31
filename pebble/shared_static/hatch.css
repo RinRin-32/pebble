@@ -114,9 +114,6 @@
 .hatch--shelf.hatch--lg {
   width: min(680px, 100%);
 }
-.hatch--shelf.hatch--xl {
-  width: min(920px, 100%);
-}
 [data-theme="light"] .hatch--shelf {
   box-shadow: -24px 0 48px -12px rgba(15, 23, 42, 0.25);
 }
@@ -137,8 +134,7 @@
 /* Narrow pane (mobile OR a tight split): the shelf becomes a bottom sheet. */
 @container pane (max-width: 700px) {
   .hatch--shelf,
-  .hatch--shelf.hatch--lg,
-  .hatch--shelf.hatch--xl {
+  .hatch--shelf.hatch--lg {
     inset: auto 0 0 0;
     width: 100%;
     height: 96%;
@@ -149,8 +145,7 @@
   .hatch--shelf[open] {
     animation: shelf-in-sheet 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
   }
-  .field-pair,
-  .capgrid {
+  .field-pair {
     grid-template-columns: 1fr;
   }
 }
@@ -841,99 +836,6 @@
   color: var(--ink-3);
 }
 
-/* autofill provenance banner */
-.autofill {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin-top: 10px;
-  font-size: 11.5px;
-  color: var(--green);
-}
-.autofill::before {
-  content: "✓";
-  font-size: 10px;
-}
-.autofill .src {
-  color: var(--ink-3);
-}
-.autofill .mono {
-  font-family: var(--font-mono);
-}
-
-/* capability matrix — label.cap out-ranks the .sh-body label micro-label
-   cadence (the .admin-modal label.toggle-switch specificity war) */
-.capgrid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px 14px;
-  margin-top: 8px;
-}
-.sh-body label.cap {
-  /* The containing block for the visually-hidden abspos input below: without
-     it the input sits at its static position OUTSIDE the .sh-body scroller,
-     overhangs the shelf, and focus-scrolls the wrong ancestor. */
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--r-sm);
-  padding: 7px 10px;
-  cursor: pointer;
-  transition: border-color 0.12s;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--fg);
-  text-transform: none;
-  letter-spacing: 0;
-  margin: 0;
-}
-.sh-body label.cap:hover {
-  border-color: var(--accent-dim);
-}
-.cap input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-.cap .cap-led {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--fg-dim);
-  opacity: 0.35;
-  flex-shrink: 0;
-  transition:
-    background 0.12s,
-    opacity 0.12s,
-    box-shadow 0.12s;
-}
-.cap:has(input:checked) .cap-led {
-  background: var(--green);
-  opacity: 1;
-  box-shadow: 0 0 5px var(--green-glow);
-}
-.cap:has(input:checked) {
-  border-color: color-mix(in srgb, var(--green) 30%, var(--border-strong));
-}
-.cap:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.cap:has(input:disabled) {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-.cap .cap-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* live match preview chips (patterns / priority neighbors) */
 .match-strip {
   margin-top: 8px;
@@ -961,42 +863,6 @@
   padding: 2px 7px;
 }
 
-/* raw escape hatch — collapsed details */
-details.rawhatch {
-  margin-top: 18px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--r-sm);
-}
-details.rawhatch summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--ink-3);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-  user-select: none;
-}
-details.rawhatch summary:hover {
-  color: var(--ink-2);
-}
-details.rawhatch summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-details.rawhatch[open] summary {
-  border-bottom: 1px dashed var(--border-strong);
-}
-details.rawhatch .rawhatch-body {
-  padding: 12px;
-}
-.sh-body details.rawhatch textarea,
-.sh-body details.rawhatch input:not([type="checkbox"]) {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-
 /* ---- reduced motion ------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {
   .hatch[open],
@@ -1019,8 +885,7 @@ details.rawhatch .rawhatch-body {
   .sh-btn,
   .sh-x,
   .seg button,
-  .chips button,
-  .cap .cap-led {
+  .chips button {
     transition: none;
   }
 }

@@ -25,7 +25,7 @@ from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
     JWT_AUD_CONSOLE,
     authenticate_websocket,
-    cookie_user_id,
+    login_user_ids,
 )
 from pebble.core.devices import (
     AUTO_ACTIONS,
@@ -479,8 +479,9 @@ async def allow(request: Request) -> Response:
 
 async def logged_out(request: Request) -> None:
     """Called by the logout handler, which has no login checked for it."""
-    user_id = cookie_user_id(request, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE)
-    if user_id:
+    for user_id in login_user_ids(
+        request, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE
+    ):
         await registry(request.app).logged_out(user_id)
 
 

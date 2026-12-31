@@ -962,6 +962,7 @@ export interface RegistryPackageInfo {
   identifier: string;
   version: string;
   transport_type: string;
+  problem: string;
   environment_variables: Record<string, unknown>[];
 }
 
@@ -990,6 +991,7 @@ export interface RegistrySearchResponse {
 
 export interface RegistryInstallRequest {
   registry_name: string;
+  version?: string;
   source: string;
   index?: number;
   name?: string;

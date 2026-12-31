@@ -23,7 +23,15 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   "Auto-approve tool calls" stop running until the person who made them has the right (the
   list marks them), also for administrators. The Discord and Slack bots with
   `--auto-approve` ask people without the right. Scripts need a token of somebody with it.
-  An administrator can switch this off: `tools.auto_approve_requires_full_access`.
+  A one-time schedule that is refused is used up and needs a new time. An administrator
+  can switch this off: `tools.auto_approve_requires_full_access`. Switching on
+  `tools.skip_permissions` in the settings now needs the full administration.
+- **Removing a person also ends what runs in their name.** Their schedules and the
+  watches in their chats are switched off, and their extra rights and stored GitHub token are
+  deleted. Schedules of people who were
+  removed earlier are switched off when they are due, with the reason in the run history.
+- **Watches on a node are only for the chat's owner** and for people with `admin.watches`.
+  Before, everybody who may write could list them and cancel any of them.
 - **Changing or switching on somebody else's schedule** needs every right that person has,
   since it runs as them. Everybody with the right for schedules can still switch it off or
   delete it.
@@ -36,6 +44,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **The last person with the full administration cannot be removed**, also not by changing
   or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
   If one was taken out earlier, `pebble-admin create-admin` on the server gives it back.
+- **An admin's rule that forbids a tool holds for every tool.** Before, it did nothing for
+  tools that never ask, such as `read_file`, for searches that the model's provider does
+  itself, and for `web_fetch` and `web_search` in sub-agents. A `deny` for `write_file` did
+  not stop overwriting or appending, and one for `skills`, `browser`, `computer`, `calendar`,
+  `reminders`, `read_resource` or `use_prompt` stopped only a part or nothing. Look at your
+  rules if you have a `deny` for `*`: it now also stops reading files, memories, `bash_output`
+  and the like, unless a rule with a higher priority allows them.
 - **A sub-agent asks before it opens an address or searches for something with data in
   it**, such as a key or a mail address, and before it opens more than 10 pages of one site
   in a turn. Before, `web_fetch` and web searches of sub-agents never asked. If nobody is
@@ -58,6 +73,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   a password went into its feedback field, and Enter approved it. The focus now stays in
   the browser, in a message you are writing and in any other field, and a card takes no
   key in its first half second.
+- **Signing out in an app does the same as on the web page.** An app that sends its login in
+  the `Authorization` header got a yes, but its devices stayed connected and the approval
+  for the location stayed.
 - **Signing out forgets every live picture of a browser**, also of chats closed before. The
   next person in the same tab could see the last one.
 - **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
@@ -104,13 +122,30 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Projects and personas in the settings.** A page for each project with its people and what
+  is in it, and one for each persona with its text and what it may use; the old pages are gone.
+  Members with the right to change projects can rename one now. Before, the page also sent who
+  sees it, which only the owner may change, so the server refused.
+- **Skills in the settings**, under "Skills and MCP servers": the list, a page for each skill
+  with its text, how it runs, its files and its safety check, and finding one in the public
+  list or on GitHub. Of an installed skill only how it runs is sent when you save. The old
+  page is gone; the map of skills still opens it.
+- **MCP servers in the settings**, under "Skills and MCP servers": the list, a page for each
+  server with its state on every node, adding one by hand, from the public list or from the
+  settings of another program. Stored keys are loaded only by "Show the values". The old page
+  is gone.
+- **Models in the settings.** The list, a page for each model and what each is used for are
+  in the settings now, in plain words, also on a phone; the old page is gone. New: xAI can be
+  chosen as the provider, the page names the nodes that did not take a change, and values the
+  page does not know are kept when you save.
 - **Users and roles in the settings.** Each person has a page with everything an admin can
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;
   before, it said "Roles updated". The list of users in the API now has their roles.
-- **API tokens and chat apps in the settings**, one page per person. A new token may only
-  read and ends after 90 days unless you choose otherwise; before, it could do everything
-  and never ended.
+- **API tokens and chat apps in the settings**, one page per person. The page suggests that
+  a new token may only read and ends after 90 days. Only the page does: a script that asks
+  the API for a token without saying so still gets one that may do everything and never
+  ends. An `expires_days` that is no number of days is now refused with 400.
 - **"Where am I" and "what is near me".** When your phone shares its location, the agent can
   ask it for your position or for places near you. The first time in a chat you are asked,
   in Auto too; after that the chat may look again for a day. Sending the position on to a
@@ -331,6 +366,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Schedules and watches are a page of the settings.** Each schedule has its own page with a
   switch, its next time and its runs, and says why if it does not run. Times are chosen in
   words as before; the next ones are shown in your own time.
+- **Nodes, server settings and certificates are pages of the settings**, for the computer and
+  the phone. Server settings have names instead of keys, can be searched, and show what is
+  wrong beside the field. "Voices for everyone" is under Models now.
+- **Coding jobs, Knowledge and the Map of skills are pages of the settings**, for the computer
+  and the phone. Each note has a page of its own with links to its neighbours, notes can be
+  searched, and a skill in the map opens its page. Coding jobs show the repository's name
+  instead of its id.
 - **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
   begins with Coordinator. What you choose stays until the page is loaded again.
 - **The administration is only in the settings** (your icon). The Manage groups left the side
@@ -417,6 +459,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
+  when a skill is saved, which could also change its safety check. "Check again" keeps what
+  you typed, and a text that is too long is refused instead of cut.
+- **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
+  list, because pebble looked for them in the wrong place of its answer.
+- **Adding an MCP server from the public list takes the version shown.** Before, it took the
+  first one of that name, often an old one. The API has a `version` for this; without it the
+  latest is taken. Packages that need arguments or do not talk over stdio are not offered.
 - **Chat is highlighted on the home page when it is picked,** in orange, as the other three
   kinds already were in their colours.
 - **Binding a repository no longer deletes unpublished branches of other chats.** The

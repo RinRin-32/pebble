@@ -339,7 +339,7 @@ class OutputGuardJudge:
                 log.warning(
                     "judge.output_guard_model=%r is not a registered alias — "
                     "falling back to session model %r.  Register the model in "
-                    "the Models tab and set judge.output_guard_model to its alias.",
+                    "the settings, under Models, and set judge.output_guard_model to its alias.",
                     config.output_guard_model,
                     session_model,
                 )

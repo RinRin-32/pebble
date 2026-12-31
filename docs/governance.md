@@ -48,6 +48,11 @@ role and permission-override editors.
   the tokens and chat accounts then, but not when a permission is added to a role that
   people already have. If somebody
   else chose the password, add a new account instead
+- Removing a person also deletes their extra rights and their stored GitHub token, and
+  switches off their schedules and the watches in their chats. A schedule whose maker was removed earlier does not run: the
+  scheduler switches it off when it is due. The reason is in its run history
+- `admin.skills` can change the text of a skill. It then works in every chat and schedule
+  that uses the skill, with the rights of the person it runs as
 - `admin.mcp` can add servers that are started by a command. Give it only to people you
   trust like a full administrator
 - One person always keeps the full administration (every `admin.*` permission). A change
@@ -77,13 +82,32 @@ Admin-defined rules that control tool execution:
 - **Priority**: Higher priority evaluated first, first match wins
 - **Enforcement**: `evaluate_tool_policies_batch()` called in `WebUI.approve_tools()`
   before the `auto_approve` check
+- **`deny` holds for every tool**, also for those that never ask, such as `read_file`, and
+  for sub-agents. A forbidden `web_search` is not offered to the model at all, because
+  some providers search by themselves. A model that always searches, without being given
+  the tool, is not stopped by it
+- **Some tools ask under a second name**, and a `deny` for either name holds. A `deny` for
+  the tool stops all of it, one for the second name only that part. `allow` and `ask` go by
+  the name the tool asks with:
+
+  | Tool | Asks as |
+  |---|---|
+  | `write_file` | `write_file`, `overwrite_file` (a file it has not read before), `append_file` |
+  | `skills` | `skills__load__…`, `skills__create__…`, `skills__update__…` and so on |
+  | `browser`, `computer` | the same name to look, `browser_act`, `computer_act` to act |
+  | `calendar`, `reminders` | the same name to look, `calendar_change`, `reminders_change` |
+  | `read_resource`, `use_prompt` | see the next point |
+- **A `deny` for `*`** stops everything that no rule with a higher priority allows, also the
+  helpers of allowed tools. With `bash`, allow `bash_output` and `kill_shell` too, or a
+  command in the background cannot be read or stopped. Without `tool_search`, the model
+  does not find tools that are only reached through it
 - **MCP granular policies**: MCP resources and prompts are evaluated using their
   `approval_label` for fine-grained control:
   - Resource reads: `mcp_resource__{uri}` (e.g., `mcp_resource__file:///docs/*` to allow,
     `mcp_resource__*` to deny all)
   - Prompt invocations: `mcp__{server}__{prompt}` (e.g., `mcp__trusted__*` to allow,
     `mcp__*` to require approval for all)
-  - Built-in tools continue to use `func_name` for backward compatibility
+  - Other built-in tools use `func_name`, with the exceptions in the table above
 
 ### Skills
 
@@ -135,8 +159,8 @@ etc.) since workstream templates were merged into the skills system in v0.8.0.
   - `POST /v1/api/admin/skills/install` — install from skills.sh or GitHub.
     Fetches the `SKILL.md` file, parses YAML frontmatter, creates a skill with
     `origin="source"` and `readonly=True`, stores bundled resources.
-  - Admin UI: Skills tab has "Installed" / "Discover" pill toggle.
-    Discovery view has search bar, result cards, and "Import from GitHub" modal.
+  - In the settings: "Find one" on the skills page searches the list, and takes
+    the address of a repository or a `SKILL.md` on GitHub.
   - SDK: `discover_skills(q)` and `install_skill(source, skill_id=..., url=...)`
     on both Python and TypeScript console clients.
 - **Runtime config on installed skills**: Installed (readonly) skills can have
@@ -145,14 +169,9 @@ etc.) since workstream templates were merged into the skills system in v0.8.0.
   and enabled flag. The server restricts updates to these fields only via
   `_SKILL_RUNTIME_CONFIG_FIELDS` filtering; spec/content fields (name,
   description, tags, license, compatibility, content, activation) remain
-  immutable. The admin UI shows "Save Config" instead of "Save" for these
-  skills. Audit action: `skill.update.config`.
-- **Admin UI**: Create/Edit skill modals use a two-column spec manifest layout
-  (left: Identity / Manifest / Deployment; right: Skill Content editor with
-  monospace font). Runtime Config is a collapsible 3-column grid below.
-  License uses an SPDX identifier dropdown (MIT, Apache-2.0, GPL-3.0, etc.).
-  Installed skills show a cyan origin badge with source URL, spec fields are
-  disabled, and all collapsible sections auto-expand in view mode.
+  immutable. Their page in the settings shows the rest
+  as text; "Change it" turns the skill into your own. Audit action: `skill.update.config`.
+- **In the settings**: see [Console](console.md), "Skills".
 
 ### Usage Tracking
 
@@ -231,8 +250,8 @@ Governance-related tabs within the 18-tab admin panel:
   person's roles are on their page under Users
 - **Policies** — CRUD tool policies with colored action badges (green/red/amber)
 - **Prompts** — Prompt-policy editor (heuristics for admin guardrails)
-- **Skills** — CRUD skills with wide modal, textarea editor; Discover pill for
-  installing from skills.sh / GitHub; per-row scan badges (safe/low/med/high/critical)
+- **Skills** — in the settings: a page per skill with its text, how it runs, its
+  files and its safety check; "Find one" adds skills from skills.sh or GitHub
 - **Judge** — Intent validation configuration and verdict history
 - **Usage** — Summary readouts + CSS bar chart, time range + group-by selectors
 - **Audit** — Filterable log with relative timestamps, load-more pagination

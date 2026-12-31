@@ -3530,7 +3530,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
     if coord_mgr is None:
         registry_err = getattr(request.app.state, "coord_registry_error", "") or ""
         msg = "Coordinator subsystem not initialized. " + (
-            registry_err or "Add a model definition in the admin Models tab."
+            registry_err or "Add a model in the settings, under Models."
         )
         return None, JSONResponse({"error": msg}, status_code=503)
     if config_store is None:
@@ -3561,7 +3561,7 @@ def _require_coord_mgr(request: Request) -> tuple[Any, JSONResponse | None]:
             {
                 "error": (
                     f"{hint} does not resolve: {exc}. "
-                    "Add or enable a model in the admin Models tab."
+                    "Add or switch on a model in the settings, under Models."
                 )
             },
             status_code=503,
@@ -5909,9 +5909,20 @@ async def admin_delete_user(request: Request) -> JSONResponse:
         return err
     # Look up username for the audit trail before deleting
     target_user = storage.get_user(user_id)
+    schedules = [
+        t["task_id"]
+        for t in storage.list_scheduled_tasks()
+        if t.get("created_by") == user_id and t.get("enabled")
+    ]
     if storage.delete_user(user_id):
+        from datetime import UTC, datetime
+
+        from pebble.console.scheduler import MAKER_GONE, record_failed_run
         from pebble.core.audit import record_audit
 
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        for task_id in schedules:
+            record_failed_run(storage, task_id, now, MAKER_GONE)
         audit_uid, ip = _audit_context(request)
         record_audit(
             storage,
@@ -5919,7 +5930,10 @@ async def admin_delete_user(request: Request) -> JSONResponse:
             "user.delete",
             "user",
             user_id,
-            {"username": target_user.get("username", "") if target_user else ""},
+            {
+                "username": target_user.get("username", "") if target_user else "",
+                "schedules_off": schedules,
+            },
             ip,
         )
         await browser_logins.forget_user(request, user_id)
@@ -5983,9 +5997,17 @@ async def admin_create_token(request: Request) -> JSONResponse:
     if expires_days is not None:
         from datetime import UTC, datetime, timedelta
 
-        expires = (datetime.now(UTC) + timedelta(days=int(expires_days))).strftime(
-            "%Y-%m-%dT%H:%M:%S"
-        )
+        try:
+            days = 0 if isinstance(expires_days, bool) else int(expires_days)
+            if days < 1:
+                raise ValueError
+            end = datetime.now(UTC) + timedelta(days=days)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse(
+                {"error": "expires_days must be a number of days, at least 1"},
+                status_code=400,
+            )
+        expires = end.strftime("%Y-%m-%dT%H:%M:%S")
 
     # A token acts as its person.
     if request.state.auth_result.user_id != user_id:
@@ -8089,7 +8111,13 @@ async def admin_coding_jobs(request: Request) -> JSONResponse:
     err = require_permission(request, "admin.users")
     if err:
         return err
-    jobs = await asyncio.to_thread(storage.coding_jobs, 100)
+
+    def _load() -> list[dict[str, Any]]:
+        jobs = storage.coding_jobs(100)
+        names = {r["repo_id"]: r["name"] for r in storage.list_repos(enabled_only=False)}
+        return [{**j, "repo_name": names.get(j["repo"], "")} for j in jobs]
+
+    jobs = await asyncio.to_thread(_load)
     active = {"running", "thinking", "attention"}
     return JSONResponse(
         {
@@ -10072,7 +10100,7 @@ def _emit_models_changed(request: Request) -> None:
 
 # Settings whose change should refresh the model dropdown / Roles UI in
 # every connected browser — covers the global default plus the per-role
-# overrides surfaced in the admin Models → Roles sub-tab.  Additions
+# overrides surfaced in the settings, Models.  Additions
 # here are purely additive (e.g. future ``perception.*.model`` keys).
 _MODEL_AFFECTING_SETTING_KEYS: frozenset[str] = frozenset(
     {
@@ -10269,10 +10297,12 @@ async def admin_update_setting(request: Request) -> JSONResponse:
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
-    # With only the right for settings this would be a way around the extra right.
-    if key == AUTO_APPROVE_SETTING and not typed_value and not _is_full_admin(request):
+    # With only the right for settings these would be ways around the extra right.
+    never_asks = {AUTO_APPROVE_SETTING: False, "tools.skip_permissions": True}
+    if key in never_asks and typed_value == never_asks[key] and not _is_full_admin(request):
+        how = "on" if typed_value else "off"
         return JSONResponse(
-            {"error": "Only somebody with the full administration can switch this off"},
+            {"error": f"Only somebody with the full administration can switch this {how}"},
             status_code=403,
         )
 
@@ -10473,6 +10503,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     from pebble.core.mcp_registry import (
         MCPRegistryClient,
         MCPRegistryError,
+        pick_version,
         resolve_install_config,
         sanitize_registry_name,
     )
@@ -10493,6 +10524,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     if not registry_name:
         return JSONResponse({"error": "registry_name is required"}, status_code=400)
 
+    version = str(body.get("version") or "").strip()
     source = str(body.get("source", "")).strip()
     if source not in ("remote", "package"):
         return JSONResponse({"error": "source must be 'remote' or 'package'"}, status_code=400)
@@ -10535,19 +10567,15 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     registry_url = _get_registry_url(request)
     async with MCPRegistryClient(base_url=registry_url) as client:
         try:
-            result = await client.search(q=registry_name, limit=100)
+            result = await client.search(q=registry_name, limit=100, version=version or "latest")
         except MCPRegistryError as exc:
             return JSONResponse({"error": f"Registry error: {exc}"}, status_code=502)
 
-    # Find the exact server by name
-    server = None
-    for s in result.servers:
-        if s.name == registry_name:
-            server = s
-            break
+    server = pick_version(result.servers, registry_name, version)
     if server is None:
+        which = f"'{registry_name}'" + (f" version '{version}'" if version else "")
         return JSONResponse(
-            {"error": f"Server '{registry_name}' not found in registry"},
+            {"error": f"Server {which} not found in registry"},
             status_code=404,
         )
 

@@ -1360,7 +1360,7 @@ async def speech_to_text(request: Request) -> JSONResponse:
         return JSONResponse(
             {
                 "error": (
-                    "Speech-to-text is not configured. Assign an STT model role in Models → Roles."
+                    "Speech-to-text is not configured. Choose a model for listening in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1438,7 +1438,7 @@ async def speech_to_text_stream(request: Request) -> Response:
         return JSONResponse(
             {
                 "error": (
-                    "Speech-to-text is not configured. Assign an STT model role in Models → Roles."
+                    "Speech-to-text is not configured. Choose a model for listening in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1543,7 +1543,7 @@ async def text_to_speech(request: Request) -> Response:
         return JSONResponse(
             {
                 "error": (
-                    "Text-to-speech is not configured. Assign a TTS model role in Models → Roles."
+                    "Text-to-speech is not configured. Choose a model for reading aloud in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1607,7 +1607,7 @@ async def voice_socket(websocket: WebSocket) -> None:
     session = ws.session if ws else None
     problem = ""
     if not can_speak:
-        problem = "Voice mode needs a text-to-speech model (Models → Roles)."
+        problem = "Voice mode needs a text-to-speech model (settings, Models, Reading aloud)."
     elif ui is None or session is None:
         problem = "This session is not open."
     elif not (
@@ -3056,8 +3056,18 @@ def _require_ws_access(
     return resolve_workstream_owner(request, ws_id, mgr=mgr, not_found_label="Workstream not found")
 
 
+def _may_handle_watches(request: Request, ws_id: str) -> bool:
+    """The chat's owner, or somebody with the right for watches."""
+    from pebble.core.auth import require_permission
+    from pebble.core.web_helpers import is_owner
+
+    if require_permission(request, "admin.watches") is None:
+        return True
+    return is_owner(request, ws_id, request.app.state.workstreams)
+
+
 async def list_watches(request: Request) -> JSONResponse:
-    """GET /v1/api/watches — list active watches, optionally filtered by ws_id."""
+    """GET /v1/api/watches — active watches the caller may handle, optionally of one ws_id."""
     from pebble.core.storage._registry import get_storage
 
     storage = get_storage()
@@ -3069,6 +3079,8 @@ async def list_watches(request: Request) -> JSONResponse:
     else:
         node_id = getattr(request.app.state, "node_id", "")
         watches = storage.list_watches_for_node(node_id) if node_id else []
+    allowed = {ws: _may_handle_watches(request, ws) for ws in {w["ws_id"] for w in watches}}
+    watches = [w for w in watches if allowed[w["ws_id"]]]
     return JSONResponse({"watches": watches})
 
 
@@ -3083,6 +3095,10 @@ async def cancel_watch(request: Request) -> JSONResponse:
     watch = storage.get_watch(watch_id)
     if not watch:
         return JSONResponse({"error": "Watch not found"}, status_code=404)
+    if not _may_handle_watches(request, watch["ws_id"]):
+        return JSONResponse(
+            {"error": "Only the owner of the chat can cancel its watches"}, status_code=403
+        )
     # Verify node ownership in multi-node deployments
     node_id = getattr(request.app.state, "node_id", "")
     watch_node = watch.get("node_id", "")
@@ -3398,7 +3414,7 @@ async def project_resources_endpoint(request: Request) -> JSONResponse:
 
     Workstreams, referenced attachments (metadata + a ws_id to build the
     ws-scoped download URL against), and the project-scoped memory count —
-    the aggregate view behind the manage → governance → Projects shelf.
+    the aggregate view behind a project's page in the settings.
     Same access gate as ``get_project_endpoint``: ``project.read`` plus the
     per-project ACL.
     """

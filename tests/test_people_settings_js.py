@@ -448,18 +448,66 @@ def test_a_new_token_may_only_read_and_ends_by_itself() -> None:
     assert out["sent"] == [] and "Say what it is for" in out["text"]
 
 
+_MAKE = "await press('Make a token');" + _FOR + "await press('Make it');"
+_SEEN = "document.body.all().some((e) => e.value === 'ts_once')"
+_ONCE: dict[str, Any] = {"tokens": [], "token": "ts_once"}
+
+
 def test_a_new_token_is_shown_once() -> None:
-    see = "said.push(root.all().some((e) => e.value === 'ts_once'));"
-    steps = "await press('Make a token');" + _FOR + "await press('Make it');"
-    steps += see + "await press('Done');" + see
-    out = _run("tokens-ben", steps, tokens={"tokens": [], "token": "ts_once"})
-    assert out["said"] == [True, False] and "ts_once" not in out["text"]
+    done = "document.body.all().find((e) => e.own === 'Done').on.click();"
+    see = f"said.push({_SEEN}, document.body.text().includes('New token: backup'));"
+    # The page below is drawn again, as when it is opened a second time.
+    again = "TS_SETTINGS.find('tokens-ben').render(root); await wait();"
+    out = _run("tokens-ben", _MAKE + see + again + see + done + see, tokens=_ONCE)
+    assert out["said"] == [True, True, True, True, False, False]
+    assert "Make a token" in _run("tokens-ben", _MAKE, tokens=_ONCE)["text"]  # not the form
+    assert "No tokens yet" in out["text"] and "ts_once" not in out["text"]
+
+
+@pytest.mark.parametrize("event", ["keydown", "cancel"])
+def test_escape_does_not_close_a_new_token(event: str) -> None:
+    """The key itself as well: Chrome lets a page refuse "cancel" only sometimes."""
+    steps = f"""
+        const box = document.body.all().find((e) => e.tag === "dialog");
+        const refused = (key) => {{
+          let stopped = false;
+          box.on["{event}"]({{ key, preventDefault: () => (stopped = true) }});
+          return stopped;
+        }};
+        said.push(refused("Escape"));
+        if ("{event}" === "keydown") said.push(refused("Tab"));
+    """
+    said = _run("tokens-ben", _MAKE + steps, tokens=_ONCE)["said"]
+    assert said == ([True, False] if event == "keydown" else [True])
+
+
+def _late(meanwhile: str) -> Any:
+    """Somebody does *meanwhile* before the server answers."""
+    slow = (
+        "const fast = authFetch, held = []; globalThis.authFetch = async (url, o) => {"
+        "if (o.method === 'POST') await new Promise((go) => held.push(go)); return fast(url, o); };"
+    )
+    steps = slow + _MAKE + meanwhile + "held[0](); await wait();" + f"said.push({_SEEN});"
+    return _run("tokens-ben", steps, tokens=_ONCE)["said"]
+
+
+def test_a_new_token_is_shown_on_whatever_page_one_is_by_then() -> None:
+    other = "root.replaceChildren(); TS_SETTINGS.find('users').render(root); await wait();"
+    assert _late(other) == [True]
+
+
+def test_a_new_token_is_not_for_who_signs_in_next() -> None:
+    assert _late("fire('pebble:signed-out');") == [False]
+    steps = _MAKE + f"fire('pebble:signed-out'); said.push({_SEEN});"
+    assert _run("tokens-ben", steps, tokens=_ONCE)["said"] == [False]
 
 
 def test_chat_apps() -> None:
     account = {"channel_type": "discord", "channel_user_id": "1/2", "created": "2001-01-01"}
     known = {"channels": [account]}
-    out = _run("chat-apps-ben", "await press('Unlink: Discord 1/2');", channels=known)
+    ask_ = "globalThis.confirm = (t) => { said.push(t); return true; };"
+    out = _run("chat-apps-ben", ask_ + "await press('Unlink: Discord 1/2');", channels=known)
+    assert out["said"][0].startswith("Unlink Discord 1/2?")
     assert out["sent"] == [["DELETE", "/v1/api/admin/channels/discord/1%2F2", None]]
     steps = "await press('Link an account'); pick('slack');"
     steps += "fill('Their user ID in that app', ' U1 '); await press('Link');"
@@ -476,3 +524,16 @@ def test_a_person_who_is_gone(page: str) -> None:
     _ANSWERS.setdefault(f"{gone}/tokens", {"tokens": []})
     _ANSWERS.setdefault(f"{gone}/channels", {"channels": []})
     assert "not there any more" in _run(page)["text"]
+
+
+def test_removing_a_person_says_what_goes() -> None:
+    ask = "globalThis.confirm = (t) => { said.push(t); return false; };"
+    out = _run("user-ben", ask + "await press('Remove');")
+    assert out["sent"] == [] and len(out["said"]) == 1
+    for part in (
+        "API tokens",
+        "extra rights",
+        "GitHub token",
+        "switches off their schedules and watches",
+    ):
+        assert part in out["said"][0]

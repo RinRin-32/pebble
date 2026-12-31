@@ -182,8 +182,7 @@ def test_persona_picker_surfaces_wired() -> None:
     The standalone server UI carries BOTH creation pickers (the quick-create
     ``dashboard-persona`` select and the full ``new-ws-persona`` dialog select)
     plus the shared ``personas.js`` data layer; the console carries the same
-    data layer plus the admin authoring ``persona-shelf`` dialog, mounted by
-    admin.js.  (The console launcher's own picker is a composer OPTION field,
+    data layer plus the page for personas in the settings.  (The console launcher's own picker is a composer OPTION field,
     not a static id — see test_console_launcher_routes_by_kind.)
     """
     ui_index = _UI_INDEX.read_text(encoding="utf-8")
@@ -196,10 +195,8 @@ def test_persona_picker_surfaces_wired() -> None:
     assert '<script type="module" src="/shared/personas.js">' in console_index, (
         "the console must load the shared personas data layer"
     )
-    assert 'id="persona-shelf"' in console_index, "the admin persona authoring shelf must exist"
+    assert "persona_settings.js" in console_index, "the page for personas must be loaded"
     admin = _CONSOLE_ADMIN.read_text(encoding="utf-8")
-    assert "function loadAdminPersonas(" in admin, "admin.js must mount the persona list loader"
-    assert "function submitPersonaShelf(" in admin, "admin.js must wire the persona-shelf submit"
     assert 'tab: "personas"' in admin, "the Personas admin tab must be in the IA (perm-gated)"
 
 

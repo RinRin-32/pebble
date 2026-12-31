@@ -28,6 +28,24 @@
 .settings[open] {
   display: flex;
 }
+.settings.set-once {
+  flex-direction: column;
+  gap: 16px;
+  width: min(480px, 100vw - 32px);
+  height: fit-content;
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
+.set-once h2 {
+  color: var(--ink);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.set-once::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
 .settings button,
 .settings select,
 .settings input {
@@ -140,6 +158,7 @@
   margin-bottom: 26px;
 }
 .set-head h2 {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 24px;
   font-weight: 650;
@@ -229,6 +248,7 @@ label.set-row {
 }
 .set-tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -332,6 +352,228 @@ textarea.set-input {
 .set-control > .set-input {
   width: 220px;
 }
+@media (min-width: 769px) {
+  .set-row--wide .set-control > * {
+    width: 340px;
+  }
+}
+.set-row--area {
+  flex-direction: column;
+  align-items: stretch;
+}
+.set-row--area .set-input {
+  flex: 1;
+  width: auto;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  resize: vertical;
+}
+.set-row--area .set-btn {
+  align-self: flex-start;
+}
+.set-tools [type="search"] {
+  flex: 1 1 180px;
+}
+.set-note + .set-tools,
+.set-note + .set-btn {
+  margin-top: 14px;
+}
+.set-input[aria-invalid] {
+  border-color: var(--err);
+}
+/* One server setting: its row, what went wrong, its explanation, its buttons. */
+.set-setting + .set-setting {
+  border-top: 1px solid var(--hair);
+}
+.set-setting > .set-note {
+  margin: 0 18px;
+}
+.set-setting > .set-buttons {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0 18px 14px;
+}
+.set-setting > .set-note:empty,
+.set-setting > .set-buttons:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.set-setting > .set-note:not([hidden], :empty) {
+  margin-bottom: 12px;
+}
+.settings .set-btn--quiet {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  font-size: 13.5px;
+  text-decoration: underline;
+}
+.set-note + .set-node,
+.set-node + .set-node {
+  margin-top: 12px;
+}
+.set-state {
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.set-state--wait {
+  color: var(--ink);
+  font-weight: 550;
+}
+
+/* ----- a map: notes or skills, and what links them ----- */
+.set-note + .map,
+.set-note + .set-card,
+.map + .set-card {
+  margin-top: 14px;
+}
+.map-scroll {
+  overflow-x: auto;
+}
+.map svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+}
+.map text {
+  fill: var(--ink-2);
+  font-size: 13px;
+  text-anchor: middle;
+  pointer-events: none;
+}
+.map .map-group-name {
+  font-weight: 600;
+  text-anchor: start;
+}
+.map-group {
+  fill: none;
+  stroke-dasharray: 3 5;
+  opacity: 0.6;
+}
+.map-line {
+  stroke: var(--edge);
+}
+.map-line--missing {
+  stroke-dasharray: 5 4;
+}
+.map-node[role] {
+  cursor: pointer;
+}
+.map-node:focus-visible {
+  outline: none;
+}
+.map-node:focus-visible circle,
+.map-node[role]:hover circle {
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+.map-node--missing circle,
+.map-node--alone circle,
+.map-node--doomed circle,
+.map-node--archived circle {
+  fill: var(--bg);
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+}
+.map-node--missing circle {
+  stroke: var(--ink);
+  stroke-dasharray: 4 3;
+}
+.map-node--doomed circle {
+  stroke: var(--err);
+  stroke-dasharray: 2 3;
+}
+.map-node--archived circle {
+  stroke-dasharray: 2 4;
+}
+.map-node--fading circle {
+  opacity: 0.45;
+}
+.map-node--archived text {
+  text-decoration: line-through;
+}
+.map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--hair);
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.map-key::before {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 7px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 50%;
+  content: "";
+}
+.map-key--note::before,
+.map-key--fading::before {
+  background: var(--ink-3);
+}
+.map-key--fading::before {
+  opacity: 0.45;
+}
+.map-key--missing::before {
+  border: 1.5px dashed var(--ink);
+}
+.map-key--doomed::before {
+  border: 1.5px dashed var(--err);
+}
+.map-key--archived::before {
+  border-style: dotted;
+}
+.map-text {
+  padding: 14px 16px;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.settings .map-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--moss);
+  text-align: left;
+  text-decoration: underline;
+}
+
+.set-row[hidden],
+.settings .set-btn[hidden] {
+  display: none;
+}
+
+/* ----- rows that open below their heading ----- */
+.set-fold + .set-fold {
+  margin-top: 12px;
+}
+.set-fold ~ .set-buttons {
+  margin-top: 18px;
+}
+.set-fold > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.set-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.set-fold > summary::after {
+  content: "›";
+  color: var(--ink-3);
+  font-size: 18px;
+}
+.set-fold[open] > summary::after {
+  transform: rotate(90deg);
+}
+.set-fold > summary:focus-visible {
+  outline-offset: -3px;
+}
 .set-form > * + * {
   margin-top: 12px;
 }
@@ -339,6 +581,9 @@ textarea.set-input {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
+}
+.set-fold > .set-buttons {
+  margin: 6px 18px 16px;
 }
 .set-tag {
   padding: 3px 11px;
@@ -401,6 +646,25 @@ textarea.set-input {
 .set-seg label:has(:focus-visible) {
   outline: 2px solid var(--moss);
   outline-offset: 2px;
+}
+.set-tabs {
+  overflow-x: auto;
+  margin-bottom: 20px;
+}
+.settings .set-tabs button {
+  flex: 1;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.settings .set-tabs [aria-current] {
+  background: var(--moss-soft);
+  box-shadow: inset 0 0 0 1px var(--moss);
+  color: var(--ink);
+  font-weight: 600;
 }
 .set-switch {
   position: relative;
@@ -592,7 +856,8 @@ textarea.set-input {
   .set-btn,
   .settings select,
   .set-input,
-  .set-seg label {
+  .set-seg label,
+  .set-tabs button {
     min-height: 44px;
   }
   .set-seg label {

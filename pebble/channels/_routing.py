@@ -58,8 +58,11 @@ _MODELS_CACHE_TTL = 30.0  # cache model list for autocomplete
 _ROUTE_CACHE_TTL = 30.0  # cache (channel_type, channel_id) → ws_id lookups
 _ROUTE_CACHE_CAP = 4096  # LRU bound on the lookup cache
 
-# With --auto-approve, on the card of somebody without the right for it.
-ASKS_BECAUSE = "This asks because your account does not have the right “Turn on full access”."
+# On an approval card, with --auto-approve.
+ASKS_NO_RIGHT = (
+    "This asks because the person who wrote last does not have the right “Turn on full access”."
+)
+ASKS_UNKNOWN = "This asks because it is not known who wrote last."
 
 
 # ---------------------------------------------------------------------------
@@ -302,17 +305,18 @@ class ChannelRouter:
 
     # -- workstream management -----------------------------------------------
 
-    async def _may_auto_approve(self, user_id: str) -> bool:
-        return self._auto_approve and await asyncio.to_thread(
-            may_auto_approve, self._storage, user_id
-        )
-
     async def auto_approves(self, ws_id: str) -> bool:
         """Whether --auto-approve counts for who wrote last in this chat.
 
         After a restart nobody is known until they write again, so it asks.
         """
-        return await self._may_auto_approve(self._writers.get(ws_id, ""))
+        return self._auto_approve and await asyncio.to_thread(
+            may_auto_approve, self._storage, self._writers.get(ws_id, "")
+        )
+
+    def why_asks(self, ws_id: str) -> str:
+        """For the card, when --auto-approve does not count."""
+        return ASKS_NO_RIGHT if self._writers.get(ws_id) else ASKS_UNKNOWN
 
     def _wrote(self, ws_id: str, user_id: str) -> None:
         self._writers[ws_id] = user_id
@@ -331,20 +335,18 @@ class ChannelRouter:
         client_type: str = "",
         kind: str = "",
         acting_user_id: str = "",
-        writer_user_id: str = "",
     ) -> tuple[str, bool]:
         """Look up or create a workstream for a channel.
 
         Returns ``(ws_id, is_new)`` where *is_new* is ``True`` when a new
-        workstream was created.  *writer_user_id* is for an adapter that does
-        not limit models and personas by person (*acting_user_id* does): it
-        only decides whether --auto-approve counts.
+        workstream was created.  It never gets ``auto_approve``: the node would
+        then approve for everybody who writes there.  The adapter answers each
+        card itself, see :meth:`auto_approves`.
 
         A per-channel lock prevents duplicate workstreams when concurrent
         messages arrive for the same channel before the first creation
         completes.
         """
-        writer = acting_user_id or writer_user_id
         key = f"{channel_type}:{channel_id}"
         lock = self._create_locks.get(key)
         if lock is None:
@@ -379,7 +381,6 @@ class ChannelRouter:
             if route:
                 # Verify the workstream is still alive on the server.
                 if await self._is_ws_alive(route["ws_id"]):
-                    self._wrote(route["ws_id"], writer)
                     return route["ws_id"], False
                 # Workstream was evicted/closed — capture old ws_id for
                 # resume, then remove the stale route.
@@ -396,9 +397,6 @@ class ChannelRouter:
 
             # 2. Create via SDK client with atomic resume.
             resume_ws = old_ws_id or ""
-            auto_approve = await self._may_auto_approve(writer)
-            # The server checks the same person again.
-            acting = writer if auto_approve else acting_user_id
             _tools_csv = ",".join(self._auto_approve_tools) if self._auto_approve_tools else ""
             log.info(
                 "channel_router.creating_workstream",
@@ -414,7 +412,6 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
@@ -423,7 +420,7 @@ class ChannelRouter:
                     # channel-gateway service identity so the gateway's own
                     # send/SSE calls keep resolving it.  acting_user_id is used
                     # server-side only for allow-list checks.
-                    acting_user_id=acting,
+                    acting_user_id=acting_user_id,
                 )
                 ws_id = data.get("ws_id", "")
             else:
@@ -434,11 +431,10 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
-                    acting_user_id=acting,
+                    acting_user_id=acting_user_id,
                 )
                 ws_id = resp.ws_id
                 data = {"ws_id": resp.ws_id, "name": resp.name}
@@ -446,7 +442,6 @@ class ChannelRouter:
             if not ws_id:
                 msg_err = "workstream creation returned empty ws_id"
                 raise RuntimeError(msg_err)
-            self._wrote(ws_id, writer)
 
             # Track coordinator workstreams — they use the console for SSE
             # and message dispatch instead of server nodes.
@@ -526,17 +521,32 @@ class ChannelRouter:
     # -- message dispatch ----------------------------------------------------
 
     async def send_message(
-        self, ws_id: str, message: str, *, attachment_ids: list[str] | None = None
+        self,
+        ws_id: str,
+        message: str,
+        *,
+        writer: str | None,
+        attachment_ids: list[str] | None = None,
     ) -> None:
-        """Send a user message to a workstream via the server API."""
-        if self._console:
-            if ws_id in self._coordinator_wss:
-                await self._console.send(message, ws_id, attachment_ids=attachment_ids)
+        """Send a user message to a workstream via the server API.
+
+        *writer* is the pebble user the author linked themselves, or None.
+        Not the account of a whole server: it decides about --auto-approve.
+        """
+        # Before sending, since the first card may come before the answer.
+        self._wrote(ws_id, writer or "")
+        try:
+            if self._console:
+                if ws_id in self._coordinator_wss:
+                    await self._console.send(message, ws_id, attachment_ids=attachment_ids)
+                else:
+                    await self._console.route_send(message, ws_id, attachment_ids=attachment_ids)
             else:
-                await self._console.route_send(message, ws_id, attachment_ids=attachment_ids)
-        else:
-            assert self._server is not None
-            await self._server.send(message, ws_id, attachment_ids=attachment_ids)
+                assert self._server is not None
+                await self._server.send(message, ws_id, attachment_ids=attachment_ids)
+        except BaseException:
+            self._wrote(ws_id, "")  # what runs there now may be somebody else's
+            raise
         log.debug("channel_router.send_message", ws_id=ws_id)
 
     async def evaluate_tool_policies(

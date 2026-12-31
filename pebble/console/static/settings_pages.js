@@ -128,6 +128,74 @@
     return el("p", "set-note", text);
   }
 
+  /** A link to the web, as a list: empty when it is no web address. */
+  function webLink(text, address, name = "") {
+    if (!/^https?:\/\//i.test(address || "")) return [];
+    const a = el("a", "set-btn", text + " ↗");
+    a.href = address;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    if (name) a.setAttribute("aria-label", text + ": " + name);
+    return [a];
+  }
+
+  /** What is stored but not offered stays visible, so a save keeps it. */
+  function select(label, choices, chosen, onChange = () => {}) {
+    const s = el("select");
+    s.setAttribute("aria-label", label);
+    const all = choices.some(([v]) => v === chosen)
+      ? choices
+      : [...choices, [chosen, chosen + " (not available now)"]];
+    for (const [value, text] of all) {
+      const option = el("option", "", text);
+      option.value = value;
+      s.append(option);
+    }
+    s.value = chosen;
+    s.addEventListener("change", () => onChange(s.value, s));
+    return s;
+  }
+
+  function input(type, value, attributes = {}) {
+    const i = el(type === "area" ? "textarea" : "input", "set-input");
+    if (type !== "area") i.type = type;
+    for (const [name, v] of Object.entries(attributes)) i.setAttribute(name, v);
+    i.value = value;
+    return i;
+  }
+
+  function line(label, about, control) {
+    control.setAttribute("aria-label", label);
+    const r = row(label, about, [control], true);
+    r.className += control.tagName === "TEXTAREA" ? " set-row--area" : " set-row--wide";
+    return r;
+  }
+
+  /** Rows that open below their heading; `say` changes the words in it. */
+  function fold(label, text, ...rows) {
+    const box = el("details", "set-card set-fold");
+    const head = el("summary", "set-row");
+    const body = el("span", "set-text");
+    const small = el("small", "", text);
+    body.append(el("b", "", label), small);
+    head.append(body);
+    box.append(head, ...rows);
+    return { box, say: (t) => (small.textContent = t) };
+  }
+
+  /** An error that belongs to an input. */
+  const wrong = (i, text) => Object.assign(new Error(text), { input: i });
+
+  /** `problem` belongs to one of `inputs`: mark it, open its part, go there. */
+  function pointOut(problem, inputs) {
+    for (const i of inputs) i.removeAttribute("aria-invalid");
+    if (!problem || !problem.input) return;
+    problem.input.setAttribute("aria-invalid", "true");
+    const closed = problem.input.closest("details");
+    if (closed) closed.open = true;
+    problem.input.focus();
+  }
+
   /** JSON from the server; an error carries the answer as `data`. */
   async function ask(url, method = "GET", body = null) {
     const options = { method };
@@ -154,6 +222,13 @@
     saving,
     radios,
     note,
+    webLink,
+    select,
+    input,
+    line,
+    fold,
+    wrong,
+    pointOut,
     ask,
     holds,
     githubForm,
@@ -398,6 +473,12 @@
         "coding-jobs": "Coding jobs",
         knowledge: "Knowledge",
       },
+      loads: {
+        projects: "loadProjects",
+        personas: "loadPersonas",
+        "coding-jobs": "loadCodingJobs",
+        knowledge: "loadKnowledge",
+      },
     },
     {
       id: "tools",
@@ -405,6 +486,11 @@
       lead: "What agents can do.",
       icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3",
       tabs: { skills: "Skills", "skills-graph": "Map of skills", mcp: "MCP servers" },
+      loads: {
+        skills: "loadSkills",
+        "skills-graph": "loadSkillsMap",
+        mcp: "loadMcpServers",
+      },
     },
     {
       id: "automation",
@@ -434,6 +520,7 @@
       lead: "Which models there are, and what each is used for.",
       icon: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5",
       tabs: { models: "Models" },
+      load: "loadModels",
     },
     {
       id: "activity",
@@ -448,7 +535,11 @@
       lead: "The machines pebble runs on, and how they are set up.",
       icon: "M6 4h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M6 13h12a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2M8 7.5v0M8 16.5v0",
       tabs: { "node-metadata": "Nodes", settings: "Server settings", tls: "Certificates" },
-      voices: true,
+      loads: {
+        "node-metadata": "loadNodes",
+        settings: "loadServerSettings",
+        tls: "loadCertificates",
+      },
     },
   ];
 
@@ -474,6 +565,43 @@
     return Object.entries(entry.tabs).filter(([tab]) => mayOpen(tab));
   }
 
+  /** One tab of an entry that has several; each has its own address. */
+  function tabPage(entry, tab, id = tab) {
+    return {
+      ...entry,
+      id,
+      menu: entry.id,
+      name: entry.tabs[tab],
+      render: (root) => {
+        const nav = el("nav", "set-seg set-tabs");
+        nav.setAttribute("aria-label", entry.label);
+        let current;
+        for (const [other, label] of openTabs(entry)) {
+          const b = el("button", "", label);
+          b.type = "button";
+          if (other === tab) {
+            b.setAttribute("aria-current", "page");
+            current = b;
+          }
+          b.addEventListener("click", () => {
+            window.TS_SHELL.settings.open(other);
+            document.querySelector(".set-tabs [aria-current]")?.focus();
+          });
+          nav.append(b);
+        }
+        const box = el("div");
+        root.append(...(openTabs(entry).length > 1 ? [nav] : []), box);
+        // On a phone the row of tabs can be wider than the screen.
+        // It has no size before the settings are on the screen.
+        queueMicrotask(() => {
+          nav.scrollLeft = current.offsetLeft - nav.offsetLeft - 40;
+        });
+        if (entry.loads[tab]) window[entry.loads[tab]](box);
+        else renderEntry({ ...entry, tabs: { [tab]: entry.tabs[tab] } }, box);
+      },
+    };
+  }
+
   // The admin pages themselves move in here next; until then each row opens
   // the one there is.
   function renderEntry(entry, root) {
@@ -483,21 +611,15 @@
         button("Open", () => window.TS_SHELL.openAdmin(tab), { name: label }),
       ]),
     );
-    if (entry.voices && holds("admin.models"))
-      rows.push(
-        row("Voices for everyone", "Used by people who choose none.", [
-          button("Open", () => window.TS_SHELL.settings.open("everyones-voices"), {
-            name: "Voices for everyone",
-          }),
-        ]),
-      );
     root.append(card(...rows));
   }
 
   function administration() {
-    return ADMIN.filter(
-      (e) => openTabs(e).length || (e.voices && holds("admin.models")),
-    ).map((e) => ({ ...e, render: (root) => renderEntry(e, root) }));
+    return ADMIN.filter((e) => openTabs(e).length).map((e) =>
+      e.loads
+        ? tabPage(e, openTabs(e)[0][0], e.id)
+        : { ...e, render: (root) => renderEntry(e, root) },
+    );
   }
 
   // ----- Everybody's pages -----
@@ -568,7 +690,7 @@
     id: "everyones-voices",
     label: "Voices for everyone",
     lead: "Used by people who choose none.",
-    parent: "server",
+    parent: "models",
     render: (root) => window.loadVoiceSettings(root, "everyone"),
   };
 
@@ -576,7 +698,9 @@
     /** Tabs of the old admin area that are pages here now. */
     has: (tab) =>
       PERSONAL.some((p) => p.id === tab) ||
-      ADMIN.some((p) => p.load && tab in p.tabs && mayOpen(tab)),
+      ADMIN.some(
+        (p) => (p.load || p.loads?.[tab]) && tab in p.tabs && mayOpen(tab),
+      ),
 
     groups() {
       const groups = [{ title: "", pages: PERSONAL }];
@@ -592,11 +716,19 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|tokens|chat-apps|schedule)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|model|skill|mcp|project|persona|note|tokens|chat-apps|schedule)-([\w-]+)$/.exec(
+        id,
+      );
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
           role: ["roles", window.rolePage],
+          model: ["models", window.modelPage],
+          skill: ["skills", window.skillPage],
+          mcp: ["mcp", window.mcpPage],
+          project: ["projects", window.projectPage],
+          persona: ["personas", window.personaPage],
+          note: ["knowledge", window.notePage],
           tokens: ["tokens", window.tokensPage],
           "chat-apps": ["channels", window.chatAppsPage],
           schedule: ["schedules", window.schedulePage],
@@ -606,11 +738,11 @@
       if (id === EVERYONES_VOICES.id)
         return holds("admin.models") ? EVERYONES_VOICES : null;
       const pages = this.groups().flatMap((g) => g.pages);
-      return (
+      const page =
         pages.find((p) => p.id === id) ||
-        pages.find((p) => p.tabs && id in p.tabs && mayOpen(id)) ||
-        null
-      );
+        pages.find((p) => p.tabs && id in p.tabs && mayOpen(id));
+      if (!page) return null;
+      return page.loads && id !== page.id ? tabPage(page, id) : page;
     },
   };
 })();

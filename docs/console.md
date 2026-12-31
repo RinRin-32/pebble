@@ -397,16 +397,15 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 
 Reached through your icon → Settings → Administration, which lists what you
 have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back. Provides user, API token, channel link, MCP server,
-and skill management with tabs that include Users, API Tokens, Channels,
-Schedules, Watches, Personas, Roles, Policies, Prompts, Judge, Skills,
-MCP Servers, Usage, Audit, Memories, Models, Nodes, Settings, and TLS.  See also
+older screen, with "‹ Settings" to go back. Provides user, API token, and channel link
+management with tabs that include Users, API Tokens, Channels,
+Schedules, Watches, Roles, Policies, Prompts, Judge,
+Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 [Governance](governance.md) for the Roles, Policies, Skills, Usage, and
 Audit tabs, and [Settings](settings.md) for the database-backed
 configuration editor.
 
-The **Models** tab is a CRUD
-editor for `model_definitions`, the **Nodes** tab edits per-node
+The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
@@ -426,6 +425,51 @@ Each of the two parts needs its own right (`admin.schedules`, `admin.watches`).
 - Roles lists the roles; a role's page has a switch for every right. For a
   built-in role it marks what differs from the usual rights, and can go back
 
+**Models** is a page of the settings too (right `admin.models`):
+
+- It lists the models with what is special about each. Models from a node's
+  `config.toml` are listed, but can only be changed in that file
+- A model's own page has everything stored in `model_definitions`. "Try" asks the
+  server and fills in what is still empty; the rest is under "More"
+- After a change, "Send" makes all nodes read the list again, and names those that
+  did not take it
+- The default model, and which model is used for what (coordinators, sub-agents,
+  safety check, voice, files, sorting), need the right `admin.settings` as well
+
+**Projects and personas** are in the settings under "Projects, personas, jobs"
+(rights `project.*` and `persona.*`, which need no administration right):
+
+- A project's page has its name, who sees it, its people, and what is in it: chats,
+  files and the number of memories. Only the owner changes who sees it, chooses
+  members and deletes it; members with `project.write` rename and archive it
+- A persona's page has its text and what it may use (see [Personas](personas.md)).
+  What the server refuses for a built-in or the default one is not offered
+
+**Skills** are in the settings under "Skills and MCP servers" (right `admin.skills`):
+
+- The list says what is special about each: a risk the check found, that it is in
+  every new chat, installed or switched off. From nine skills on it has a search
+- A skill's own page has its text, when it is used, how it runs, its files and
+  the result of the safety check. Files are added once the skill is saved
+- A whole `SKILL.md` can be pasted into the text of a new skill; its head fills in
+  what is still empty
+- Of an installed skill only how it runs can be changed. "Change it" makes it your own
+- "Find one" searches the public list, or takes an address on GitHub. Nobody of
+  pebble has checked those skills
+
+**MCP servers** are in the settings under "Skills and MCP servers" (right `admin.mcp`):
+
+- The list says for each server whether it is connected and what it gives. Servers
+  from a config file are listed, but can only be changed in that file
+- A server's own page has its state on each node, "Read its tools again", "Connect
+  again", its settings, and for own accounts or single sign-on how many people
+  have access through it and a way to take that back
+- Stored values of the environment and headers are loaded only by "Show the values"
+- "Find one" searches the public list (see [MCP Registry](mcp-registry.md)),
+  "Import" takes the `mcpServers` JSON of another program
+- "Send" makes all nodes read the list again. Only an import needs it; every other
+  change is sent by itself
+
 **API tokens and Chat apps** are pages of the settings too. Choose a person, then:
 
 - API tokens lists what each token may do and when it ends. "Make a token" shows the
@@ -433,22 +477,6 @@ Each of the two parts needs its own right (`admin.schedules`, `admin.watches`).
   90 days unless you choose otherwise
 - Chat apps lists the linked Discord and Slack accounts. An admin can link somebody who
   has not used `/link` in the app, and unlink an account
-
-**MCP Servers tab:**
-
-The tab has two views toggled via a pill control: **Servers** and
-**Registry**.
-
-- **Servers view** -- lists all installed MCP servers with source badges
-  (CONFIG, MANUAL, REGISTRY), transport badges, tool/resource/prompt
-  counts, per-node connection status, and CRUD actions for DB-managed
-  servers
-- **Registry view** -- search the official MCP Registry to discover and
-  install servers. Results show server name, description, version, source
-  type badges (remote/npm/pypi), and Install/Installed/Update buttons.
-  Remote servers without required configuration are installed with one
-  click; servers needing env vars, headers, or URL variables open an
-  install modal for configuration
 
 **Accessibility:**
 
