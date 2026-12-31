@@ -488,6 +488,16 @@ async def for_node(request: Request) -> Response:
         return _refused(DeviceError("not_approved"))
     if (ws_id, request_id) in devices.given_up:
         return _refused(DeviceError("cancelled", "the chat was stopped"))
+    if action == "observe":
+        await asyncio.to_thread(
+            record_audit,
+            request.app.state.auth_storage,
+            owner,
+            "device.look",
+            "workstream",
+            ws_id,
+            {"device": target.name, "device_id": target.id, "app": _clean(params.get("app"))},
+        )
     try:
         data = await target.request(
             request_id,

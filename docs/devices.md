@@ -43,10 +43,12 @@ one in the database, for exactly that step in that chat, good for one use within
 to the audit log (`device.act`, or `device.refused` without a grant). Typed text
 is not in the log.
 
-What this does not cover: nodes and console trust each other. Somebody who
-controls a node, or has the database password and the JWT secret, can make a
-grant and use the devices that are connected. The grant stops somebody who has
-only the secret. The rules of the app on the device hold in every case.
+What this does not cover: somebody with the JWT secret can log in as any user and
+approve in their name, and somebody who controls a node can do the same. The
+grant only stops somebody who has just a service token. Looking needs no grant,
+so with a service token one can also see the windows of apps the owner allowed,
+and shared calendars and reminders. Looking at a window is in the audit log too
+(`device.look`). The rules of the app on the device hold in every case.
 
 A request has a time limit that includes waiting for its turn. When it runs out
 or the chat is stopped, a request that is still waiting is never sent, and one
