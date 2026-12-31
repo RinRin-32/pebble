@@ -14,6 +14,7 @@ from pebble.console import server as console
 from pebble.console.scheduler import MAKER_GONE, TaskScheduler
 from pebble.core.auth import AuthResult
 from pebble.core.storage._registry import get_storage
+from pebble.core.web_helpers import is_owner, owns_workstream
 
 
 @pytest.fixture
@@ -168,3 +169,11 @@ def test_who_may_cancel_a_watch(
     request = _request(user, permissions=permissions, watch_id="w-ben")
     assert asyncio.run(node.cancel_watch(request)).status_code == status
     assert bool(watches.get_watch("w-ben")["active"]) is (status == 403)
+
+
+def test_taking_over_needs_more_than_owning_the_chat(watches: Any) -> None:
+    chats = SimpleNamespace(get=lambda _ws: None)
+    for scopes, may in ((("write",), False), (("write", "approve"), True)):
+        request = _request("ben", scopes=scopes)
+        assert is_owner(request, "ws-ben", chats) and not is_owner(request, "ws-ann", chats)
+        assert owns_workstream(request, "ws-ben", chats) is may
