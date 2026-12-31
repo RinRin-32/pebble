@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
-from pebble.console import voice_settings
+from pebble.console import devices, voice_settings
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
@@ -1862,6 +1862,7 @@ async def auth_logout(request: Request) -> Response:
     """POST /v1/api/auth/logout — clear auth cookie."""
     from pebble.core.auth import handle_auth_logout
 
+    await devices.logged_out(request)
     return await handle_auth_logout(request, cookie_name=AUTH_COOKIE_CONSOLE)
 
 
@@ -15297,6 +15298,15 @@ def create_app(
                         mcp_oauth_clear_pending,
                         methods=["DELETE"],
                     ),
+                    Route("/api/devices", devices.list_mine),
+                    WebSocketRoute("/api/devices/connect", devices.connect),
+                    Route(
+                        "/api/devices/{device_id}/disconnect",
+                        devices.disconnect,
+                        methods=["POST"],
+                    ),
+                    Route("/api/devices/{device_id}/allow", devices.allow, methods=["POST"]),
+                    Route("/api/_internal/devices", devices.for_node, methods=["POST"]),
                     Route("/api/admin/users", admin_list_users),
                     Route("/api/admin/users", admin_create_user, methods=["POST"]),
                     Route("/api/admin/users/{user_id}", admin_delete_user, methods=["DELETE"]),

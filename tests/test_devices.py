@@ -1,0 +1,632 @@
+"""Devices end to end: a fake Mac, a real console server, and the node's client."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+import httpx
+import jwt
+import pytest
+import uvicorn
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.routing import Mount, Route, WebSocketRoute
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.sync.client import connect
+
+from pebble.console import devices as console
+from pebble.console.server import auth_logout
+from pebble.core import devices as node
+from pebble.core.auth import (
+    AUTH_COOKIE_CONSOLE,
+    JWT_AUD_CONSOLE,
+    AuthMiddleware,
+    create_jwt,
+)
+from pebble.core.devices import DeviceClient, DeviceError, step_hash
+from tests._fake_device import HELLO, STATUS_OFF, VIEW, ok, refused
+from tests.conftest import serve_until_exit
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_SECRET = "devices-test-secret-0123456789abcdef0123"
+
+
+class _Storage:
+    """Two people, one chat of each."""
+
+    def __init__(self) -> None:
+        self.permissions = {"ann": {"write"}, "bob": {"write"}}
+        self.chats = {
+            "ws-ann": {"user_id": "ann", "title": "Shopping"},
+            "ws-bob": {"user_id": "bob"},
+            "ws-nobody": {"user_id": None},
+        }
+
+        self.grants: dict[tuple[str, str, str], str] = {}
+        self.audit: list[tuple[str, str, dict[str, Any]]] = []
+
+    def take_device_grant(self, ws_id: str, call_id: str, step: str, max_age: float) -> str:
+        return self.grants.pop((ws_id, call_id, step), "")
+
+    def record_audit_event(self, **row: Any) -> None:
+        self.audit.append((row["user_id"], row["action"], json.loads(row["detail"])))
+
+    def get_user_permissions(self, user_id: str) -> set[str]:
+        return self.permissions.get(user_id, set())
+
+    def get_workstream(self, ws_id: str) -> dict[str, Any] | None:
+        return self.chats.get(ws_id)
+
+
+def _token(user: str = "ann", scopes: str = "read write") -> str:
+    return create_jwt(
+        user_id=user,
+        scopes=frozenset(scopes.split()),
+        source="test",
+        secret=_SECRET,
+        audience=JWT_AUD_CONSOLE,
+    )
+
+
+def _expired() -> str:
+    claims = jwt.decode(_token(), options={"verify_signature": False})
+    return jwt.encode({**claims, "exp": int(time.time()) - 60}, _SECRET, algorithm="HS256")
+
+
+class _Console:
+    def __init__(self, url: str, storage: _Storage) -> None:
+        self.url = url
+        self.storage = storage
+
+    def http(self, method: str, path: str, user: str = "ann", **kw: Any) -> httpx.Response:
+        cookies = {"Cookie": f"{AUTH_COOKIE_CONSOLE}={_token(user)}"}
+        return httpx.request(method, self.url + "/v1/api" + path, headers=cookies, **kw)
+
+    def socket(self, token: str | None = None, **headers: str) -> Any:
+        headers["Cookie"] = f"{AUTH_COOKIE_CONSOLE}={token or _token()}"
+        return connect(
+            "ws" + self.url[4:] + "/v1/api/devices/connect",
+            additional_headers=headers,
+            proxy=None,
+            close_timeout=1,
+        )
+
+
+class _Mac:
+    """Says hello and answers requests with *answer* on its own thread."""
+
+    def __init__(self, server: _Console, answer: Any = None, user: str = "ann", **hello: Any):
+        self.sock = server.socket(_token(user)).__enter__()
+        self.sock.send(json.dumps({**HELLO, **hello}))
+        assert json.loads(self.sock.recv(5)) == {"type": "welcome", "protocol": 1}
+        self.seen: list[dict[str, Any]] = []
+        self.answer = answer or (lambda request: ok(request, {}))
+        self.closed: int | None = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+        _until(lambda: self._listed(server, user))
+
+    def _listed(self, server: _Console, user: str) -> bool:
+        listed = server.http("GET", "/devices", user).json()["devices"]
+        return bool(listed) or self.closed is not None
+
+    def _run(self) -> None:
+        try:
+            for frame in self.sock:
+                message = json.loads(frame)
+                self.seen.append(message)
+                if message["type"] == "request" and (reply := self.answer(message)):
+                    self.sock.send(json.dumps(reply))
+        except ConnectionClosed:
+            pass
+        self.closed = self.sock.close_code
+
+    def requests(self) -> list[dict[str, Any]]:
+        return [m for m in self.seen if m["type"] == "request"]
+
+
+def _until(check: Any, seconds: float = 5) -> None:
+    end = time.monotonic() + seconds
+    while not check():
+        assert time.monotonic() < end, "did not happen in time"
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Console]:
+    storage = _Storage()
+    app = Starlette(
+        routes=[
+            Mount(
+                "/v1",
+                routes=[
+                    Route("/api/auth/logout", auth_logout, methods=["POST"]),
+                    Route("/api/devices", console.list_mine),
+                    WebSocketRoute("/api/devices/connect", console.connect),
+                    Route(
+                        "/api/devices/{device_id}/disconnect", console.disconnect, methods=["POST"]
+                    ),
+                    Route("/api/devices/{device_id}/allow", console.allow, methods=["POST"]),
+                    Route("/api/_internal/devices", console.for_node, methods=["POST"]),
+                ],
+            )
+        ],
+        middleware=[
+            Middleware(
+                AuthMiddleware, jwt_audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE
+            )
+        ],
+    )
+    app.state.jwt_secret = _SECRET
+    app.state.auth_storage = storage
+    uv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error"))
+    thread = threading.Thread(target=serve_until_exit, args=(uv,), daemon=True)
+    thread.start()
+    _until(lambda: uv.started)
+    url = f"http://127.0.0.1:{uv.servers[0].sockets[0].getsockname()[1]}"
+    monkeypatch.setenv("PEBBLE_CONSOLE_URL", url)
+    monkeypatch.setenv("PEBBLE_JWT_SECRET", _SECRET)
+    monkeypatch.setattr(node, "_token_manager", None)
+    yield _Console(url, storage)
+    uv.should_exit = uv.force_exit = True
+    thread.join(10)
+
+
+def _device_id() -> str:
+    return str(HELLO["device_id"])
+
+
+def _observe(ws_id: str = "ws-ann", user: str = "ann", **kw: Any) -> dict[str, Any]:
+    params = {"app": "com.apple.Calculator", "screenshot": True}
+    return DeviceClient(ws_id, user).request(_device_id(), "observe", params, **kw)
+
+
+# -- connecting ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["no login", "expired", "read only", "service", "web page"])
+def test_who_may_not_connect(server: _Console, case: str) -> None:
+    token = {
+        "no login": "nonsense",
+        "expired": _expired(),
+        "read only": _token(scopes="read"),
+        "service": _token("system", "service"),
+    }.get(case)
+    headers = {"Origin": server.url} if case == "web page" else {}
+    with pytest.raises(InvalidStatus) as e, server.socket(token, **headers):
+        pass
+    assert e.value.response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "first",
+    ["not json", "[]", json.dumps(STATUS_OFF), json.dumps({**HELLO, "protocol": 2}), b"\x00"],
+)
+def test_a_connection_starts_with_hello(server: _Console, first: Any) -> None:
+    with server.socket() as sock:
+        sock.send(first)
+        with pytest.raises(ConnectionClosed):
+            sock.recv(5)
+        assert sock.close_code == 1002
+
+
+def test_silence_is_not_waited_for(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(console, "HELLO_SECONDS", 0.1)
+    with server.socket() as sock, pytest.raises(ConnectionClosed):
+        sock.recv(5)
+
+
+def test_the_same_device_replaces_its_old_connection(server: _Console) -> None:
+    old = _Mac(server)
+    _Mac(server)
+    _until(lambda: old.closed == console.CLOSE_REPLACED)
+    assert len(server.http("GET", "/devices").json()["devices"]) == 1
+
+
+def test_there_is_a_limit_per_person(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(console, "MAX_DEVICES", 1)
+    _Mac(server)
+    with server.socket() as sock:
+        sock.send(json.dumps({**HELLO, "device_id": "another"}))
+        with pytest.raises(ConnectionClosed):
+            sock.recv(5)
+        assert sock.close_code == console.CLOSE_LIMIT
+
+
+def test_a_huge_message_ends_the_connection(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(console, "MAX_FRAME", 1000)
+    mac = _Mac(server, lambda r: ok(r, {"x": "y" * 2000}))
+    with pytest.raises(DeviceError) as e:
+        _observe()
+    assert e.value.code == "disconnected"
+    _until(lambda: mac.closed is not None)
+
+
+# -- the login -----------------------------------------------------------------
+
+
+def test_a_login_that_ends_takes_the_device_with_it(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(console, "LOGIN_CHECK_SECONDS", 0.05)
+    mac = _Mac(server)
+    server.storage.permissions["ann"] = set()  # what a deleted user has
+    _until(lambda: mac.closed == console.CLOSE_LOGIN)
+
+
+def test_the_login_is_checked_before_every_request(server: _Console) -> None:
+    mac = _Mac(server)
+    server.storage.permissions["ann"] = set()
+    with pytest.raises(DeviceError):
+        _observe()
+    assert not mac.requests()
+    _until(lambda: mac.closed == console.CLOSE_LOGIN)
+
+
+def test_logging_out_disconnects_only_ones_own_devices(server: _Console) -> None:
+    mac, bobs = _Mac(server), _Mac(server, user="bob")
+    assert server.http("POST", "/auth/logout").status_code == 200
+    _until(lambda: mac.closed == console.CLOSE_LOGIN)
+    assert bobs.closed is None
+
+
+def test_disconnect_holds_until_allowed_again(server: _Console) -> None:
+    mac = _Mac(server)
+    path = f"/devices/{_device_id()}"
+    assert server.http("POST", path + "/disconnect", "bob").status_code == 404
+    assert server.http("POST", path + "/disconnect").status_code == 200
+    _until(lambda: mac.closed == console.CLOSE_DISCONNECTED)
+    with server.socket() as sock:
+        sock.send(json.dumps(HELLO))
+        with pytest.raises(ConnectionClosed):
+            sock.recv(5)
+        assert sock.close_code == console.CLOSE_DISCONNECTED
+    listed = server.http("GET", "/devices").json()["devices"]
+    assert [(d["name"], d["connected"]) for d in listed] == [("My Mac", False)]
+    assert server.http("POST", path + "/allow").status_code == 200
+    _Mac(server)
+
+
+# -- requests ------------------------------------------------------------------
+
+
+def test_a_request_reaches_the_owners_device(server: _Console) -> None:
+    mac = _Mac(server, lambda r: ok(r, VIEW))
+    assert _observe() == VIEW
+    (request,) = mac.requests()
+    assert request["session"] == {"id": "ws-ann", "title": "Shopping"}
+    assert request["action"] == "observe"
+    assert request["params"] == {"app": "com.apple.Calculator", "screenshot": True}
+    assert 29000 < request["timeout_ms"] <= 30000
+
+
+@pytest.mark.parametrize(
+    ("ws_id", "user"),
+    [("ws-bob", "ann"), ("ws-ann", "bob"), ("ws-bob", "bob"), ("ws-nobody", ""), ("gone", "ann")],
+)
+def test_nobody_elses_device_is_ever_used(server: _Console, ws_id: str, user: str) -> None:
+    mac = _Mac(server)
+    client = DeviceClient(ws_id, user)
+    assert client.find("computer") is None
+    with pytest.raises(DeviceError):
+        _observe(ws_id, user)
+    assert not mac.requests()
+
+
+def test_only_nodes_may_ask(server: _Console) -> None:
+    mac = _Mac(server)
+    body = {"op": "list", "ws_id": "ws-ann", "user_id": "ann"}
+    assert server.http("POST", "/_internal/devices", json=body).status_code == 403
+    assert not mac.requests()
+
+
+@pytest.mark.parametrize(
+    ("code", "says"), [("stopped", "pressed Stop"), ("stale", "Look again"), ("odd", "hm")]
+)
+def test_a_refusal_is_explained(server: _Console, code: str, says: str) -> None:
+    _Mac(server, lambda r: refused(r, code, "hm"))
+    with pytest.raises(DeviceError, match=says) as e:
+        _observe()
+    assert e.value.code == code
+
+
+def test_a_device_switched_off_is_not_asked(server: _Console) -> None:
+    mac = _Mac(server)
+    client = DeviceClient("ws-ann", "ann")
+    assert client.offers("computer") and not client.offers("calendar")
+    mac.sock.send(json.dumps(STATUS_OFF))
+    _until(lambda: not client.list(fresh=True)[0]["enabled"])
+    assert client.find("computer") is None
+    with pytest.raises(DeviceError, match="switched off"):
+        _observe()
+    assert not mac.requests()
+
+
+def test_stop_on_the_mac_ends_what_is_open(server: _Console) -> None:
+    _Mac(server, lambda r: {"type": "stopped", "session": r["session"]["id"]})
+    with pytest.raises(DeviceError, match="pressed Stop"):
+        _observe()
+
+
+def test_stopping_the_chat_cancels_on_the_device(server: _Console) -> None:
+    mac = _Mac(server, lambda r: None)
+    cancelled = threading.Event()
+    threading.Timer(0.3, cancelled.set).start()
+    with pytest.raises(DeviceError) as e:
+        _observe(cancelled=cancelled)
+    assert e.value.code == "cancelled"
+    _until(lambda: {"type": "cancel", "id": mac.requests()[0]["id"]} in mac.seen)
+
+
+def test_a_lost_connection_ends_the_request(server: _Console) -> None:
+    mac = _Mac(server, lambda r: mac.sock.close())
+    with pytest.raises(DeviceError) as e:
+        _observe()
+    assert e.value.code == "disconnected"
+
+
+def test_one_request_at_a_time(server: _Console) -> None:
+    running, most = 0, 0
+    lock = threading.Lock()
+
+    def slow(request: dict[str, Any]) -> None:
+        def later() -> None:
+            nonlocal running
+            time.sleep(0.05)
+            with lock:
+                running -= 1
+            mac.sock.send(json.dumps(ok(request, {})))
+
+        nonlocal running, most
+        with lock:
+            running += 1
+            most = max(most, running)
+        threading.Thread(target=later, daemon=True).start()
+
+    mac = _Mac(server, slow)
+    threads = [threading.Thread(target=_observe) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(mac.requests()) == 4 and most == 1
+
+
+def test_the_most_recently_active_device_is_preferred(server: _Console) -> None:
+    _Mac(server)
+    _Mac(server, device_id="second", name="Other Mac")
+    client = DeviceClient("ws-ann", "ann")
+    _observe()
+    assert (client.find("computer") or {})["name"] == "My Mac"
+    client.request("second", "list_apps", {})
+    client.list(fresh=True)
+    assert (client.find("computer") or {})["name"] == "Other Mac"
+
+
+def test_the_socket_takes_nothing_but_results(server: _Console) -> None:
+    """Above all no approvals: anything else is ignored."""
+    mac = _Mac(server, lambda r: ok(r, VIEW))
+    for message in (
+        {"type": "approve", "approved": True, "ws_id": "ws-ann"},
+        {"type": "request", "id": "1", "action": "observe"},
+        {"type": "result", "id": "unknown", "ok": True, "data": {}},
+        {"type": "stopped", "session": "ws-bob"},
+    ):
+        mac.sock.send(json.dumps(message))
+    assert _observe() == VIEW
+    assert all(m["type"] == "request" for m in mac.seen) and len(mac.seen) == 1
+
+
+def _internal(server: _Console, **body: Any) -> httpx.Response:
+    """What a node, or anybody else with the service secret, can send."""
+    body = {"op": "request", "ws_id": "ws-ann", "user_id": "ann", **body}
+    return httpx.post(
+        server.url + "/v1/api/_internal/devices", json=body, headers=node._headers(), timeout=10
+    )
+
+
+# -- only what was approved ----------------------------------------------------
+
+CLICK = {"capture_id": "cap-1", "ref": "e2"}
+
+
+def _click(call_id: str = "c1", **params: Any) -> Any:
+    client = DeviceClient("ws-ann", "ann")
+    return client.request(_device_id(), "click", {**CLICK, **params}, call_id=call_id)
+
+
+def _grant(server: _Console, approver: str = "ann", action: str = "click") -> None:
+    server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), action, CLICK))] = approver
+
+
+def test_an_approved_step_runs_once_and_is_written_down(server: _Console) -> None:
+    mac = _Mac(server)
+    _grant(server)
+    _click()
+    assert len(mac.requests()) == 1
+    with pytest.raises(DeviceError, match="nobody approved"):
+        _click()
+    assert len(mac.requests()) == 1
+    assert [(who, what) for who, what, _ in server.storage.audit] == [
+        ("ann", "device.act"),
+        ("ann", "device.refused"),
+    ]
+    assert server.storage.audit[0][2] == {
+        "device": "My Mac",
+        "device_id": _device_id(),
+        "action": "click",
+        "call_id": "c1",
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["none", "other call", "other element", "bob", "type", "key", "brand_new"]
+)
+def test_a_step_nobody_approved_never_reaches_the_device(server: _Console, case: str) -> None:
+    mac = _Mac(server)
+    if case != "none":
+        _grant(server, approver="bob" if case == "bob" else "ann")
+    action = case if case in ("type", "key", "brand_new") else "click"
+    params = {**CLICK, "ref": "e3"} if case == "other element" else CLICK
+    call_id = "c2" if case == "other call" else "c1"
+    body = {"device_id": _device_id(), "action": action, "params": params, "call_id": call_id}
+    answer = _internal(server, **body, request_id="r1", timeout_ms=1000).json()
+    assert answer["error"]["code"] == "not_approved"
+    assert not mac.requests()
+
+
+# -- nothing happens later -----------------------------------------------------
+
+
+def _observe_quietly(timeout: float) -> None:
+    with contextlib.suppress(DeviceError):
+        _observe(timeout=timeout)
+
+
+def _busy_mac(server: _Console) -> tuple[_Mac, threading.Thread]:
+    """A Mac that takes its first request and does not answer it."""
+    mac = _Mac(server, lambda r: None)
+    first = threading.Thread(target=_observe_quietly, args=(2,))
+    first.start()
+    _until(lambda: len(mac.requests()) == 1)
+    return mac, first
+
+
+def test_waiting_for_a_turn_counts_against_the_time(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    began = time.monotonic()
+    with pytest.raises(DeviceError, match="nothing was done") as e:
+        _observe(timeout=0.3)
+    assert e.value.code == "busy" and time.monotonic() - began < 1.5
+    first.join(10)
+    time.sleep(0.2)
+    assert len(mac.requests()) == 1
+
+
+def test_a_device_gets_only_the_time_that_is_left(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    second = threading.Thread(target=_observe_quietly, args=(3,))
+    second.start()
+    time.sleep(0.5)
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    _until(lambda: len(mac.requests()) == 2)
+    assert mac.requests()[1]["timeout_ms"] < 2700
+    mac.sock.send(json.dumps(refused(mac.requests()[1], "failed")))
+    first.join(10)
+    second.join(10)
+
+
+def test_a_silent_device_is_given_up_and_told(server: _Console) -> None:
+    mac = _Mac(server, lambda r: None)
+    body = {"device_id": _device_id(), "action": "observe", "params": {}}
+    began = time.monotonic()
+    answer = _internal(server, **body, request_id="r1", timeout_ms=100).json()
+    assert answer["error"]["code"] == "timeout" and time.monotonic() - began < 6
+    _until(lambda: {"type": "cancel", "id": "r1"} in mac.seen)
+
+
+def test_a_stopped_request_in_the_queue_is_never_sent(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    cancelled = threading.Event()
+    threading.Timer(0.2, cancelled.set).start()
+    with pytest.raises(DeviceError) as e:
+        _observe(cancelled=cancelled)
+    assert e.value.code == "cancelled"
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    first.join(10)
+    time.sleep(0.2)
+    assert len(mac.requests()) == 1
+
+
+def test_a_cancel_that_overtakes_its_request_still_counts(server: _Console) -> None:
+    mac = _Mac(server)
+    assert _internal(server, op="cancel", request_id="r1").json() == {"ok": True}
+    body = {"device_id": _device_id(), "action": "observe", "params": {}, "timeout_ms": 1000}
+    assert _internal(server, **body, request_id="r1").json()["error"]["code"] == "cancelled"
+    assert _internal(server, **body, request_id="r2").json()["ok"] is True
+    assert len(mac.requests()) == 1
+
+
+def test_a_node_that_gets_no_answer_calls_it_off(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[str, Any]] = []
+
+    def post(self: Any, op: str, timeout: float, **body: Any) -> dict[str, Any]:
+        sent.append((op, body.get("request_id")))
+        if op == "request":
+            raise DeviceError("disconnected", "ReadTimeout")
+        return {}
+
+    monkeypatch.setattr(DeviceClient, "_post", post)
+    with pytest.raises(DeviceError):
+        _observe()
+    assert [op for op, _ in sent] == ["request", "cancel"] and sent[0][1] == sent[1][1]
+
+
+def test_only_so_many_requests_wait(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(console, "MAX_WAITING", 1)
+    mac, first = _busy_mac(server)
+    with pytest.raises(DeviceError, match="too many requests") as e:
+        _observe()
+    assert e.value.code == "busy"
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    first.join(10)
+
+
+@pytest.mark.parametrize("timeout_ms", [0, -1, 180_001, "5", None, 1.5])
+def test_the_time_a_node_may_ask_for_is_bounded(server: _Console, timeout_ms: Any) -> None:
+    mac = _Mac(server)
+    body = {"device_id": _device_id(), "action": "observe", "params": {}, "request_id": "r"}
+    assert _internal(server, **body, timeout_ms=timeout_ms).status_code == 400
+    assert not mac.requests()
+
+
+def test_the_real_console_has_the_routes(storage: Any) -> None:
+    from unittest.mock import MagicMock
+
+    from starlette.testclient import TestClient
+
+    from pebble.console.server import create_app
+
+    app = create_app(collector=MagicMock(), jwt_secret=_SECRET)
+    app.state.auth_storage = storage
+    storage.register_workstream("ws-ann", user_id="ann")
+
+    def ask(user: str, scopes: str) -> Any:
+        token = {"Authorization": f"Bearer {_token(user, scopes)}"}
+        body = {"op": "list", "ws_id": "ws-ann", "user_id": "ann"}
+        return client.post("/v1/api/_internal/devices", json=body, headers=token)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert ask("system", "service").json() == {"ok": True, "devices": []}
+    assert ask("ann", "read write approve").status_code == 403
+    assert client.post("/v1/api/_internal/devices", json={}).status_code == 401
+    mine = {"Authorization": f"Bearer {_token()}"}
+    assert client.get("/v1/api/devices", headers=mine).json() == {"devices": []}
+
+
+def test_a_grant_is_good_once_and_not_for_long(storage: Any) -> None:
+    storage.add_device_grant("ws", "c", "step", "ann")
+    storage.add_device_grant("ws", "c", "step", "ann")  # approved again
+    assert storage.take_device_grant("ws", "c", "other", 60) == ""
+    assert storage.take_device_grant("ws", "c", "step", 60) == "ann"
+    assert storage.take_device_grant("ws", "c", "step", 60) == ""
+    storage.add_device_grant("ws", "c", "step", "ann")
+    assert storage.take_device_grant("ws", "c", "step", -1) == ""
+
+
+def test_no_console_means_no_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(node, "_console_url", lambda: "")
+    client = DeviceClient("ws-ann", "ann")
+    assert client.list() == []
+    with pytest.raises(DeviceError, match="no console"):
+        client.request("x", "observe", {})

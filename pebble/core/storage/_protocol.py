@@ -1088,6 +1088,14 @@ class StorageBackend(Protocol):
         """Pin or unpin a workstream for one user.  Idempotent."""
         ...
 
+    def add_device_grant(self, ws_id: str, call_id: str, step: str, approver: str) -> None:
+        """Note *approver*'s yes to one step on a device."""
+        ...
+
+    def take_device_grant(self, ws_id: str, call_id: str, step: str, max_age: float) -> str:
+        """Who approved this step, once; ``""`` if nobody did in *max_age* seconds."""
+        ...
+
     def get_guild_persona(self, guild_id: str) -> str | None:
         """Persona name a server chose via /set-persona, or None."""
         ...

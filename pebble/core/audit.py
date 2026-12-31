@@ -13,6 +13,9 @@ Action-name conventions (non-exhaustive — grep
                         ``coordinator.send.auto_approved``,
                         ``coordinator.restricted``).
 
+    device.*            steps on a person's own device
+                        (``device.act`` / ``.refused``)
+
     route.*             multi-node routing proxy hops
                         (``route.workstream.create`` / ``.send`` /
                         ``.close`` / ``.delete``,
