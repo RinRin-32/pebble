@@ -1699,6 +1699,7 @@ async def browser_view_socket(websocket: WebSocket) -> None:
     from pebble.core.auth import authenticate_websocket
     from pebble.core.browser import browser_url
     from pebble.core.browser_view import relay
+    from pebble.core.web_helpers import auth_user_id
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
@@ -1719,7 +1720,8 @@ async def browser_view_socket(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     owner = await asyncio.to_thread(_owns_ws, websocket, ws_id, state.workstreams)
-    await relay(websocket, base, ws_id, owner=owner)
+    user_id = auth_user_id(websocket)  # type: ignore[arg-type]
+    await relay(websocket, base, ws_id, user_id, owner=owner)
 
 
 def _owns_ws(websocket: WebSocket, ws_id: str, mgr: SessionManager) -> bool:

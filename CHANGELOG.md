@@ -16,6 +16,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ## [Unreleased]
 
+### Security
+
+- **You see exactly what the browser types.** The approval card masked anything
+  that looked like a key or password, while the full text was typed. It now
+  shows the page first and then every line as it is, with hidden characters
+  spelled out. Discord and Slack show the text as well, or say that it is too
+  long. Text over 50 lines is refused.
+
 ### Added
 
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the

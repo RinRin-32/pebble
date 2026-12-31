@@ -94,6 +94,11 @@ def chunk_message(text: str, max_length: int = 2000) -> list[str]:
     return chunks
 
 
+# Said in place of a text that does not fit, instead of showing only its start.
+TOO_LONG_TO_SHOW = "Too long to show here. Read it in pebble before you approve."
+_EXACT_CHARS = 3000  # all of them together; a Discord embed holds 4096
+
+
 def format_approval_request(items: list[dict[str, Any]]) -> str:
     """Format tool-approval *items* into a human-readable message.
 
@@ -102,6 +107,7 @@ def format_approval_request(items: list[dict[str, Any]]) -> str:
     ``function.name`` format for compatibility.
     """
     lines: list[str] = ["**Tool approval required:**"]
+    room = _EXACT_CHARS
     for item in items:
         # Server SSE format: top-level func_name / preview
         name = item.get("func_name") or item.get("approval_label", "")
@@ -117,7 +123,15 @@ def format_approval_request(items: list[dict[str, Any]]) -> str:
             preview = str(args)
         preview = truncate(preview)
         header = item.get("header", "")
-        if header:
+        if item.get("exact"):
+            # What is typed is what gets approved, so never a shortened version.
+            full = str(item.get("preview", "")).replace("```", "``\u200b`")
+            if len(full) > room:
+                full = TOO_LONG_TO_SHOW
+            else:
+                room -= len(full)
+            lines.append(f"\u2022 `{name}`:\n```\n{full}\n```")
+        elif header:
             lines.append(f"\u2022 `{name}`: {header}")
         elif preview:
             lines.append(f"\u2022 `{name}`: {preview}")

@@ -3740,7 +3740,7 @@ class Pane {
     // pruned if we registered before appending.
     if (!announced) this._proc.placeTool(block, items);
     else this._proc.noteItems(items);
-    if (autoApproved) this._browserStarted(items);
+    this._browserStarted(items);
     if (!autoApproved) {
       this._registerApprovalCycle(cycleId, [block], items);
       const fb = block.querySelector(".conv-feedback");
@@ -5337,6 +5337,8 @@ function createInteractivePane(root, wsId, opts) {
     // every tab switch.
     connect() {
       active = true;
+      if (window.TS_SHELL && window.TS_SHELL.followBrowser)
+        window.TS_SHELL.followBrowser({ base: base, wsId: wsId });
       if (!connected) {
         connected = true;
         pane.showEmptyState();
@@ -5372,6 +5374,7 @@ function createInteractivePane(root, wsId, opts) {
       pane.disconnectSSE();
       if (pane._voiceMode) pane._voiceMode.close();
       pane._stopFullAccessPoll();
+      if (pane._browserCard) pane._browserCard.release();
       // The document-level visibilitychange listener holds a strong ref
       // to the pane — leaving it registered would both leak the pane and
       // let a show edge reopen a stream for a destroyed controller.

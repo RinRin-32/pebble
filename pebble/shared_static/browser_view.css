@@ -30,12 +30,44 @@
   color: var(--ink-1);
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
-.browser-host {
+.browser-chat {
   flex: 0 1 auto;
+  max-width: 30%;
   overflow: hidden;
-  color: var(--ink-1);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.browser-chat:empty {
+  display: none;
+}
+/* A long host loses its beginning: its end says whose site it is. */
+.browser-host {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink-1);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  background: none;
+  border: 0;
+}
+.browser-host[hidden] {
+  display: none;
+}
+button.browser-host {
+  cursor: pointer;
+}
+.browser-view[data-full="true"] .browser-host {
+  max-height: 30vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  direction: ltr;
 }
 .browser-title {
   flex: 1 1 0;
