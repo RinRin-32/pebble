@@ -387,6 +387,14 @@ def test_the_picture_does_not_follow_into_another_chat(session: Any, tmp_db: Any
         assert session.computer_view is None
 
 
+def test_the_picture_goes_when_the_id_of_the_chat_changes(session: Any) -> None:
+    _look(session)
+    assert session.computer_view
+    session._ws_id = "other"
+    session._devices()
+    assert session.computer_view is None
+
+
 def test_the_event_carries_nothing() -> None:
     ui = SessionUIBase("ws-1", "ann")
     sent: list[dict[str, Any]] = []

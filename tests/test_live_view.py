@@ -21,7 +21,8 @@ const signOut = () => heard.forEach((fn) => fn());
 globalThis.location = { href: "https://pebble.example/" };
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.WebSocket = class { close() {} send() {} };
-globalThis.IntersectionObserver = class { observe() {} };
+const looks = new Map(); // element -> on screen or not
+globalThis.IntersectionObserver = class { constructor(cb) { this.cb = cb; } observe(el) { looks.set(el, (on) => this.cb([{ isIntersecting: on }])); } };
 globalThis.MutationObserver = class { constructor(cb) { stops.push(cb); } observe() {} disconnect() {} };
 const stops = [], resizers = [];
 globalThis.ResizeObserver = class {
@@ -146,9 +147,15 @@ cards = [el(box(0, 300, 390, 300))]; w.approvals();
 eq([w.form, !!w.root.modal], ["small", false], "a new card is not hidden by it");
 const buttons = new FakeElement("div"); buttons.className = "conv-actions"; cards[0].append(buttons);
 let inView = 0; buttons.scrollIntoView = () => inView++;
-w.growBtn.click(); eq([w.form, !!w.root.modal, w.root.open, inView], ["half", false, true, 1], "large beside the card, its buttons in view");
+w.growBtn.click(); eq([w.form, !!w.root.modal, w.root.open, inView], ["half", false, true, 0], "large beside the card");
+await later(); eq(inView, 1, "its buttons in view, after the chat kept its place");
 eq([w.growBtn.hidden, w.smallBtn.hidden], [true, false], "with its own buttons");
 w.approvals(); await later(); eq(w.form, "half", "and stays");
+const high = () => w.root.style.height; buttons.getBoundingClientRect = () => box(0, 0, 390, 110); w.layout();
+eq(high(), "min(45dvh, 450px)", "no higher than the card's buttons allow"); buttons.getBoundingClientRect = () => box(0, 0, 390, 210); w.layout();
+eq(high(), "min(45dvh, 350px)", "more buttons, less picture"); buttons.getBoundingClientRect = () => box(0, 0, 390, 110);
+area = box(0, 40, 390, 300); w.layout(); eq([w.form, high()], ["small", ""], "a very low screen: small"); w.growBtn.click(); eq(w.form, "small", "a tap changes nothing");
+area = box(0, 40, 390, 600); w.growBtn.click(); eq(w.form, "half", "room again");
 w.smallBtn.click(); eq([w.form, L.loadChoice().form], ["small", "float"], "small again");
 cards = []; w.approvals(); w.growBtn.click(); eq(w.form, "full", "answered: all of the screen");
 w.root.close(); eq([w.form, w.root.open], ["small", true], "Escape");
@@ -235,9 +242,34 @@ const late = w.computerMoved(); w.forget(); answer(); await late;
 eq([w.form, w.chat.computer.shot], ["none", null], "a picture still on its way is dropped");
 globalThis.fetch = slow; await w.computerMoved(); eq([w.form, w.chat.computer.denied], ["none", true], "the next person is asked about");
 w.forget(); answers = [shot()]; await w.computerMoved(); eq(w.form, "float", "and the owner sees it again");
-w.release(); eq(heard.size, 0, "gone with the chat");
+const listening = heard.size; w.release(); eq(heard.size, listening - 1, "gone with the chat");
 """,
             id="another person signs in",
+        ),
+        pytest.param(
+            """
+const w = make(); w.turnStarted(1); const v = w.view.computer, see = (on) => looks.get(w.view.root)(on);
+answers = [shot({ step: 1, steps: 9 })]; await w.computerMoved(); see(true); w.close(); see(false); asked = [];
+answers = [shot({ step: 5, steps: 9 })]; await w.computerMoved(); await w.computerMoved();
+eq([w.form, asked.length], ["closed", 0], "closed: no picture is fetched");
+w.backBtn.click(); see(true); await later(); eq([asked.length, w.form, v.stepEl.textContent], [1, "float", "5 of 9"], "shown again: the newest one");
+see(false); see(true); eq(asked.length, 1, "once");
+w.close(); see(false); await w.computerMoved(); w.use("browser"); answers = [shot({ step: 6, steps: 9 })]; w.backBtn.click(); see(true); await later();
+eq([w.view.root.dataset.kind, v.stepEl.textContent], ["browser", "6 of 9"], "the browser came after it and stays in front");
+w.close(); see(false); await w.computerMoved(); w.turnStarted(2); answers = [shot({ step: 7, steps: 9 })]; asked = []; await w.computerMoved(); eq([w.form, asked.length], ["float", 1], "a new turn opens it");
+w.close(); see(false); const panel = new L.LiveView(() => {}); looks.get(panel.root)(true); asked = []; await w.computerMoved(); eq(asked.length, 0, "nobody looks");
+answers = [shot({ step: 8, steps: 9 }), shot({ step: 9, steps: 9 })]; panel.show({ base: "", wsId: "a" }); await later(); eq(panel.computer.stepEl.textContent, "8 of 9", "the side panel turns to this chat");
+await w.computerMoved(); eq([w.form, panel.computer.stepEl.textContent], ["closed", "9 of 9"], "and goes on there");
+looks.get(panel.root)(false); await w.computerMoved(); w.forget(); asked = []; see(true); eq(asked.length, 0, "not after signing out");
+""",
+            id="closed, it fetches nothing",
+        ),
+        pytest.param(
+            """
+const w = make(); w.use("browser"); cards = [el(box(0, 600, 1000, 100))]; w.approvals();
+w.release(); let n = 0; w.layout = () => n++; await later(); eq(n, 0, "a closed chat checks no card");
+""",
+            id="the checks end with the chat",
         ),
         pytest.param(
             """

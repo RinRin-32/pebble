@@ -407,7 +407,7 @@ several were approved together.
   keys. It stays inside the messages and moves out of the way of approvals.
 - **–** makes it small, above the message box. On phones it is always small; tap
   it for full screen, which ends when an approval comes. While one is open, a tap
-  makes it larger beside the approval instead.
+  makes it larger beside the approval instead, if the screen has room for both.
 - **Side** docks it to the side panel.
 - **×** closes it for this turn; **Show live view** brings it back.
 - **Stop** stops the agent, like the button at the message box.

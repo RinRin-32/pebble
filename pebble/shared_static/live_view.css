@@ -49,7 +49,7 @@
   inset: auto;
   flex: none;
   width: auto;
-  height: 45dvh;
+  height: 45dvh; /* less where the card needs the room */
   border-width: 1px 0 0;
 }
 /* In the page, so it can cover nothing. */

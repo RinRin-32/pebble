@@ -269,7 +269,7 @@ const NO_FEED = {
 };
 
 const feeds = new Map(); // socket url -> BrowserFeed, oldest first
-let watchingVisibility = false;
+let listening = false;
 
 function feedFor(ctx) {
   const url =
@@ -277,8 +277,15 @@ function feedFor(ctx) {
     "/v1/api/workstreams/" +
     encodeURIComponent(ctx.wsId) +
     "/browser";
-  if (!watchingVisibility) {
-    watchingVisibility = true;
+  if (!listening) {
+    listening = true;
+    // Also the pictures kept of chats that are closed by now.
+    window.addEventListener("pebble:signed-out", () => {
+      for (const [key, feed] of feeds) {
+        feed.forget();
+        if (!feed.users.size) feeds.delete(key);
+      }
+    });
     document.addEventListener("visibilitychange", () => {
       for (const feed of feeds.values()) feed.sync();
     });

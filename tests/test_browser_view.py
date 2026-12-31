@@ -1116,6 +1116,8 @@ import { installFakeDom, FakeElement } from "%(dom)s";
 const doc = installFakeDom();
 const onDoc = {};
 doc.addEventListener = (type, fn) => { onDoc[type] = fn; };
+const onWindow = {};
+globalThis.window = { addEventListener: (type, fn) => { onWindow[type] = fn; } };
 globalThis.location = { href: "https://pebble.example/" };
 const sockets = [], observers = [], drawn = [];
 globalThis.WebSocket = class {
@@ -1197,6 +1199,24 @@ eq([view.canvas.width, view.frameEl.hidden], [0, true], "the other chat's pictur
 ok(sockets[0].readyState === 3 && sockets[1].url.includes("/b/browser"), "watches b only");
 """,
             id="another chat starts without the old picture",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0); page(sockets[0], "https://bank.example/");
+await frame(sockets[0], "A"); view.show(chat("b")); await frame(sockets[1], "B");
+onWindow["pebble:signed-out"]();
+eq([view.canvas.width, view.frameEl.hidden], [0, true], "what is on screen goes");
+drawn.length = 0; view.show(chat("a"));
+eq([drawn.length, view.canvas.width, view.frameEl.hidden], [0, 0, true], "and the picture of a chat closed before");
+ok(!view.root.textContent.includes("bank"), "with its address");
+""",
+            id="another person signs in",
+        ),
+        pytest.param(
+            """
+eq(new V.BrowserView().root.tabIndex, -1, "or focus() does nothing in a real page");
+""",
+            id="the view can take the focus",
         ),
         pytest.param(
             """
