@@ -86,11 +86,8 @@ const INHERIT_EMPTY_LABEL_KEYS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Admin information architecture — the single source of truth for the rail's
-// Manage groups (rail.js builds from this) AND in-pane tab activation.  Each
-// tab carries the permission scope that gates it, so the rail can filter
-// without reaching into admin internals.  A person's own settings are not
-// here but in settings_pages.js.
+// The admin tabs and the right each one needs.  What leads to them is in
+// settings_pages.js (ADMIN).
 // ---------------------------------------------------------------------------
 const ADMIN_IA = [
   {
@@ -180,28 +177,11 @@ function _firstAllowedAdminTab() {
   return null;
 }
 
-// The rail's Manage groups subscribe here to mirror the active admin tab.
-const _adminTabSubs = [];
-function _notifyAdminTab(tab) {
-  for (const cb of _adminTabSubs) {
-    try {
-      cb(tab);
-    } catch (e) {
-      /* a faulty subscriber must not break tab switching */
-    }
-  }
-}
-
-// Seam consumed by rail.js (the Manage section): the admin IA, its permission
-// gate, the active-tab subscription, the current tab, and the open-on-tab entry
-// point (a row click opens/focuses the Admin pane on that tab).
+// Seam for the shell and the settings page: which tabs there are, for whom, and
+// how to open one.
 window.TS_ADMIN = window.TS_ADMIN || {};
-window.TS_ADMIN.ia = ADMIN_IA;
 window.TS_ADMIN.meta = _adminTabMeta;
 window.TS_ADMIN.isTabAllowed = adminTabAllowed;
-window.TS_ADMIN.onTabChange = function (cb) {
-  if (typeof cb === "function") _adminTabSubs.push(cb);
-};
 window.TS_ADMIN.getActiveTab = function () {
   return _adminTab;
 };
@@ -235,7 +215,7 @@ function showAdmin(tab) {
     return;
   }
   // The admin surface is a singleton pane now — the L-shell PaneManager owns
-  // show/hide and the rail's Manage groups are its navigation.  Open/focus the
+  // show/hide and the settings page is its navigation.  Open/focus the
   // pane (its onMount adopts #view-admin), then activate a tab the user may see.
   const pm = window.TS_SHELL && window.TS_SHELL.panes;
   if (pm && pm.hasType("admin")) pm.openPane("admin");
@@ -319,10 +299,6 @@ function switchAdminTab(tab) {
   if (tab === "mcp") loadAdminMcp();
   if (tab === "prompt-policies") loadPromptPolicies();
   if (tab === "judge") loadJudgeTab();
-
-  // Mirror the active tab into the rail's Manage groups (the in-pane sidebar
-  // that used to carry the active state is retired — the rail navigates now).
-  _notifyAdminTab(tab);
 }
 
 // ---------------------------------------------------------------------------
@@ -930,12 +906,15 @@ function toggleSchedule(taskId, currentlyEnabled) {
     body: JSON.stringify({ enabled: !currentlyEnabled }),
   })
     .then(function (r) {
-      if (!r.ok) throw new Error("Toggle failed");
+      if (!r.ok)
+        return r.json().then(function (d) {
+          throw new Error(d.error);
+        });
       showToast(currentlyEnabled ? "Schedule disabled" : "Schedule enabled");
       loadAdminSchedules();
     })
-    .catch(function () {
-      showToast("Failed to toggle schedule");
+    .catch(function (err) {
+      showToast(err.message || "Failed to toggle schedule", "error");
     });
 }
 

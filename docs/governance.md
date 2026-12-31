@@ -39,9 +39,14 @@ role and permission-override editors.
 - The extra rights of a person (coding agents, push with the server's token, publishing
   skills, full access) follow the same rule: only who has one, or has the full
   administration, can give it or take it away
-- Tokens, linked chat accounts and the password stay when a person gets more rights, and
-  then carry them too. Before giving somebody an administration role, look at what is
-  there (the settings page lists it) and remove what the person does not know. If somebody
+- A schedule runs as the person who made it. Changing or switching on somebody else's needs
+  every permission and extra right that person has. Switching it off and deleting it do
+  not. If its maker is not there any more, whoever changes it becomes the maker
+- Tokens, linked chat accounts, schedules and the password stay when a person gets more rights, and
+  then carry them too. Before giving somebody an administration role or an extra right,
+  look at what is there and remove what the person does not know. The settings page lists
+  the tokens and chat accounts then, but not when a permission is added to a role that
+  people already have. If somebody
   else chose the password, add a new account instead
 - `admin.mcp` can add servers that are started by a command. Give it only to people you
   trust like a full administrator

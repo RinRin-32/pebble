@@ -18,10 +18,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Changing or switching on somebody else's schedule** needs every right that person has,
+  since it runs as them. Everybody with the right for schedules can still switch it off or
+  delete it.
 - **Extra rights of a person** (such as full access) can only be given or taken away by
   somebody who has them or has the full administration.
-- **Giving somebody an administration role** in the settings first lists the API tokens and
-  chat accounts that get the new rights with them.
+- **Giving somebody an administration role or an extra right** in the settings first lists
+  the API tokens and chat accounts that get the new rights with them.
 - **Administrators can only pass on rights they hold themselves**, in roles, in API tokens
   and in linked chat accounts of other people. Who holds every `admin.*` right may give all.
 - **The last person with the full administration cannot be removed**, also not by changing
@@ -321,6 +324,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
+  begins with Coordinator. What you choose stays until the page is loaded again.
+- **The administration is only in the settings** (your icon). The Manage groups left the side
+  menu; older admin screens have "‹ Settings" to go back. The page of a single node, which has
+  no settings, keeps its menu.
 - **Voice mode sends your recording to the model.** Nothing is transcribed any
   more, so it needs a chat model that hears audio and no speech-to-text role.
 - Transcription through a chat model that accepts audio now insists on the
