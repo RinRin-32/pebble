@@ -132,6 +132,9 @@ Each item's `execute` callable is invoked:
   and `key` (`computer_act`). Those ask every time: "Always", tool policies that
   allow, `auto_approve`, full access and Smart Approvals do not answer them. Only
   the owner of the chat can approve either kind
+- `calendar` and `reminders` -- looking (`calendar`, `reminders`), and separately
+  every change (`calendar_change`, `reminders_change`), which asks every time like
+  `computer_act`
 - `open_preview` -- **URL targets only** (network access, gated like `web_fetch`);
   file-path and `attachment:` targets are local reads and run unprompted like
   `read_file`
@@ -170,6 +173,8 @@ Every tool defines a `primary_key`. The mapping is:
 | `open_preview` | `target`  |
 | `browser` | `action`  |
 | `computer` | `action`  |
+| `calendar` | `action`  |
+| `reminders` | `action`  |
 | `task_agent` | `prompt`    |
 | `memory`     | `name`      |
 | `recall`     | `query`     |
@@ -403,6 +408,47 @@ Every action returns the window as it is afterwards, with a screenshot if the
 model can see. The approval names the Mac, app, window and element, and shows the
 text line by line as it will be typed, at most 50 lines. If the
 window changed by the time you answer, nothing happens and the agent looks again.
+
+---
+
+### calendar
+
+The chat owner's own calendar, on a connected [device](devices.md) that shares it.
+Not for sub-agents.
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `calendars`, `events`, `read`, `create`, `update` or `delete`. |
+| `id`      | string | no       | Event, for `read`, `update` and `delete`. |
+| `calendar_id` | string | no   | For `create`, and to narrow down `events`. |
+| `title`, `location`, `notes` | string | no | On `update`, `location` and `notes` replace all that was there; empty removes it. |
+| `start`, `end` | string | no  | Time with offset, or a date for all-day events, where `end` is the last day. |
+| `all_day` | boolean | no      | Default false. |
+| `alert_minutes` | integer | no | Alert before the event. Only for `create`. |
+| `query`   | string | no       | For `events`: only those with this text. |
+
+Long notes are cut in lists, and `read` shows one event in full. The agent can only
+replace a location or notes it has read to the end, and the approval shows the old
+text too.
+
+Only events listed in the same chat can be changed. The approval shows title and
+time; if the event is a different one by then, nothing happens. Of a repeating
+event only the one occurrence changes. Events with other people in them can only be read.
+
+---
+
+### reminders
+
+The chat owner's own reminders, with the same rules as `calendar`.
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `lists`, `items`, `read`, `create` or `complete`. |
+| `id`      | string | no       | Reminder, for `read` and `complete`. |
+| `list_id` | string | no       | For `create`, and to narrow down `items`. |
+| `title`, `notes` | string | no | For `create`. |
+| `due`     | string | no       | For `create`: time with offset, or a date. |
+| `done`    | boolean | no      | For `items` (default false) and `complete` (default true). |
 
 ---
 

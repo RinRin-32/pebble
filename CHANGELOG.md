@@ -53,6 +53,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
   log. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
+- **Your calendar and reminders.** With a phone or Mac connected that shares
+  them, agents can look things up, add events and reminders, and change them.
+  You are asked before every change, with its title and time.
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
   Chromium, reads them, clicks and types. You are asked before every click and
   every bit of typing, naming the button and the page. The browser can reach
