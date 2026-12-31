@@ -81,7 +81,7 @@ def test_a_long_result_does_not_freeze_the_tab() -> None:
         f"""
         const slow = [];
         for (const piece of {json.dumps(pieces)}) {{
-          const text = piece.repeat(1e5).slice(0, 1e5) + " API_KEY=hunter22";
+          const text = piece.repeat(4e5).slice(0, 4e5) + " API_KEY=hunter22";
           const start = performance.now();
           const out = redactCredentials(text);
           const ms = Math.round(performance.now() - start);
