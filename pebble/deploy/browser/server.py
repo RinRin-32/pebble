@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, quote_plus
 
+from browser_logins import Logins, chromium, host_of
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route, WebSocketRoute
@@ -31,7 +32,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Coroutine
 
     from starlette.requests import Request
     from websockets.asyncio.client import ClientConnection
@@ -84,6 +85,10 @@ class Session:
     held_at: float = 0.0
     free: asyncio.Event = field(default_factory=asyncio.Event)
     typed: Typed = field(default_factory=lambda: Typed())
+    # The owner's saved logins, if this browser started with them.
+    logins: Logins | None = None
+    visited: set[str] = field(default_factory=set)  # hosts, while held
+    logging_in: bool = False  # the person typed something while they had it
 
 
 class Typed:
@@ -194,23 +199,88 @@ async def end_browser(name: str) -> None:
         pass  # gone
 
 
+def browser_pid(name: str) -> int:
+    try:
+        return int(state_file(name, "pid").read_text())
+    except ValueError as e:
+        raise OSError("no browser") from e
+
+
+async def load_logins(s: Session) -> None:
+    if s.logins is None:
+        return
+    pid = browser_pid(s.name)
+    cookies = s.logins.for_browser()
+    try:
+        await chromium(pid, "Storage.setCookies", cookies=cookies)
+    except OSError:
+        # One cookie it does not like refuses them all.
+        for cookie in cookies:
+            with contextlib.suppress(OSError):
+                await chromium(pid, "Storage.setCookies", cookies=[cookie])
+
+
+async def keep_logins(s: Session, used: set[str]) -> None:
+    """Save the browser's cookies for the listed sites, and for *used* hosts."""
+    if s.logins is None:
+        return
+    with contextlib.suppress(OSError, ValueError, WebSocketException, TimeoutError):
+        async with asyncio.timeout(10):
+            found = await chromium(browser_pid(s.name), "Storage.getCookies")
+        s.logins.update(found.get("cookies") or [], used)
+
+
 async def close(session: Session) -> None:
+    if sessions.get(session.name) is not session:
+        return
+    await keep_logins(session, set())
     sessions.pop(session.name, None)
     await end_browser(session.name)
 
 
-async def acquire(name: str) -> Session:
+async def acquire(name: str, logins: Logins | None = None) -> Session:
     async with _slots:
         if name in sessions:
             return sessions[name]
-        while len(sessions) >= MAX_SESSIONS:
-            idle = [s for s in sessions.values() if not s.held and not s.lock.locked()]
+        profile = logins.profile if logins else None
+        # Two browsers with the same logins would overwrite each other's.
+        same = [s for s in sessions.values() if s.logins and s.logins.profile == profile]
+        while same or len(sessions) >= MAX_SESSIONS:
+            idle = [s for s in same or sessions.values() if not s.held and not s.lock.locked()]
             oldest = min(idle, key=lambda s: s.used, default=None)
             if oldest is None or time.monotonic() - oldest.used < YIELD_SECONDS:
                 raise BrowserError("another chat is using the browser, try again in a minute", 409)
             await close(oldest)
-        sessions[name] = Session(name)
+            same = []
+        sessions[name] = Session(name, logins=logins)
         return sessions[name]
+
+
+def given_logins(body: dict[str, Any]) -> Logins | None:
+    """The owner's logins, if the node sent their key and they are switched on."""
+    sent = body.get("logins")
+    if not isinstance(sent, dict):
+        return None
+    try:
+        logins = Logins(str(sent.get("profile") or ""), str(sent.get("key") or ""))
+    except ValueError:
+        raise BrowserError("bad logins") from None
+    return logins if logins.on else None
+
+
+async def part_with_other_logins(name: str, logins: Logins | None, action: str) -> None:
+    """End a browser whose logins do not belong to whoever is asking now.
+
+    A node sends no logins when somebody else writes in the chat.
+    """
+    s = sessions.get(name)
+    if s is None or s.held:
+        return
+    wanted = logins.profile if logins else None
+    has = s.logins.profile if s.logins else None
+    if has != wanted and (has or action == "open"):
+        async with s.lock:
+            await close(s)
 
 
 async def look(s: Session) -> dict[str, Any]:
@@ -284,12 +354,15 @@ async def handle(request: Request) -> JSONResponse:
             body = None
         if not isinstance(body, dict):
             raise BrowserError("bad request")
+        logins = given_logins(body)
+        waiting = sessions.get(name)
+        if waiting is not None and waiting.held:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(waiting.free.wait(), HOLD_WAIT)
+        await part_with_other_logins(name, logins, action)
         if action != "open" and name not in sessions:
             raise BrowserError("no page is open, open one first", 409)
-        s = await acquire(name)
-        if s.held:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(s.free.wait(), HOLD_WAIT)
+        s = await acquire(name, logins)
         async with s.lock:
             if s.held:
                 raise BrowserError(IN_USE, 423)
@@ -310,6 +383,8 @@ async def dispatch(s: Session, action: str, body: dict[str, Any]) -> dict[str, A
             "url": s.typed.hide(s.url),
             "title": s.typed.hide(s.title),
             "refs": s.refs,
+            # Whether a saved login may count on this page.
+            "login": s.logins is not None and s.logins.covers(s.url),
         }
     if action == "close":
         await close(s)
@@ -319,12 +394,19 @@ async def dispatch(s: Session, action: str, body: dict[str, Any]) -> dict[str, A
         if not isinstance(url, str) or not re.match(r"https?://[^\s]+$", url):
             raise BrowserError("url must start with http:// or https://")
         try:
+            if s.logins and not s.url:
+                await run(s.name, "open", "about:blank")
+                await load_logins(s)
             await run(s.name, "open", url)
-        except BrowserError:
+        except (BrowserError, OSError) as e:
             if not s.url:
+                s.logins = None  # nothing to save
                 await close(s)
-            raise
+            if isinstance(e, BrowserError):
+                raise
+            raise BrowserError("the saved logins could not be loaded", 500) from None
         if unsandboxed():
+            s.logins = None
             await close(s)
             raise BrowserError("Chromium started without its sandbox, refusing to use it", 500)
     elif action == "back":
@@ -401,13 +483,14 @@ class Watcher:
                 elif kind == "take":
                     take(s)
                 elif kind == "release" and s.held:
-                    release(s)
+                    in_background(hand_back(s))
                 elif s.held and s.ready:
                     await self.use(s, message)
 
     async def use(self, s: Session, message: dict[str, Any]) -> None:
         s.held_at = time.monotonic()
         note_typing(s.typed, message)
+        s.logging_in = s.logging_in or message.get("type") == "text"
         stream = self.stream
         if stream is not None:
             with contextlib.suppress(WebSocketException):
@@ -436,7 +519,7 @@ class Watcher:
                 continue
             self.sent.pop("closed", None)
             self.url = ""
-            await self.tell("held", on=s.held, ready=s.ready)
+            await self.tell("held", **held_state(s))
             await self.tell_page()
             with contextlib.suppress(OSError, TimeoutError, WebSocketException):
                 await self.follow(stream_port(s), MAX_FPS_HELD if s.held else MAX_FPS)
@@ -465,6 +548,7 @@ class Watcher:
                         await stream.send(json.dumps({"type": "ack", "seq": message.get("seq")}))
                     elif kind == "url":
                         self.url = str(message.get("url") or "")
+                        note_visit(self.name, self.url)
                         await self.tell_page()
             finally:
                 self.stream = None
@@ -503,7 +587,24 @@ async def point_at(s: Session, ref: str) -> None:
         tell_viewers(s, "pointer", x=x + w / 2, y=y + h / 2)
 
 
-_taking: set[asyncio.Task[None]] = set()
+_background: set[asyncio.Task[None]] = set()
+
+
+def in_background(work: Coroutine[Any, Any, None]) -> None:
+    task = asyncio.create_task(work)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+def held_state(s: Session) -> dict[str, bool]:
+    # `private`: it shows the owner's own accounts, so only the owner may watch.
+    return {"on": s.held, "ready": s.ready, "private": s.logins is not None}
+
+
+def note_visit(name: str, url: str) -> None:
+    s = sessions.get(name)
+    if s is not None and s.held and (host := host_of(url)):
+        s.visited.add(host)
 
 
 def take(s: Session) -> None:
@@ -511,18 +612,28 @@ def take(s: Session) -> None:
     if s.held:
         return
     s.held, s.ready, s.held_at = True, False, time.monotonic()
+    s.visited, s.logging_in = set(), False
     s.free.clear()
-    tell_viewers(s, "held", on=True, ready=False)
+    tell_viewers(s, "held", **held_state(s))
 
     async def when_quiet() -> None:
         async with s.lock:
             if s.held:
                 s.ready = True
-                tell_viewers(s, "held", on=True, ready=True)
+                note_visit(s.name, s.url)
+                tell_viewers(s, "held", **held_state(s))
 
-    task = asyncio.create_task(when_quiet())
-    _taking.add(task)
-    task.add_done_callback(_taking.discard)
+    in_background(when_quiet())
+
+
+async def hand_back(s: Session) -> None:
+    s.ready = False
+    if s.logins and s.logging_in:
+        s.logging_in = False
+        with contextlib.suppress(BrowserError):
+            note_visit(s.name, str((await run(s.name, "get", "url")).get("url", "")))
+        await keep_logins(s, s.visited)
+    release(s)
 
 
 def release(s: Session) -> None:
@@ -531,7 +642,7 @@ def release(s: Session) -> None:
     s.used = time.monotonic()
     s.refs = {}  # the agent has to look again before it can act
     s.free.set()
-    tell_viewers(s, "held", on=False, ready=False)
+    tell_viewers(s, "held", **held_state(s))
 
 
 _MOUSE = {
@@ -649,7 +760,7 @@ async def reap() -> None:
         for s in list(sessions.values()):
             if s.held:
                 if time.monotonic() - s.held_at > HOLD_SECONDS:
-                    release(s)
+                    await hand_back(s)
             elif not s.lock.locked() and time.monotonic() - s.used > IDLE_SECONDS:
                 await close(s)
 
@@ -661,6 +772,38 @@ async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         yield
     finally:
         task.cancel()
+        for s in list(sessions.values()):
+            await close(s)
+
+
+async def logins_api(request: Request) -> JSONResponse:
+    """POST /logins/{action}: a user's saved logins.  ``status``, ``on``, ``off``, ``forget``."""
+    action = request.path_params["action"]
+    try:
+        body = await request.json()
+        logins = Logins(str(body.get("profile") or ""), str(body.get("key") or ""))
+    except (ValueError, AttributeError):
+        return JSONResponse({"error": "bad request"}, status_code=400)
+    if action in ("off", "forget"):
+        # An open browser still has them, and would save them again.
+        for s in [s for s in sessions.values() if s.logins and s.logins.profile == logins.profile]:
+            s.logins = None
+            await close(s)
+            s.held = False
+            s.free.set()
+    try:
+        if action == "on" and not logins.on:
+            logins.save()
+        elif action == "off":
+            logins.delete()
+        elif action == "forget":
+            logins.forget(str(body.get("site") or ""))
+        elif action not in ("status", "on"):
+            return JSONResponse({"error": "unknown action"}, status_code=404)
+    except OSError:
+        return JSONResponse({"error": "there is no place to keep logins"}, status_code=503)
+    sites = [{"site": k, "saved": v} for k, v in sorted(logins.sites.items())]
+    return JSONResponse({"on": logins.on, "sites": sites})
 
 
 async def health(_request: Request) -> JSONResponse:
@@ -670,6 +813,7 @@ async def health(_request: Request) -> JSONResponse:
 app = Starlette(
     routes=[
         Route("/health", health),
+        Route("/logins/{action}", logins_api, methods=["POST"]),
         Route("/v1/{session}/{action}", handle, methods=["POST"]),
         WebSocketRoute("/v1/{session}/watch", watch),
     ],
