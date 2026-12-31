@@ -5001,6 +5001,22 @@ def create_app(
             methods=["GET", "POST"],
         )
     )
+    # Ask / Auto / Full access, the choice at the message box.
+    from pebble.core import approval_mode
+
+    def _never_asks(request: Request, ws_id: str) -> bool:
+        ws = request.app.state.workstreams.get(ws_id)
+        return bool(ws is not None and getattr(ws.ui, "auto_approve", False))
+
+    v1_routes.append(
+        Route(
+            "/api/workstreams/{ws_id}/approval-mode",
+            approval_mode.make_http_handler(
+                surface="node", ws_access=_full_access_ws_access, never_asks=_never_asks
+            ),
+            methods=["GET", "POST"],
+        )
+    )
 
     app = Starlette(
         routes=[

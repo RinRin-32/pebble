@@ -2993,6 +2993,16 @@ def make_create_handler(
                     exc_info=True,
                 )
 
+        # Before the first message can start a turn, after the session exists.
+        from pebble.core.approval_mode import apply_default
+
+        await asyncio.to_thread(
+            apply_default,
+            getattr(request.app.state, "auth_storage", None),
+            getattr(getattr(request, "state", None), "auth_result", None),
+            ws.id,
+        )
+
         # --- Per-kind post-install ---------------------------------------
         extra_response: dict[str, Any] = {}
         if cfg.create_post_install is not None:
