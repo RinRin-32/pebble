@@ -734,3 +734,25 @@ def test_no_console_means_no_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     assert client.list() == []
     with pytest.raises(DeviceError, match="no console"):
         client.request("x", "observe", {})
+
+
+@pytest.mark.parametrize(
+    ("error", "undone"),
+    [
+        (httpx.ReadTimeout("x"), False),
+        (httpx.ReadError("x"), False),
+        (httpx.ConnectError("x"), True),
+    ],
+)
+def test_a_lost_answer_does_not_mean_nothing_was_done(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, undone: bool
+) -> None:
+    def post(*a: Any, **k: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(node, "_console_url", lambda: "http://console")
+    monkeypatch.setattr(node, "_headers", dict)
+    monkeypatch.setattr(node.httpx, "post", post)
+    with pytest.raises(DeviceError) as e:
+        DeviceClient("ws-ann", "ann").request("x", "click", {})
+    assert e.value.undone is undone

@@ -575,3 +575,10 @@ def test_the_app_list_does_not_say_how_an_app_is_set(session: Any) -> None:
     # An older app still sends more.
     session._device_client.answer = {"apps": [{**app, "running": True, "access": "allowed"}]}
     assert _run(session, action="list_apps") == text
+
+
+def test_a_failed_click_stays_unclear(session: Any) -> None:
+    """Unlike a calendar app, the Mac says "failed" also after it did something."""
+    _look(session)
+    session._device_client.answer = DeviceError("failed")
+    assert "may or may not" in _run(session, action="click", ref="e2")

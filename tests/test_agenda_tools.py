@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -91,7 +94,9 @@ def _prepare(s: Any, tool: str, **args: Any) -> dict[str, Any]:
 def _run(s: Any, tool: str, **args: Any) -> str:
     item = _prepare(s, tool, **args)
     assert "execute" in item, item.get("error")
-    return s._exec_agenda(item)[1]  # type: ignore[no-any-return]
+    text: str = s._exec_agenda(item)[1]
+    s._agenda_seen.delivered("c", text)  # as the conversation does it
+    return text
 
 
 def test_offered_by_what_the_device_shares(session: Any) -> None:
@@ -150,7 +155,7 @@ NEW = {
             {"action": "update", "id": "ev-1", "start": "2027-02-01T09:00:00+09:00", "notes": ""},
             {
                 "id": "ev-1",
-                "expect": {"title": "Dentist", "start": EVENT["start"]},
+                "expect": {"title": "Dentist", "start": EVENT["start"], "notes": ""},
                 "start": "2027-02-01T09:00:00+09:00",
                 "notes": "",
             },
@@ -368,7 +373,7 @@ def test_old_text_nobody_can_check_is_left_alone(session: Any) -> None:
 def test_an_answer_cut_for_the_model_counts_as_seen_in_part(
     session: Any, monkeypatch: pytest.MonkeyPatch, read: bool
 ) -> None:
-    monkeypatch.setattr(session, "_remaining_token_budget", lambda: 20)
+    monkeypatch.setattr(session, "tool_truncation", 80)
     _show(session, notes="short, but the list was cut")
     if read:
         _run(session, "calendar", action="read", id="ev-1")
@@ -492,3 +497,93 @@ def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args:
 def test_unclear_is_said_only_where_it_is(session: Any, error: DeviceError, unclear: bool) -> None:
     session._device_client.answers["calendar_create"] = error
     assert ("may or may not" in _run(session, "calendar", **NEW)) is unclear
+
+
+# -- what counts as read -------------------------------------------------------
+
+
+def _shown_by(s: Any, monkeypatch: pytest.MonkeyPatch, final: Any) -> None:
+    """The phone lists an event, and the conversation passes *final* of it on."""
+    from pebble.core.providers._protocol import StreamChunk, ToolCallDelta
+
+    s._device_client.answers["calendar_events"] = {"events": [{**EVENT, "notes": "key sk-1"}]}
+    look = _prepare(s, "calendar", action="events", **RANGE)
+    calls = iter(
+        [
+            [
+                StreamChunk(tool_call_deltas=[ToolCallDelta(index=0, id="c", name="calendar")]),
+                StreamChunk(finish_reason="tool_calls"),
+            ],
+            [StreamChunk(content_delta="done", finish_reason="stop")],
+        ]
+    )
+    monkeypatch.setattr(s, "_create_stream_with_retry", lambda msgs: iter(next(calls)))
+    monkeypatch.setattr(s, "_execute_tools", lambda calls: ([s._exec_agenda(look)], ""))
+    guard = SimpleNamespace(output_guard=True, output_guard_llm=False)
+    monkeypatch.setattr(type(s), "_judge_cfg", property(lambda self: guard))
+    monkeypatch.setattr(s, "_evaluate_output", lambda _id, text, *a, **k: (final(text), None))
+    monkeypatch.setattr(s, "ui", MagicMock())
+    s.send("look")
+    assert [t for t in s.messages if t.role == "tool"]
+
+
+@pytest.mark.parametrize("redacted", [False, True])
+def test_only_what_the_model_got_counts_as_read(
+    session: Any, storage: Any, monkeypatch: pytest.MonkeyPatch, redacted: bool
+) -> None:
+    _shown_by(
+        session, monkeypatch, lambda t: t.replace("sk-1", "[REDACTED:key]") if redacted else t
+    )
+    item = _update(session, notes="new")
+    assert ("action=read" in item.get("error", "")) is redacted
+
+
+def test_what_was_read_counts_for_five_minutes(
+    session: Any, storage: Any, monkeypatch: Any
+) -> None:
+    _show(session, notes="old")
+    now = time.monotonic()
+    item = _update(session, notes="new")
+    other = _update(session, title="x")
+    storage.add_device_grant("ws-1", "c", item["grant"], "ann")
+    monkeypatch.setattr(agenda.time, "monotonic", lambda: now + 290)
+    assert "execute" in _update(session, notes="new")
+    monkeypatch.setattr(agenda.time, "monotonic", lambda: now + 310)
+    assert "last 5 minutes" in _update(session, notes="new")["error"]
+    # Also when the card was answered late: the owner approved replacing old text.
+    sent = len(session._device_client.sent)
+    assert "Nothing was done" in session._exec_agenda(item)[1]
+    assert len(session._device_client.sent) == sent
+    assert storage.take_device_grant("ws-1", "c", item["grant"], 9e9) == ""
+    assert "Done" in session._exec_agenda(other)[1]
+
+
+def test_an_entry_that_came_again_is_not_read_by_the_old_text(session: Any) -> None:
+    _show(session, notes="old")
+    seen = session._agenda_seen
+    seen.sent("x", "text", "event", [seen.get("event", "ev-1")[1]])
+    seen.add("event", "phone", {**EVENT, "notes": "newer"})
+    seen.delivered("x", "text")
+    assert "execute" not in _update(session, notes="new")
+
+
+def test_the_phone_compares_the_text_that_is_replaced(session: Any) -> None:
+    _show(session, notes="old\n notes ", location="Kobe")
+    params = _update(session, notes="new")["params"]
+    assert params["expect"]["notes"] == "old\n notes " and "location" not in params["expect"]
+    params = _update(session, notes="", location="x")["params"]
+    assert params["expect"]["location"] == "Kobe"
+
+
+def test_events_with_others_are_refused_without_asking(session: Any) -> None:
+    _show(session, others=True)
+    for args in ({"action": "update", "title": "x"}, {"action": "delete"}):
+        assert "other people" in _prepare(session, "calendar", id="ev-1", **args)["error"]
+    _show(session, others=False)
+    assert "execute" in _update(session, title="x")
+
+
+def test_reading_again_needs_the_owner(session: Any) -> None:
+    item = _prepare(session, "calendar", action="read", id="ev-1")
+    session.person_writing = ""
+    assert "only the owner" in session._exec_agenda(item)[1]
