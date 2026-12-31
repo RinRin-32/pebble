@@ -110,7 +110,9 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         # Like the real one, it begins with what it last knew.
         old = _tabs("https://old.example/")
         await sock.send(json.dumps({**old, "timestamp": time.time() * 1000 - 5000}))
-        while not seen["asked"]:
+        for _ in range(500):
+            if seen["asked"]:
+                break
             await asyncio.sleep(0.01)
         for message in seen.get("events", []):
             await sock.send(json.dumps({**message, "timestamp": time.time() * 1000 + 1}))
@@ -140,7 +142,8 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
     fake = _Fake()
 
     async def run(session: str, *args: str) -> dict[str, Any]:
-        if args == ("get", "url") and seen["connections"]:
+        # Not `connections`: the question can come before the stream's side has begun.
+        if args == ("get", "url") and server.Watcher.all:
             seen["asked"] += 1
         if args[:2] == ("get", "box"):
             return {"x": 100, "y": 50, "width": 40, "height": 20}
@@ -261,7 +264,7 @@ def test_no_address_without_an_answer(box: Any, monkeypatch: pytest.MonkeyPatch)
     with box.client.websocket_connect("/v1/one/watch") as sock:
         assert sock.receive_json() == FREE
         assert sock.receive_json()["url"] == "https://a.example/"
-    assert box.seen["connections"] == 3  # it tried again
+    assert box.seen["asked"] == 3  # it tried again
 
 
 def test_a_newer_look_wins_over_the_stream(box: Any) -> None:
