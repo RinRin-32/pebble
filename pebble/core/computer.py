@@ -15,6 +15,33 @@ ACTIONS = ("list_apps", "observe", "scroll", "end", *ACT_ACTIONS)
 
 _MAX_ELEMENTS = 400
 
+NO_PICTURE = "[picture of the owner's Mac, which only they can see]"
+
+
+def hide_pictures(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """*messages* with a short text for each picture of the owner's Mac.
+
+    A result whose call is not among them counts as one of the Mac.
+    """
+    tools: dict[Any, str] = {}  # some models use an id again, so in order
+    out = []
+    for msg in messages:
+        for call in msg.get("tool_calls") or ():
+            tools[call.get("id")] = (call.get("function") or {}).get("name", "")
+        content = msg.get("content")
+        if (
+            msg.get("role") == "tool"
+            and isinstance(content, list)
+            and tools.get(msg.get("tool_call_id"), "computer") == "computer"
+        ):
+            msg = {k: v for k, v in msg.items() if k != "_attachments_meta"}
+            msg["content"] = [
+                p if p.get("type") == "text" else {"type": "text", "text": NO_PICTURE}
+                for p in content
+            ]
+        out.append(msg)
+    return out
+
 
 def line(value: Any, limit: int = 80) -> str:
     """*value* as one line without control or direction-changing characters."""
