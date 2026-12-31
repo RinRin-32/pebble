@@ -520,6 +520,7 @@ class TestWhatTheJudgeSees:
             [{"type": "text", "text": "Do this"}, {"type": "audio", "attachment_id": "a"}],
             [{"type": "text", "text": "Do this"}, {"type": "image", "attachment_id": "a"}],
             "x" * 2_000_000,
+            "Do this\n[file, not copied]",  # a copied chat, loaded again
         ],
     )
     def test_it_is_not_asked_without_the_owners_newest_words(self, chat: Any, newest: Any) -> None:

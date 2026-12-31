@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A long command no longer holds up all chats of a node.** Some built-in judge rules took
+  seconds on a long line, in every approval mode: 50 chained downloads were enough. They
+  match the same commands as before, in a few milliseconds. The same goes for the list of
+  blocked commands.
+- In a copied chat, Auto asks you when your newest message had a file that was not copied.
 - **A new approval card no longer takes the keys from somebody who types.** A card that
   arrived while you typed into the browser you had taken over took the focus: the rest of
   a password went into its feedback field, and Enter approved it. The focus now stays in
@@ -69,6 +74,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
+  to close it. The page follows your finger. Wide code and tables, text fields and the live
+  view keep their own swipes. In Safari the outermost edge still goes back.
 - **Choose how each chat asks for approval.** At the message box: Ask, Auto, or
   Full access for those who may use it. In Auto, calls the judge finds harmless
   run by themselves and everything else asks you. You can switch at any time,

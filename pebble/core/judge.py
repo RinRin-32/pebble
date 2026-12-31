@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pebble.core import rule_search
 from pebble.core.backend_gate import backend_gate, client_base_url, hold
 from pebble.core.deadline import (
     DeadlineCancelledError,
@@ -27,7 +28,7 @@ from pebble.core.deadline import (
 )
 from pebble.core.log import get_logger
 from pebble.core.model_turn import model_turn, resolve_capabilities, resolve_lane
-from pebble.core.trajectory import Turn
+from pebble.core.trajectory import FILE_NOT_COPIED, Turn
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -692,7 +693,7 @@ def _match_rule(
 
     # If the rule has arg_patterns, at least one must match.
     if rule.arg_patterns:
-        return any(re.search(pat, arg_text) for pat in rule.arg_patterns)
+        return any(rule_search.found(pat, arg_text) for pat in rule.arg_patterns)
 
     # No arg_patterns means the tool pattern alone is sufficient.
     return True
@@ -1790,6 +1791,8 @@ class IntentJudge:
         for msg in reversed(messages):
             if msg.get("_by_owner"):
                 content = msg.get("content") or ""
+                if FILE_NOT_COPIED in content and not asked:
+                    return None  # a copied chat, where a recording was
                 if isinstance(content, list):
                     hidden = any(p.get("type") != "text" for p in content if isinstance(p, dict))
                     if hidden and not asked:
