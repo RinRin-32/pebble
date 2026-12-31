@@ -17,9 +17,12 @@ device out until you press *Allow again* or the console restarts.
 ## Who can use a device
 
 - A device belongs to the user logged in on it.
-- Only chats that user owns can reach it, and only while the owner is writing.
-  In a shared chat the tool is gone when somebody else writes, and only the
-  owner can approve its calls. Others in the chat do see the results.
+- Only chats that user owns can reach it, and only in a turn the owner wrote
+  themselves. The tool is gone when somebody else in a shared chat writes, and
+  when a watch, a schedule or a coordinator session starts the turn. Also in the
+  terminal: only the web and the apps can use devices.
+- Only the owner can approve its calls; others can deny them, and do see the
+  results.
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 
@@ -31,6 +34,21 @@ login cookie. Messages are described in
 A node asks the console with its service credentials and names the chat; the
 console looks up the owner itself. The socket carries requests and results only:
 nothing a device sends there can answer an approval.
+
+Everything but looking, scrolling and listing apps also needs a grant. Approving in the chat leaves
+one in the database, for exactly that step in that chat, good for one use within
+10 minutes. The console uses it up before it passes the step on, and writes a row
+to the audit log (`device.act`, or `device.refused` without a grant). Typed text
+is not in the log.
+
+What this does not cover: nodes and console trust each other. Somebody who
+controls a node, or has the database password and the JWT secret, can make a
+grant and use the devices that are connected. The grant stops somebody who has
+only the secret. The rules of the app on the device hold in every case.
+
+A request has a time limit that includes waiting for its turn. When it runs out
+or the chat is stopped, a request that is still waiting is never sent, and one
+that was sent is cancelled on the device.
 
 - Connections with an `Origin` header are refused, so no web page can pose as a
   device.

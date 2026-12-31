@@ -717,11 +717,13 @@ class Pane {
       calls.appendChild(buildToolDiv(item, indexLabel(idx, items.length)));
     });
     const names = alwaysApproveNames(items);
+    const approveBlocked = approveBlockedFor(items);
     const decide = (approved, always) => () =>
       this.resolveApproval(approved, always, "", false, id);
     card.append(
       calls,
       buildConvActions({
+        approveBlocked,
         alwaysLabel: names.length ? "Always approve " + names.join(", ") : "",
         onApprove: decide(true, false),
         onDeny: decide(false, false),
@@ -3696,6 +3698,7 @@ class Pane {
           ? "Always approve " + alwaysNames.join(", ")
           : "",
         glowRec,
+        approveBlocked: approveBlockedFor(items),
         withFeedback: true,
         onApprove: () =>
           this.resolveApproval(
@@ -3757,15 +3760,21 @@ class Pane {
     if (!id) return;
     const entry = this.approvalCycles.get(id);
     if (!entry) return; // already resolved (peer tab / server race) — idempotent
+    // Keys and the voice card end up here too, not only the disabled button.
+    if (approved && !skipPost && approveBlockedFor(entry.items)) return;
     this.approvalCycles.delete(id);
 
     // Capture pin before the status badge reflows the block — see
     // announceToolBlock.
     const stick = this.isNearBottom();
 
+    const removed = [];
     entry.blockEls.forEach((el) => {
       const actions = el.querySelector(".conv-actions");
-      if (actions) actions.remove();
+      if (actions) {
+        actions.remove();
+        removed.push([el, actions]);
+      }
     });
     const statusHost = entry.blockEls[0];
     if (statusHost) {
@@ -3802,9 +3811,21 @@ class Pane {
           }),
         },
       ).then((res) => {
-        // Only the owner's own yes counts for their computer.
-        if (res.status === 403)
-          this.addErrorMessage("You cannot approve this.");
+        if (res.status !== 403) return;
+        // Not decided after all: ask again.
+        if (statusHost) {
+          const status = statusHost.querySelector(".conv-status");
+          if (status) status.remove();
+          statusHost.classList.remove(
+            "conv-batch--approved",
+            "conv-batch--denied",
+          );
+        }
+        removed.forEach(([el, actions]) => el.appendChild(actions));
+        this.approvalCycles.set(id, entry);
+        this._syncApprovalState();
+        this._proc.refresh();
+        this.addErrorMessage("You cannot approve this.");
       }).catch((err) => {
         this.addErrorMessage("Connection error: " + err.message);
       });
@@ -3868,6 +3889,7 @@ class Pane {
         const actions = buildConvActions({
           kbd: { approve: "y", deny: "n" },
           glowRec: verdict && verdict.recommendation,
+          approveBlocked: approveBlockedFor(items),
           withFeedback: true,
           onApprove: () =>
             this.resolveApproval(
@@ -4821,6 +4843,22 @@ function _convApprovalHead(kickerText, items) {
     items.length >= 2 ? first + " + " + (items.length - 1) + " more" : first;
   head.appendChild(summary);
   return head;
+}
+
+// Why this viewer cannot approve, or "".  Some steps reach into one person's own
+// computer: anybody in the chat may deny them, only that person may approve.
+// The server checks it as well.
+function approveBlockedFor(items) {
+  let me = null;
+  try {
+    me = sessionStorage.getItem("ts.user_id");
+  } catch (_e) {
+    return "";
+  }
+  const blocked = (items || []).some(
+    (it) => it.needs_approval && it.approver && me && it.approver !== me,
+  );
+  return blocked ? "Only the owner of this chat can approve this" : "";
 }
 
 // The tools "Approve all" would stop asking about.  A click on the owner's own

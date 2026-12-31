@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -26,7 +27,7 @@ from pebble.core.auth import (
     AuthMiddleware,
     create_jwt,
 )
-from pebble.core.devices import DeviceClient, DeviceError
+from pebble.core.devices import DeviceClient, DeviceError, step_hash
 from tests._fake_device import HELLO, STATUS_OFF, VIEW, ok, refused
 from tests.conftest import serve_until_exit
 
@@ -46,6 +47,15 @@ class _Storage:
             "ws-bob": {"user_id": "bob"},
             "ws-nobody": {"user_id": None},
         }
+
+        self.grants: dict[tuple[str, str, str], str] = {}
+        self.audit: list[tuple[str, str, dict[str, Any]]] = []
+
+    def take_device_grant(self, ws_id: str, call_id: str, step: str, max_age: float) -> str:
+        return self.grants.pop((ws_id, call_id, step), "")
+
+    def record_audit_event(self, **row: Any) -> None:
+        self.audit.append((row["user_id"], row["action"], json.loads(row["detail"])))
 
     def get_user_permissions(self, user_id: str) -> set[str]:
         return self.permissions.get(user_id, set())
@@ -295,7 +305,7 @@ def test_a_request_reaches_the_owners_device(server: _Console) -> None:
     assert request["session"] == {"id": "ws-ann", "title": "Shopping"}
     assert request["action"] == "observe"
     assert request["params"] == {"app": "com.apple.Calculator", "screenshot": True}
-    assert request["timeout_ms"] == 30000
+    assert 29000 < request["timeout_ms"] <= 30000
 
 
 @pytest.mark.parametrize(
@@ -413,6 +423,205 @@ def test_the_socket_takes_nothing_but_results(server: _Console) -> None:
         mac.sock.send(json.dumps(message))
     assert _observe() == VIEW
     assert all(m["type"] == "request" for m in mac.seen) and len(mac.seen) == 1
+
+
+def _internal(server: _Console, **body: Any) -> httpx.Response:
+    """What a node, or anybody else with the service secret, can send."""
+    body = {"op": "request", "ws_id": "ws-ann", "user_id": "ann", **body}
+    return httpx.post(
+        server.url + "/v1/api/_internal/devices", json=body, headers=node._headers(), timeout=10
+    )
+
+
+# -- only what was approved ----------------------------------------------------
+
+CLICK = {"capture_id": "cap-1", "ref": "e2"}
+
+
+def _click(call_id: str = "c1", **params: Any) -> Any:
+    client = DeviceClient("ws-ann", "ann")
+    return client.request(_device_id(), "click", {**CLICK, **params}, call_id=call_id)
+
+
+def _grant(server: _Console, approver: str = "ann", action: str = "click") -> None:
+    server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), action, CLICK))] = approver
+
+
+def test_an_approved_step_runs_once_and_is_written_down(server: _Console) -> None:
+    mac = _Mac(server)
+    _grant(server)
+    _click()
+    assert len(mac.requests()) == 1
+    with pytest.raises(DeviceError, match="nobody approved"):
+        _click()
+    assert len(mac.requests()) == 1
+    assert [(who, what) for who, what, _ in server.storage.audit] == [
+        ("ann", "device.act"),
+        ("ann", "device.refused"),
+    ]
+    assert server.storage.audit[0][2] == {
+        "device": "My Mac",
+        "device_id": _device_id(),
+        "action": "click",
+        "call_id": "c1",
+    }
+
+
+@pytest.mark.parametrize(
+    "case", ["none", "other call", "other element", "bob", "type", "key", "brand_new"]
+)
+def test_a_step_nobody_approved_never_reaches_the_device(server: _Console, case: str) -> None:
+    mac = _Mac(server)
+    if case != "none":
+        _grant(server, approver="bob" if case == "bob" else "ann")
+    action = case if case in ("type", "key", "brand_new") else "click"
+    params = {**CLICK, "ref": "e3"} if case == "other element" else CLICK
+    call_id = "c2" if case == "other call" else "c1"
+    body = {"device_id": _device_id(), "action": action, "params": params, "call_id": call_id}
+    answer = _internal(server, **body, request_id="r1", timeout_ms=1000).json()
+    assert answer["error"]["code"] == "not_approved"
+    assert not mac.requests()
+
+
+# -- nothing happens later -----------------------------------------------------
+
+
+def _observe_quietly(timeout: float) -> None:
+    with contextlib.suppress(DeviceError):
+        _observe(timeout=timeout)
+
+
+def _busy_mac(server: _Console) -> tuple[_Mac, threading.Thread]:
+    """A Mac that takes its first request and does not answer it."""
+    mac = _Mac(server, lambda r: None)
+    first = threading.Thread(target=_observe_quietly, args=(2,))
+    first.start()
+    _until(lambda: len(mac.requests()) == 1)
+    return mac, first
+
+
+def test_waiting_for_a_turn_counts_against_the_time(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    began = time.monotonic()
+    with pytest.raises(DeviceError, match="nothing was done") as e:
+        _observe(timeout=0.3)
+    assert e.value.code == "busy" and time.monotonic() - began < 1.5
+    first.join(10)
+    time.sleep(0.2)
+    assert len(mac.requests()) == 1
+
+
+def test_a_device_gets_only_the_time_that_is_left(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    second = threading.Thread(target=_observe_quietly, args=(3,))
+    second.start()
+    time.sleep(0.5)
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    _until(lambda: len(mac.requests()) == 2)
+    assert mac.requests()[1]["timeout_ms"] < 2700
+    mac.sock.send(json.dumps(refused(mac.requests()[1], "failed")))
+    first.join(10)
+    second.join(10)
+
+
+def test_a_silent_device_is_given_up_and_told(server: _Console) -> None:
+    mac = _Mac(server, lambda r: None)
+    body = {"device_id": _device_id(), "action": "observe", "params": {}}
+    began = time.monotonic()
+    answer = _internal(server, **body, request_id="r1", timeout_ms=100).json()
+    assert answer["error"]["code"] == "timeout" and time.monotonic() - began < 6
+    _until(lambda: {"type": "cancel", "id": "r1"} in mac.seen)
+
+
+def test_a_stopped_request_in_the_queue_is_never_sent(server: _Console) -> None:
+    mac, first = _busy_mac(server)
+    cancelled = threading.Event()
+    threading.Timer(0.2, cancelled.set).start()
+    with pytest.raises(DeviceError) as e:
+        _observe(cancelled=cancelled)
+    assert e.value.code == "cancelled"
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    first.join(10)
+    time.sleep(0.2)
+    assert len(mac.requests()) == 1
+
+
+def test_a_cancel_that_overtakes_its_request_still_counts(server: _Console) -> None:
+    mac = _Mac(server)
+    assert _internal(server, op="cancel", request_id="r1").json() == {"ok": True}
+    body = {"device_id": _device_id(), "action": "observe", "params": {}, "timeout_ms": 1000}
+    assert _internal(server, **body, request_id="r1").json()["error"]["code"] == "cancelled"
+    assert _internal(server, **body, request_id="r2").json()["ok"] is True
+    assert len(mac.requests()) == 1
+
+
+def test_a_node_that_gets_no_answer_calls_it_off(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[tuple[str, Any]] = []
+
+    def post(self: Any, op: str, timeout: float, **body: Any) -> dict[str, Any]:
+        sent.append((op, body.get("request_id")))
+        if op == "request":
+            raise DeviceError("disconnected", "ReadTimeout")
+        return {}
+
+    monkeypatch.setattr(DeviceClient, "_post", post)
+    with pytest.raises(DeviceError):
+        _observe()
+    assert [op for op, _ in sent] == ["request", "cancel"] and sent[0][1] == sent[1][1]
+
+
+def test_only_so_many_requests_wait(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(console, "MAX_WAITING", 1)
+    mac, first = _busy_mac(server)
+    with pytest.raises(DeviceError, match="too many requests") as e:
+        _observe()
+    assert e.value.code == "busy"
+    mac.sock.send(json.dumps(ok(mac.requests()[0], {})))
+    first.join(10)
+
+
+@pytest.mark.parametrize("timeout_ms", [0, -1, 180_001, "5", None, 1.5])
+def test_the_time_a_node_may_ask_for_is_bounded(server: _Console, timeout_ms: Any) -> None:
+    mac = _Mac(server)
+    body = {"device_id": _device_id(), "action": "observe", "params": {}, "request_id": "r"}
+    assert _internal(server, **body, timeout_ms=timeout_ms).status_code == 400
+    assert not mac.requests()
+
+
+def test_the_real_console_has_the_routes(storage: Any) -> None:
+    from unittest.mock import MagicMock
+
+    from starlette.testclient import TestClient
+
+    from pebble.console.server import create_app
+
+    app = create_app(collector=MagicMock(), jwt_secret=_SECRET)
+    app.state.auth_storage = storage
+    storage.register_workstream("ws-ann", user_id="ann")
+
+    def ask(user: str, scopes: str) -> Any:
+        token = {"Authorization": f"Bearer {_token(user, scopes)}"}
+        body = {"op": "list", "ws_id": "ws-ann", "user_id": "ann"}
+        return client.post("/v1/api/_internal/devices", json=body, headers=token)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    assert ask("system", "service").json() == {"ok": True, "devices": []}
+    assert ask("ann", "read write approve").status_code == 403
+    assert client.post("/v1/api/_internal/devices", json={}).status_code == 401
+    mine = {"Authorization": f"Bearer {_token()}"}
+    assert client.get("/v1/api/devices", headers=mine).json() == {"devices": []}
+
+
+def test_a_grant_is_good_once_and_not_for_long(storage: Any) -> None:
+    storage.add_device_grant("ws", "c", "step", "ann")
+    storage.add_device_grant("ws", "c", "step", "ann")  # approved again
+    assert storage.take_device_grant("ws", "c", "other", 60) == ""
+    assert storage.take_device_grant("ws", "c", "step", 60) == "ann"
+    assert storage.take_device_grant("ws", "c", "step", 60) == ""
+    storage.add_device_grant("ws", "c", "step", "ann")
+    assert storage.take_device_grant("ws", "c", "step", -1) == ""
 
 
 def test_no_console_means_no_devices(monkeypatch: pytest.MonkeyPatch) -> None:

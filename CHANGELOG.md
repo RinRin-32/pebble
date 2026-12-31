@@ -29,7 +29,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool looks at one app's window, clicks and types. You are asked
   before every click and keystroke, whatever is set to approve by itself, and
-  only you can say yes. The new Devices tab lists your devices and disconnects
+  only you can say yes, in a turn you wrote yourself. Every step is in the audit
+  log. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
   Chromium, reads them, clicks and types. You are asked before every click and

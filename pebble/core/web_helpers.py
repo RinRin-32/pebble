@@ -373,6 +373,20 @@ def auth_user_id(request: Request) -> str:
     return str(getattr(auth, "user_id", "") or "")
 
 
+def person_id(request: Request) -> str:
+    """The user's id when they are at it themselves, else ``""``.
+
+    A coordinator session and pebble's own services act under a user's id too.
+    What only that person may do has to tell them apart.
+    """
+    auth = getattr(getattr(request, "state", None), "auth_result", None)
+    if getattr(auth, "token_source", "") == "coordinator":
+        return ""
+    if "service" in (getattr(auth, "scopes", None) or ()):
+        return ""
+    return auth_user_id(request)
+
+
 def resolve_workstream_owner(
     request: Request,
     ws_id: str,

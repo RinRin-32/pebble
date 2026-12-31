@@ -395,7 +395,8 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 | `find`    | string | no       | For `observe`: list only elements containing this text. |
 
 Every action returns the window as it is afterwards, with a screenshot if the
-model can see. The approval names the Mac, app, window, element and text. If the
+model can see. The approval names the Mac, app, window and element, and shows the
+text line by line as it will be typed, at most 50 lines. If the
 window changed by the time you answer, nothing happens and the agent looks again.
 
 ---

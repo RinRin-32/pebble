@@ -10,11 +10,11 @@ import base64
 import binascii
 from typing import Any
 
-LOOK_ACTIONS = ("list_apps", "observe", "scroll", "end")
+from pebble.core.devices import LOOK_ACTIONS
+
 ACT_ACTIONS = ("click", "type", "key")
 ACTIONS = LOOK_ACTIONS + ACT_ACTIONS
 
-MAX_TEXT = 5_000
 _MAX_ELEMENTS = 400
 
 

@@ -7,16 +7,17 @@ import json
 import threading
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from pebble.core import computer
 from pebble.core import session as session_mod
-from pebble.core.devices import DeviceError
+from pebble.core.devices import DeviceError, step_hash
 from pebble.core.session_routes import SessionEndpointConfig, make_approve_handler
 from pebble.core.tools import TASK_AGENT_TOOLS
 from pebble.core.trajectory import EffectStatus
+from pebble.core.web_helpers import person_id
 from tests._fake_device import HELLO, JPEG, VIEW
 from tests._session_helpers import NullUI, make_session
 from tests.conftest import resolve_when_pending
@@ -48,6 +49,7 @@ class _Devices:
 def session(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(session_mod, "DeviceClient", _Devices)
     s = make_session(user_id="ann", ws_id="ws-1")
+    s.person_writing = "ann"
     caps = SimpleNamespace(supports_vision=True)
     monkeypatch.setattr(s, "_get_capabilities", lambda *a, **k: caps)
     return s
@@ -67,18 +69,41 @@ def _names(s: Any) -> set[str]:
     return {t["function"]["name"] for t in s._get_active_tools()}
 
 
-def test_offered_to_the_owner_only(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_offered_only_while_the_owner_writes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(session_mod, "DeviceClient", _Devices)
     s = make_session(user_id="ann", ws_id="ws-1")
+    assert "computer" not in _names(s)  # nobody has written yet, e.g. after a restart
+    s.person_writing = "ann"
     assert "computer" in _names(s)
     s.bind_acting_user("bob")
+    s.person_writing = "bob"
     assert "computer" not in _names(s)
     assert "only the owner" in s._prepare_computer("c", {"action": "list_apps"})["error"]
     s.bind_acting_user("ann")
-    assert "computer" in _names(s)
-    assert "computer" not in _names(make_session(ws_id="ws-1"))
+    assert "computer" not in _names(s)  # ann's id, but not said to be ann herself
+    s.person_writing = "ann"
     monkeypatch.setattr(_Devices, "offers", lambda self, capability: False)
     assert "computer" not in _names(s)
+
+
+def test_a_watch_going_off_is_not_the_owner(session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    during: list[str] = []
+    monkeypatch.setattr(session, "send", lambda *a, **k: during.append(session.person_writing))
+    session._nudge_queue.enqueue("watch_triggered", "it changed", "any")
+    session.deliver_wake_nudge_from_queue()
+    assert during == [""] and session._devices() is None
+
+
+def _auth(user: str, source: str = "console-proxy", *scopes: str) -> Any:
+    auth = SimpleNamespace(user_id=user, token_source=source, scopes=frozenset(scopes))
+    return SimpleNamespace(state=SimpleNamespace(auth_result=auth))
+
+
+def test_who_is_a_person() -> None:
+    assert person_id(_auth("ann", "console-proxy", "read", "write", "approve")) == "ann"
+    assert person_id(_auth("ann", "coordinator", "write")) == ""
+    assert person_id(_auth("ann", "console", "write", "service")) == ""
+    assert person_id(SimpleNamespace(state=SimpleNamespace())) == ""  # type: ignore[arg-type]
 
 
 def test_not_for_sub_agents() -> None:
@@ -110,8 +135,8 @@ def test_looking_asks_once(session: Any) -> None:
         ({"action": "click", "x": 20, "y": 310}, 'at 20,310 on button "7" (e2)'),
         ({"action": "click", "x": 450, "y": 100}, "something without a label"),
         ({"action": "click", "ref": "e2", "count": 2, "button": "right"}, "right-click"),
-        ({"action": "type", "text": "hi\nthere"}, "hi\u23ce\n    there"),
-        ({"action": "type", "text": "a\u202eb", "ref": "e3"}, "a<U+202E>b"),
+        ({"action": "type", "text": "hi\nthere"}, "\u2502 hi\n    \u2502 there"),
+        ({"action": "type", "text": "a\u202eb", "ref": "e3"}, "\u2502 a\\u202eb"),
         ({"action": "key", "keys": "cmd+n"}, "press cmd+n"),
     ],
 )
@@ -123,7 +148,11 @@ def test_acting_asks_the_owner_and_says_on_what(
     assert item["needs_approval"] and item["human_only"] and item["every_time"]
     assert item["approver"] == "ann" and item["approval_label"] == "computer_act"
     assert shown in item["preview"]
-    assert 'com.apple.Calculator, window "Calculator", on My Mac' in item["preview"]
+    place = item["preview"].split("\n")[0]
+    assert 'com.apple.Calculator, window "Calculator", on My Mac' in place
+    assert item["exact"] and item["grant"] == step_hash(
+        HELLO["device_id"], args["action"], item["params"]
+    )
     assert item["params"]["capture_id"] == "cap-1" and item["params"]["screenshot"] is True
 
 
@@ -148,6 +177,7 @@ def test_labels_cannot_forge_the_approval(session: Any) -> None:
         {"action": "click", "ref": "e2", "button": "middle"},
         {"action": "type"},
         {"action": "type", "text": "x" * 6000},
+        {"action": "type", "text": "x\n" * 50},
         {"action": "key"},
         {"action": "scroll", "direction": "sideways"},
     ],
@@ -220,11 +250,12 @@ def _act_item() -> dict[str, Any]:
         "human_only": True,
         "every_time": True,
         "approver": "ann",
+        "grant": "the-step",
     }
 
 
 @pytest.mark.parametrize("shortcut", ["always", "blanket", "policy", "full access"])
-def test_nothing_set_up_before_answers_for_a_click(shortcut: str) -> None:
+def test_nothing_set_up_before_answers_for_a_click(shortcut: str, storage: Any) -> None:
     ui = NullUI()
     ui.ws_id = "ws-1"
     ui.auto_approve = shortcut == "blanket"
@@ -247,12 +278,13 @@ def test_nothing_set_up_before_answers_for_a_click(shortcut: str) -> None:
         ("bob", True, 403, {}),
         ("bob", False, 200, {}),
         ("ann", True, 200, {}),
+        ("ann as coordinator", True, 403, {}),
         # Looking again asks nobody, so it must not hold up its neighbour.
         ("bob", True, 200, {"needs_approval": False, "every_time": False}),
     ],
 )
 def test_only_the_owner_can_say_yes(
-    user: str, approved: bool, status: int, item: dict[str, Any]
+    user: str, approved: bool, status: int, item: dict[str, Any], storage: Any
 ) -> None:
     ui = NullUI()
     ui.ws_id = "ws-1"
@@ -282,7 +314,7 @@ def test_only_the_owner_can_say_yes(
         body=lambda: asyncio.sleep(0, json.dumps(body).encode()),
         path_params={"ws_id": "ws-1"},
         headers={},
-        state=SimpleNamespace(auth_result=SimpleNamespace(user_id=user)),
+        state=_auth(user.split()[0], "coordinator" if "coordinator" in user else "jwt").state,
     )
     try:
         response = asyncio.run(make_approve_handler(cfg)(request))
@@ -292,3 +324,98 @@ def test_only_the_owner_can_say_yes(
         ui.resolve_all_approvals(False)
         gate.join(5)
     assert result[0][0] is (approved and status == 200)
+    left = storage.take_device_grant("ws-1", "c1", "the-step", 60)
+    assert left == (user if approved and status == 200 else "")
+
+
+@pytest.mark.parametrize("flags", [{}, {"human_only": False}, {"every_time": False}])
+def test_a_sure_judge_does_not_answer_for_a_click(flags: dict[str, Any], storage: Any) -> None:
+    """Two rules say so, each enough on its own."""
+    ui = NullUI()
+    ui.ws_id = "ws-1"
+    ui.smart_approvals_enabled = True
+    ui.smart_approval_threshold = 0.8
+    sure = {"tier": "llm", "recommendation": "approve", "confidence": 0.99}
+    judge = lambda needed, seconds: ui._llm_verdicts.update(c1=dict(sure))  # noqa: E731
+    ui._await_llm_verdicts = judge  # type: ignore[method-assign]
+    ui._full_access_armed = lambda: False  # type: ignore[method-assign]
+    act = {**_act_item(), "_heuristic_verdict": {"recommendation": "review"}, **flags}
+    plain = {**act, "human_only": False, "every_time": False}
+    for item, answer in ((act, False), (plain, True)):
+        resolver = resolve_when_pending(ui, False, "no")
+        resolver.start()
+        assert ui.approve_tools([item])[0] is answer
+        resolver.cancel()
+
+
+def test_full_access_armed_while_the_card_shows_does_not_answer_it(storage: Any) -> None:
+    ui = NullUI()
+    ui.ws_id = "ws-1"
+    ui._FULL_ACCESS_POLL_SECONDS = 0.01
+    armed = threading.Event()
+    ui._full_access_armed = armed.is_set  # type: ignore[method-assign]
+    result: list[Any] = []
+    gate = threading.Thread(target=lambda: result.append(ui.approve_tools([_act_item()])))
+    gate.start()
+    while ui.find_approval_cycle() is None:
+        pass
+    armed.set()
+    gate.join(0.3)
+    assert gate.is_alive() and not result
+    ui.resolve_all_approvals(False)
+    gate.join(5)
+    assert result[0][0] is False
+
+
+def test_scrolling_asks_but_can_be_allowed_for_good(session: Any) -> None:
+    _look(session)
+    item = session._prepare_computer("c", {"action": "scroll"})
+    assert item["needs_approval"] and item["approval_label"] == "computer"
+    assert not item.get("every_time") and not item.get("grant")
+
+
+def test_looking_again_is_about_the_same_device(
+    session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _look(session)
+    other = {**HELLO, "device_id": "second", "name": "Other Mac"}
+    monkeypatch.setattr(_Devices, "find", lambda self, capability: other)
+    assert session._prepare_computer("c", {"action": "observe", "app": APP})["needs_approval"]
+
+
+@pytest.mark.parametrize(
+    ("source", "scopes", "writer"),
+    [
+        ("console-proxy", ("write",), "ann"),
+        ("coordinator", ("write",), ""),
+        ("console", ("write", "service"), ""),  # a schedule
+    ],
+)
+def test_the_first_message_counts_only_from_the_owner(
+    source: str, scopes: tuple[str, ...], writer: str, storage: Any
+) -> None:
+    import queue
+
+    from pebble.core.workstream import Workstream
+    from pebble.server import WebUI, _interactive_create_post_install
+
+    WebUI._global_queue = queue.Queue()
+    s = make_session(user_id="ann", ws_id="ws-1")
+    seen: list[str] = []
+    done = threading.Event()
+
+    def send(*args: Any, **kwargs: Any) -> None:
+        seen.append(s.person_writing)
+        done.set()
+
+    s.send = send  # type: ignore[method-assign]
+    ws = Workstream(id="ws-1", name="x", user_id="ann", ui=WebUI("ws-1", "ann"), session=s)
+    request = _auth("ann", source, *scopes)
+    request.app = SimpleNamespace(
+        state=MagicMock(skip_permissions=False, global_queue=queue.Queue())
+    )
+    body = {"initial_message": "hi", "ws_id": "ws-1"}
+    asyncio.run(_interactive_create_post_install(request, ws, body, "ann", None, 0, []))
+    assert done.wait(5) and seen == [writer]
+    if ws.worker_thread:
+        ws.worker_thread.join(5)

@@ -69,7 +69,7 @@ from pebble.core.browser import (
     format_page,
 )
 from pebble.core.config import get_browser_url, get_searxng_engines, get_searxng_url
-from pebble.core.devices import DeviceClient, DeviceError
+from pebble.core.devices import DeviceClient, DeviceError, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -1668,6 +1668,9 @@ class ChatSession:
         # current registrations were made under (listener identity is
         # the ``(user_id, callback)`` pair).
         self._acting_user_id: str = ""
+        # Who wrote the current turn themselves.  Empty when a watch, a schedule
+        # or another agent did, also if it runs under somebody's id.
+        self.person_writing: str = ""
         # The owner's Mac and phone, and the window last seen on one:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
@@ -2221,9 +2224,9 @@ class ChatSession:
         return get_browser_url()
 
     def _devices(self) -> DeviceClient | None:
-        """The owner's devices, or None while anybody else is writing."""
+        """The owner's devices, or None unless the owner wrote this turn."""
         owner = self._user_id
-        if not owner or (self._acting_user_id or owner) != owner:
+        if not owner or self.person_writing != owner:
             return None
         if self._kind == WorkstreamKind.COORDINATOR:
             return None
@@ -6207,6 +6210,7 @@ class ChatSession:
         turn under the initiator's identity, and prepared tool items pin
         the identity at prepare time (see ``_prepare_mcp_tool``).
         """
+        self.person_writing = ""  # the caller says so if it is one
         if not user_id or user_id == (self._acting_user_id or self._user_id):
             self._acting_user_id = self._acting_user_id or user_id
             return
@@ -11356,7 +11360,7 @@ class ChatSession:
         target = computer.describe_element(element) if element else ""
         if element:
             params["ref"] = element.get("ref")
-        shown = ""
+        shown = typed = ""
         if action == "click":
             if not element:
                 x, y = args.get("x"), args.get("y")
@@ -11383,15 +11387,12 @@ class ChatSession:
             typed = text("text")
             if not typed:
                 return refuse("type needs text")
-            if len(typed) > computer.MAX_TEXT:
-                return refuse(f"type at most {computer.MAX_TEXT} characters at a time")
+            if approval_text.too_long(typed):
+                return refuse(
+                    f"text is too long to approve at once, at most {approval_text.MAX_LINES} lines"
+                )
             params["text"] = typed
-            # The person sees all of it, line breaks included: they can send a form.
-            visible = "".join(
-                "\u23ce\n    " if c == "\n" else c if c.isprintable() else f"<U+{ord(c):04X}>"
-                for c in typed
-            )
-            shown = f"type into {target or 'the selected field'}: {visible}"
+            shown = f"type into {target or 'the selected field'}"
         elif action == "key":
             keys = computer.line(text("keys"), 60)
             if not keys:
@@ -11410,12 +11411,21 @@ class ChatSession:
         acting = action in computer.ACT_ACTIONS
         item.update(
             header=f"\u2699 computer: {computer.line(shown, 100)} in {computer.app_name(view)[:60]}",
-            preview=f"    {shown}\n    in {place}",
+            preview=f"    in {place}\n    {shown}",
             params=params,
-            judge_args={"action": action, "step": shown[:2000], "where": place},
+            judge_args={"action": action, "step": shown, "where": place},
         )
+        if typed:
+            item["preview"] += "\n" + approval_text.typed(typed)
+            item["judge_args"]["text"] = typed
         if acting:
-            item.update(approval_label="computer_act", human_only=True, every_time=True)
+            item.update(
+                approval_label="computer_act",
+                human_only=True,
+                every_time=True,
+                exact=True,
+                grant=step_hash(item["device_id"], action, params),
+            )
         return item
 
     def _prepare_tool_search(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -12238,6 +12248,7 @@ class ChatSession:
         drained += self._nudge_queue.drain_entries(QUIET_DRAIN)
         drained.sort(key=lambda e: e.seq)
         self._wake_source_tag = "system_nudge"
+        self.person_writing = ""
         wake_reminders: list[dict[str, Any]] = []
         # Identity map from reminder dict → its source Entry: the failure
         # path recovers each un-emitted entry by ``id(reminder)`` lookup,
@@ -19274,6 +19285,7 @@ class ChatSession:
                 action,
                 item["params"],
                 timeout=timeout,
+                call_id=item["call_id"],
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:

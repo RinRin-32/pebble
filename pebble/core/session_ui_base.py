@@ -2658,7 +2658,7 @@ class SessionUIBase:
                 "needs_approval": it.get("needs_approval", False),
                 "error": it.get("denial_msg") if denied else it.get("error"),
             }
-            for key in ("approver", "every_time"):
+            for key in ("approver", "every_time", "grant"):
                 if it.get(key):
                     entry[key] = it[key]
             if it.get("exact"):
