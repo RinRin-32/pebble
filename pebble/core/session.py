@@ -97,6 +97,7 @@ from pebble.core.memory import (
     get_skill_by_name,
     get_structured_memory_by_name,
     get_workstream_display_name,
+    get_workstream_row,
     list_default_skills,
     list_skills_by_activation,
     list_structured_memories,
@@ -3752,6 +3753,9 @@ class ChatSession:
         turns = load_message_turns(ws_id)
         if not turns:
             return False
+        owner = (get_workstream_row(ws_id) or {}).get("user_id")
+        if owner != self._user_id and (fork or self._user_id):
+            turns = turns_from_dicts(computer.hide_pictures(dicts_from_turns(turns)))
         # Pre-rebind identity, for moving the watch dispatch registration
         # onto the adopted id at the end of a successful non-fork resume.
         old_ws_id = self._ws_id
@@ -3929,6 +3933,9 @@ class ChatSession:
                 # ``_append_user_turn``.
                 sm = msg.get("_source_meta")
                 sender = msg.get("_sender")
+                content = msg.get("content", "")
+                if isinstance(content, list):  # the column holds text
+                    content = "\n".join(p.get("text", "[file, not copied]") for p in content)
                 meta_json: str | None
                 if isinstance(sm, dict) and sm:
                     meta_json = json.dumps(sm)
@@ -3938,7 +3945,7 @@ class ChatSession:
                     {
                         "ws_id": self._ws_id,
                         "role": msg.get("role", "user"),
-                        "content": msg.get("content", ""),
+                        "content": content,
                         "tool_name": msg.get("name"),
                         "tool_call_id": msg.get("tool_call_id"),
                         "tool_calls": tc_json,

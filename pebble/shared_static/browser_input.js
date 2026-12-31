@@ -63,7 +63,8 @@ export class BrowserInput {
   /**
    * @param {object} on
    *   stage: scrolls the enlarged picture; frame: is enlarged; canvas: the
-   *   picture; size(): the page's size; send(message); leave(): Shift+Escape.
+   *   picture; size(): the page's size; send(message); leave(): Shift+Escape;
+   *   ended(): it was let go while somebody typed.
    */
   constructor(on) {
     this.on = on;
@@ -100,11 +101,12 @@ export class BrowserInput {
     this.touches.clear();
     this.pinch = null;
     this.pressed = null;
+    const typing = document.activeElement === this.field;
     this.field.hidden = !active;
     if (!active) {
       this.setZoom(1);
       this.resetField();
-      this.field.blur();
+      if (typing) this.on.ended();
     }
   }
 
