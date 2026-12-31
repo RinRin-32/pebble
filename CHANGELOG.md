@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Removing a person also ends what runs in their name.** Their schedules are switched off,
+  and their extra rights and stored GitHub token are deleted. Schedules of people who were
+  removed earlier are switched off when they are due, with the reason in the run history.
+- **Watches on a node are only for the chat's owner** and for people with `admin.watches`.
+  Before, everybody who may write could list them and cancel any of them.
 - **Changing or switching on somebody else's schedule** needs every right that person has,
   since it runs as them. Everybody with the right for schedules can still switch it off or
   delete it.

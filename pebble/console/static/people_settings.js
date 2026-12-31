@@ -542,7 +542,7 @@
         !window.confirm(
           "Remove " +
             nameOf(user) +
-            "? Their API tokens and linked chat apps are deleted too. This cannot be undone.",
+            "? This also deletes their API tokens, linked chat apps, extra rights, saved GitHub token, browser logins and connected services, and switches off their schedules. This cannot be undone.",
         )
       )
         return;

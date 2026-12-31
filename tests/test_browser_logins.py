@@ -1022,6 +1022,7 @@ def test_deleting_a_user_deletes_their_logins(monkeypatch: pytest.MonkeyPatch) -
     storage = SimpleNamespace(
         get_user=lambda _id: {},
         delete_user=lambda _id: there,
+        list_scheduled_tasks=list,
         get_user_permissions=lambda _id: set(),
         list_user_capabilities=lambda _id: [],
         role_ids_by_user=dict,
