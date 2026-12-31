@@ -378,6 +378,12 @@ def test_positions_in_the_words_of_others(text: str, found: bool) -> None:
     assert not places.positions_told("web_fetch", text)
 
 
+def test_what_can_be_no_position_is_none() -> None:
+    assert not places.positions_told("recall", "precision 0.951, recall 0.874")
+    assert not places.positions_told("recall", "took 120.125 and 139.767")
+    assert places.positions_told("recall", "51.507, -0.127") == [(51.507, 0.127)]
+
+
 def test_long_answers_and_calls_are_quick() -> None:
     table = "\n".join(f"{i % 90}.{i:05d}, {i % 180}.{i:05d}" for i in range(20_000))
     start = time.monotonic()
@@ -391,6 +397,9 @@ def test_long_answers_and_calls_are_quick() -> None:
 def test_one_number_is_not_two() -> None:
     assert not places.carries("web_search", "35.68", [(35.68, 35.7)])
     assert places.carries("web_search", "33.87 151.21", [(-33.8688, 151.2093)])
+    # Rounded over the edge of a tenth, and both numbers nearly the same.
+    assert places.carries("web_search", "35.76 139.84", [(35.74, 139.86)])
+    assert places.carries("web_search", "35.68 35.69", [(35.68, 35.69)])
 
 
 def test_sending_it_on_asks_the_owner_each_time(session: Any) -> None:

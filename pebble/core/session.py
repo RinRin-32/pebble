@@ -822,12 +822,6 @@ def _format_search_results(
     return tier3_header + "\n\n" + body
 
 
-# Memory scopes accepted by the ``memory`` tool's preparer + executor.
-# Single source of truth — every action validator imports this rather
-# than literal-listing the values, so adding a scope is a one-site
-# change.  ``coordinator`` is COORDINATOR-only and ``project`` needs the
-# workstream attached to an accessible project (see
-# :meth:`ChatSession._validate_scope`); the others are kind-agnostic.
 # Who can read a memory outside the chat that saved it, for the owner's approval.
 _MEMORY_READERS = {
     "global": "everybody on this pebble",
@@ -836,6 +830,12 @@ _MEMORY_READERS = {
     "coordinator": "all your coordinators",
 }
 
+# Memory scopes accepted by the ``memory`` tool's preparer + executor.
+# Single source of truth — every action validator imports this rather
+# than literal-listing the values, so adding a scope is a one-site
+# change.  ``coordinator`` is COORDINATOR-only and ``project`` needs the
+# workstream attached to an accessible project (see
+# :meth:`ChatSession._validate_scope`); the others are kind-agnostic.
 _VALID_MEMORY_SCOPES: tuple[str, ...] = (
     "global",
     "workstream",
