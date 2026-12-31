@@ -470,3 +470,11 @@ def test_a_person_who_is_gone(page: str) -> None:
     _ANSWERS.setdefault(f"{gone}/tokens", {"tokens": []})
     _ANSWERS.setdefault(f"{gone}/channels", {"channels": []})
     assert "not there any more" in _run(page)["text"]
+
+
+def test_removing_a_person_says_what_goes() -> None:
+    ask = "globalThis.confirm = (t) => { said.push(t); return false; };"
+    out = _run("user-ben", ask + "await press('Remove');")
+    assert out["sent"] == [] and len(out["said"]) == 1
+    for part in ("API tokens", "extra rights", "GitHub token", "switches off their schedules"):
+        assert part in out["said"][0]
