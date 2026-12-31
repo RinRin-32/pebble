@@ -400,7 +400,7 @@ have the rights for. Entries that are not pages of the settings yet open the
 older screen, with "‹ Settings" to go back. Provides user, API token, channel link, MCP server,
 and skill management with tabs that include Users, API Tokens, Channels,
 Schedules, Watches, Personas, Roles, Policies, Prompts, Judge, Skills,
-MCP Servers, Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
+Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 [Governance](governance.md) for the Roles, Policies, Skills, Usage, and
 Audit tabs, and [Settings](settings.md) for the database-backed
 configuration editor.
@@ -432,6 +432,19 @@ live; edits apply without restart.
 - The default model, and which model is used for what (coordinators, sub-agents,
   safety check, voice, files, sorting), need the right `admin.settings` as well
 
+**MCP servers** are in the settings under "Skills and tools" (right `admin.mcp`):
+
+- The list says for each server whether it is connected and what it gives. Servers
+  from a config file are listed, but can only be changed in that file
+- A server's own page has its state on each node, "Read its tools again", "Connect
+  again", its settings, and for own accounts or single sign-on how many people
+  have access through it and a way to take that back
+- Stored values of the environment and headers are loaded only by "Show the values"
+- "Find one" searches the public list (see [MCP Registry](mcp-registry.md)),
+  "Import" takes the `mcpServers` JSON of another program
+- "Send" makes all nodes read the list again. Only an import needs it; every other
+  change is sent by itself
+
 **Tokens tab:**
 
 - User selector dropdown to pick which user's tokens to manage
@@ -457,22 +470,6 @@ live; edits apply without restart.
   removing the channel mapping
 - Admins can force-link users who have not self-linked via `/link` in
   Discord
-
-**MCP Servers tab:**
-
-The tab has two views toggled via a pill control: **Servers** and
-**Registry**.
-
-- **Servers view** -- lists all installed MCP servers with source badges
-  (CONFIG, MANUAL, REGISTRY), transport badges, tool/resource/prompt
-  counts, per-node connection status, and CRUD actions for DB-managed
-  servers
-- **Registry view** -- search the official MCP Registry to discover and
-  install servers. Results show server name, description, version, source
-  type badges (remote/npm/pypi), and Install/Installed/Update buttons.
-  Remote servers without required configuration are installed with one
-  click; servers needing env vars, headers, or URL variables open an
-  install modal for configuration
 
 **Accessibility:**
 

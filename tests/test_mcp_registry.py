@@ -65,7 +65,7 @@ def _server_entry(
     if remotes is not None:
         entry["server"]["remotes"] = remotes
     if packages is not None:
-        entry["packages"] = packages
+        entry["server"]["packages"] = packages
     return entry
 
 

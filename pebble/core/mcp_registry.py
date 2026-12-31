@@ -209,7 +209,7 @@ def _parse_meta(raw: dict[str, Any]) -> RegistryServerMeta | None:
 def _parse_server_entry(raw: dict[str, Any]) -> RegistryServer:
     """Parse a single entry from the registry ``servers`` array."""
     server_data = raw.get("server") or {}
-    packages_raw = raw.get("packages") or []
+    packages_raw = server_data.get("packages") or []
     meta_raw = raw.get("_meta") or {}
 
     repo_raw = server_data.get("repository")

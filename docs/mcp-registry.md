@@ -8,47 +8,22 @@ The MCP Registry is maintained by the [Agentic AI Foundation](https://www.linuxf
 
 Three sources of MCP servers coexist in Turnstone:
 
-| Source | Badge | Description |
-|--------|-------|-------------|
-| **Config** | `CONFIG` (magenta) | Imported from `config.toml` or JSON file. Read-only in admin UI. |
-| **Manual** | `MANUAL` (cyan) | Added through the admin UI or API. Full CRUD. |
-| **Registry** | `REGISTRY` (green) | Installed from the MCP Registry. Tracked by `registry_name`. |
+| Source | Description |
+|--------|-------------|
+| **Config** | From `config.toml` or a JSON file. Can only be changed there. |
+| **Manual** | Added in the settings or through the API. |
+| **Registry** | Installed from the MCP Registry. Tracked by `registry_name`. |
 
-## Admin UI
+## In the settings
 
-The MCP admin tab has two views, toggled by a pill selector:
+Settings → Skills and tools → MCP servers → "Find one" searches the registry. Anybody can put a server there and nobody has checked them, so look at the source first.
 
-### Servers View
+Each result has its description, how it runs (somewhere else, or as a program from npm or PyPI), its version and a link to its source. "Add" works in one of two ways:
 
-Lists all installed MCP servers regardless of source. Each server shows:
+- **At once**: a server that runs somewhere else and needs to know nothing.
+- **With questions**: where it should run, if there is a choice, and the values it needs (keys, headers, parts of the address). Secret values are password fields. A program from npm or PyPI is downloaded and run on all nodes; the page says so before.
 
-- **Source badge** — CONFIG, MANUAL, or REGISTRY
-- **Transport badge** — stdio or streamable-http
-- **Tool/resource/prompt counts** — aggregated across cluster nodes
-- **Per-node connection status** — connected (magenta dot), error (red), disabled (gray)
-- **Actions** — Edit / Delete (DB-managed servers only)
-
-Clicking a server name opens the detail modal. For registry-installed servers, the detail modal includes a **Registry** section showing the registry name, installed version, description, and website link.
-
-### Registry View
-
-Search and browse the MCP Registry. Switching to this view auto-loads a listing. Type a query and press Enter or click Search to filter.
-
-Each result card shows:
-
-- **Server name and description**
-- **Source type badges** — remote (streamable-http), npm, pypi
-- **Version number**
-- **Install / Installed / Update button**
-
-#### Install flow
-
-- **One-click**: Remote servers with no required headers or URL variables install immediately — no modal, no form. The server is added to the database, all cluster nodes are notified, and a toast confirms success.
-
-- **Modal**: Servers that require configuration (API keys, headers, URL template variables) or offer multiple install sources (both remote and package) open an install modal with:
-  - Source selector (radio group) — only shown when both remote and package are available
-  - Dynamic form fields for required/optional configuration
-  - Secret fields rendered as password inputs
+pebble then opens the page of the new server, which shows whether it connects. If there is a newer version than yours, the list says so; delete the server and add it again to get it.
 
 ## Configuration
 
@@ -56,7 +31,7 @@ Each result card shows:
 
 By default, Turnstone queries `https://registry.modelcontextprotocol.io`. Override this for enterprise or private registries:
 
-**Via admin Settings tab:**
+**In the server settings:**
 
 Set `mcp.registry_url` to your registry's base URL.
 
