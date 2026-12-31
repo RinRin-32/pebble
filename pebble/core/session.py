@@ -64,10 +64,12 @@ from pebble.core.browser import (
     ACTIONS,
     BrowserClient,
     BrowserUnavailableError,
+    Opened,
     browser_url,
     describe_element,
     filter_elements,
     format_page,
+    redirected,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, drop_grants, step_hash
@@ -1702,6 +1704,7 @@ class ChatSession:
         self._app_names: dict[str, dict[str, str]] = {}  # by device
         self._app_names_later: dict[str, float] = {}
         self._agenda_seen = agenda.Seen()
+        self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
         # than one human is in the room. ``_shared_workstream`` flips True once
@@ -6333,6 +6336,7 @@ class ChatSession:
             self._budget_exhausted = False
             self._budget_warned = False
         self._notify_count = 0
+        self._opened = Opened()
         # Per-send cooperative-compaction latch: each send starts a fresh
         # advise→compact cycle, so reset here.  This single chokepoint covers
         # the cancel / error / superseded / resume / clear / new exits that
@@ -11172,6 +11176,7 @@ class ChatSession:
             "approval_label": "web_fetch",
             "execute": self._exec_web_fetch,
             "url": url,
+            "often": self._opened.often(url),
             "question": question,
             "allow_private_origin": private_origin,
         }
@@ -11364,13 +11369,17 @@ class ChatSession:
             screen_err, _ = _screen_tool_url(url, False)
             if screen_err:
                 return refuse(screen_err)
+            personal = client.personal()
             item.update(
                 header=f"\u2699 browser: open {approval_text.visible(url[:80])}",
                 preview=approval_text.typed(url),
                 exact=True,
                 needs_approval=True,
                 approval_label="browser",
-                body={"url": url},
+                body={"url": url, "personal": personal},
+                often=self._opened.often(url),
+                # Signed in, an address alone can do something ("/logout").
+                human_only=personal,
                 judge_args={"action": action, "url": url},
             )
         elif action == "scroll":
@@ -19298,6 +19307,8 @@ class ChatSession:
         self._check_cancelled()
         call_id, url = item["call_id"], item["url"]
         question = item.get("question", "Summarize the key content of this page.")
+        if item.get("often"):
+            self._opened.approved(url)
 
         # Phase 1: fetch the URL.  The guarded fetch SSRF-screens every
         # redirect hop before requesting it (the prepare-time check covers
@@ -19551,6 +19562,8 @@ class ChatSession:
         """Run one browser step and return the page it leads to."""
         self._check_cancelled()
         call_id, action = item["call_id"], item["action"]
+        if item.get("often"):
+            self._opened.approved(item["body"]["url"])
         try:
             page = item["client"].call(action, **item["body"])
         except BrowserUnavailableError as e:
@@ -19562,7 +19575,10 @@ class ChatSession:
         else:
             if item["find"]:
                 page = filter_elements(page, item["find"])
-            output = self._truncate_output(format_page(page, action))
+            output = format_page(page, action)
+            if action == "open":
+                output = redirected(item["body"]["url"], page) + output
+            output = self._truncate_output(output)
         self._report_tool_result(call_id, "browser", output)
         return call_id, output
 
