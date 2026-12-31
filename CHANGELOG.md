@@ -74,6 +74,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
+  devices, GitHub and account in one place. Admins find the administration there too;
+  for everybody else it is not shown. Voice, Approvals and Devices moved there from the
+  admin menu. Your look (light, dark or as your device) is yours alone now: an admin's
+  choice no longer changes the server's setting.
+- **Link your own GitHub token** in the settings. Until now an admin had to do it for you.
 - **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
   to close it. The page follows your finger. Wide code and tables, text fields and the live
   view keep their own swipes. In Safari the outermost edge still goes back.

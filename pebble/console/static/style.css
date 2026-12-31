@@ -2975,28 +2975,6 @@ h3.skill-spec-heading {
   outline-offset: 2px;
 }
 
-/* Voice tab */
-.voice-settings-section {
-  margin-bottom: 24px;
-}
-.voice-settings-section > .section-header {
-  margin: 0 0 4px;
-}
-.voice-settings-section .settings-row {
-  align-items: center;
-  grid-template-columns: 200px minmax(0, 300px) auto;
-  justify-content: start;
-}
-@media (max-width: 700px) {
-  .voice-settings-section .settings-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    justify-content: stretch;
-  }
-  .voice-settings-section .settings-label-col {
-    grid-column: 1 / -1;
-  }
-}
-
 /* Settings mobile */
 @media (max-width: 700px) {
   .settings-row {

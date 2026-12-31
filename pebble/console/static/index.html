@@ -28,6 +28,7 @@
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/shared/shell.css" />
     <link rel="stylesheet" href="/shared/frame.css" />
+    <link rel="stylesheet" href="/shared/settings.css" />
     <link rel="stylesheet" href="/shared/katex-0.17.0/katex.min.css" />
     <link rel="stylesheet" href="/static/coordinator/coordinator.css" />
     <link rel="stylesheet" href="/static/coordinator/coord-chrome.css" />
@@ -70,14 +71,6 @@
         style="display: none"
       >
         logout
-      </button>
-      <button
-        id="theme-toggle"
-        class="header-btn"
-        onclick="toggleTheme()"
-        aria-label="Toggle light/dark theme"
-      >
-        &#9790;
       </button>
     </div>
 
@@ -1250,44 +1243,6 @@
                 >
               </div>
               <div id="admin-settings-content">
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
-
-            <!-- Approvals Tab (every user) -->
-            <div id="admin-approvals" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">MY APPROVALS</span>
-              </div>
-              <div id="admin-approvals-content" class="voice-settings-section">
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
-
-            <!-- Voice Tab (every user) -->
-            <div id="admin-voice" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">VOICE</span>
-                <select
-                  id="voice-settings-scope"
-                  aria-label="Whose voice settings"
-                  hidden
-                >
-                  <option value="mine">My settings</option>
-                  <option value="everyone">Defaults for everyone</option>
-                </select>
-              </div>
-              <div id="admin-voice-content">
-                <div class="dashboard-empty">Loading&hellip;</div>
-              </div>
-            </div>
-
-            <!-- Devices Tab (every user) -->
-            <div id="admin-devices" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">MY DEVICES</span>
-              </div>
-              <div id="admin-devices-content" class="voice-settings-section">
                 <div class="dashboard-empty">Loading&hellip;</div>
               </div>
             </div>
@@ -4418,6 +4373,7 @@
 
     <script src="/static/admin.js"></script>
     <script src="/static/governance.js"></script>
+    <script src="/static/settings_pages.js"></script>
     <script src="/static/approval_settings.js"></script>
     <script src="/static/voice_settings.js"></script>
     <script src="/static/devices.js"></script>

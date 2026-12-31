@@ -40,12 +40,35 @@ import { BrowserPanel } from "./browser_view.js";
 import { LiveView } from "./live_view.js";
 import { attachSwipe } from "./swipe_menu.js";
 import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
+import { SettingsFrame } from "./settings_frame.js";
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+// Phone only: the bottom row of the menu, and of the settings page.  Where
+// there is one, the first button is the person's icon and opens it.
+function buildDock() {
+  const dock = make("div", "rail-dock");
+  const dockBtn = (className, label, text) => {
+    const btn = make("button", className, text);
+    btn.type = "button";
+    btn.setAttribute("aria-label", label);
+    dock.append(btn);
+    return btn;
+  };
+  const own = Boolean(window.TS_SETTINGS);
+  const dockSettings = dockBtn(
+    own ? "rail-dock-user" : "rail-dock-settings",
+    "Settings",
+  );
+  if (!own) dockSettings.setAttribute("aria-pressed", "false");
+  const dockSearch = dockBtn("rail-dock-search", "Search sessions", "Search");
+  const dockNew = dockBtn("rail-dock-new", "New chat");
+  return { dock, dockSettings, dockSearch, dockNew };
 }
 
 function buildShell(caps) {
@@ -92,7 +115,10 @@ function buildShell(caps) {
     scroll.append(body);
     return body;
   }
-  const clusterSec = caps.cluster ? section("Cluster", "settings") : null;
+  // With a settings page the phone has the cluster below the chats instead.
+  const clusterSec = caps.cluster
+    ? section("Cluster", window.TS_SETTINGS ? "cluster" : "settings")
+    : null;
   const workspacesSec = section("Workspaces", "live");
   const historySec = make("div", "rail-section rail-history");
   scroll.append(historySec);
@@ -102,19 +128,7 @@ function buildShell(caps) {
   const foot = make("div", "rail-foot");
   rail.append(foot);
 
-  // Phone only: the menu's bottom row.
-  const dock = make("div", "rail-dock");
-  const dockBtn = (className, label, text) => {
-    const btn = make("button", className, text);
-    btn.type = "button";
-    btn.setAttribute("aria-label", label);
-    dock.append(btn);
-    return btn;
-  };
-  const dockSettings = dockBtn("rail-dock-settings", "Settings");
-  dockSettings.setAttribute("aria-pressed", "false");
-  const dockSearch = dockBtn("rail-dock-search", "Search sessions", "Search");
-  const dockNew = dockBtn("rail-dock-new", "New chat");
+  const { dock, dockSettings, dockSearch, dockNew } = buildDock();
   rail.append(dock);
 
   // ----- Content (the — of the L): tab bar + pane host -----
@@ -557,21 +571,38 @@ async function mountShell() {
   const themeBtn = document.getElementById("theme-toggle");
   if (themeBtn) shell.foot.append(themeBtn);
 
-  // User chip = a menu button: click opens a small popup with Log out.  Name +
-  // avatar come from the whoami identity; the chip is built before whoami lands,
+  // A person's own settings, and for admins the administration.  Only the
+  // console has it: a standalone node defines no TS_SETTINGS.
+  let settings = null;
+  const settingsDock = buildDock();
+  const dockIcons = [];
+  if (window.TS_SETTINGS) {
+    settings = new SettingsFrame(window.TS_SETTINGS, {
+      dock: settingsDock.dock,
+      signOut: () => document.getElementById("logout-btn").click(),
+    });
+    dockIcons.push(shell.dockSettings, settingsDock.dockSettings);
+  }
+
+  // User chip: opens the settings page, or without one (a standalone node) a
+  // small popup with Log out.  Name + avatar come from the whoami identity; the chip is built before whoami lands,
   // so it starts at the "account" placeholder and refreshUser() repaints it once
   // the real username arrives (see the Tier-1 hook below).
   const userChip = make("button", "user-chip");
   userChip.type = "button";
-  userChip.setAttribute("aria-haspopup", "menu");
-  userChip.setAttribute("aria-expanded", "false");
   const avatarEl = make("span", "avatar", initialsFor(caps));
   const userNameEl = make("span", "user-name", displayNameFor(caps));
   userChip.append(avatarEl, userNameEl);
   userChip.addEventListener("click", (e) => {
     e.stopPropagation();
-    toggleUserMenu(userChip);
+    if (settings) settings.open();
+    else toggleUserMenu(userChip);
   });
+  if (settings) userChip.title = "Settings";
+  else {
+    userChip.setAttribute("aria-haspopup", "menu");
+    userChip.setAttribute("aria-expanded", "false");
+  }
   shell.foot.append(userChip);
   if (headerEl) headerEl.style.display = "none";
   const refreshUser = () => {
@@ -580,7 +611,9 @@ async function mountShell() {
       userNameEl.textContent = nm;
       avatarEl.textContent = initialsFor(caps);
     }
+    for (const icon of dockIcons) icon.textContent = avatarEl.textContent;
   };
+  refreshUser();
 
   // ----- PaneManager: one new spine -----
   // It owns the tabstrip (role=tablist), NOT the whole tab bar: the burger and
@@ -634,14 +667,16 @@ async function mountShell() {
     shell.rail.classList.toggle("rail--settings", on);
     shell.dockSettings.setAttribute("aria-pressed", String(on));
   };
-  shell.dockSettings.addEventListener("click", () =>
-    showSettings(!shell.rail.classList.contains("rail--settings")),
-  );
-  shell.dockNew.addEventListener("click", () => {
+  shell.dockSettings.addEventListener("click", () => {
+    if (settings) settings.open();
+    else showSettings(!shell.rail.classList.contains("rail--settings"));
+  });
+  const newChat = () => {
     if (window.TS_APP && window.TS_APP.newChat) window.TS_APP.newChat();
     else if (typeof window.showHome === "function") window.showHome();
     setDrawer(false);
-  });
+  };
+  shell.dockNew.addEventListener("click", newChat);
 
   // ----- Phone viewport lock -----
   // Below the drawer breakpoint shell.css sizes the app from --pb-app-h, kept
@@ -1264,6 +1299,14 @@ async function mountShell() {
     hasSide: () => rightPanel.hasRoom(),
     openBrowser: (ctx, auto, turn) => browserPanel.open(ctx, auto, turn),
     followBrowser: (ctx) => browserPanel.follow(ctx),
+    settings,
+    openAdmin: (tab) =>
+      settings.leave(() => {
+        setDrawer(false);
+        window.TS_ADMIN.openTab(tab);
+      }),
+    sideMenuOpen: () => !shell.app.classList.contains("rail-collapsed"),
+    setSideMenu: (open) => setRailCollapsed(!open, true),
   };
 
   // Login fan-out: app.js owns the single window.onLoginSuccess (the Tier-1
@@ -1312,16 +1355,43 @@ async function mountShell() {
   );
 
   const history = mountHistory(shell.historySec, pm);
-  shell.dockSearch.addEventListener("click", () => {
+  const searchChats = () => {
     showSettings(false);
+    setDrawer(true);
     history.search();
-  });
+  };
+  shell.dockSearch.addEventListener("click", searchChats);
+  if (settings) {
+    settingsDock.dockSettings.setAttribute("aria-label", "Close settings");
+    settingsDock.dockSettings.addEventListener("click", () => settings.leave());
+    settingsDock.dockSearch.addEventListener("click", () =>
+      settings.leave(searchChats),
+    );
+    settingsDock.dockNew.addEventListener("click", () =>
+      settings.leave(newChat),
+    );
+  }
   shell.burger.addEventListener("click", () => history.refresh());
 
   // Manage section — the admin IA as collapsible discovery groups; a row click
   // routes through the TS_ADMIN seam (opens/focuses the singleton Admin pane).
   // `pm` lets the rail seed its active marker when a restored Admin pane is open.
-  mountManage(shell.manageSec, pm);
+  // Built again when the person's rights are known or change.
+  let builtFor = null;
+  const buildManage = () => {
+    const rights = sessionStorage.getItem("turnstone_permissions") || "";
+    if (rights === builtFor) return;
+    builtFor = rights;
+    mountManage(shell.manageSec, pm);
+    const none = !shell.manageSec.childElementCount;
+    shell.manageSec.previousElementSibling.hidden = none;
+    // One left open by somebody with more rights.
+    if (none && rights && pm.hasPane("admin"))
+      pm.close(pm.getPane("admin").id);
+  };
+  buildManage();
+  window.permissionsReady.then(buildManage);
+  window.TS_LOGIN.subscribe(buildManage);
 
   // Live tab state-glyphs (step 7): repaint conversational tabs' state glyphs on
   // every Tier-1 render — the SAME source + builder the rail uses, so tab and
@@ -1342,6 +1412,16 @@ async function mountShell() {
     console.error(
       "L-shell: window.TS_APP.boot is missing — app.js did not load",
     );
+  }
+
+  if (settings) {
+    // The address may ask for a settings page; who may see which is known once
+    // the person is.
+    const fromAddress = () => {
+      if (sessionStorage.getItem("ts.user_id")) settings.openFromAddress();
+    };
+    window.permissionsReady.then(fromAddress);
+    window.TS_LOGIN.subscribe(fromAddress);
   }
 }
 

@@ -1020,6 +1020,8 @@ def required_scope(method: str, path: str) -> str:
         return "write"
     if method == "PUT" and normalized in ("/api/voice/settings", "/api/approval-default"):
         return "write"
+    if method in ("PUT", "DELETE") and normalized == "/api/github":
+        return "write"
     if method == "POST" and normalized.startswith("/api/devices/"):
         return "write"
     # Watch cancel has a path parameter: /api/watches/{id}/cancel

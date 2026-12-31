@@ -152,10 +152,9 @@ def test_both_pages_have_it() -> None:
 
 
 def test_the_personal_default_has_a_page() -> None:
-    admin = (_ROOT / "console/static/admin.js").read_text("utf-8")
+    pages = (_ROOT / "console/static/settings_pages.js").read_text("utf-8")
     html = (_ROOT / "console/static/index.html").read_text("utf-8")
     page = (_ROOT / "console/static/approval_settings.js").read_text("utf-8")
-    assert '{ tab: "approvals", label: "Approvals", perm: null }' in admin
-    assert "loadApprovalSettings()" in admin and 'id="admin-approvals-content"' in html
+    assert "window.loadApprovalSettings(root)" in pages
     assert "/static/approval_settings.js" in html
     assert '"/v1/api/approval-default"' in page

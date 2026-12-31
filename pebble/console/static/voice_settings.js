@@ -1,10 +1,11 @@
 "use strict";
-/* Voice tab: which engine speaks each language, and each engine's voice.
-   Everyone sets their own; operators can also set the defaults for everyone.
+/* Settings, Voice: which engine speaks each language, and each engine's voice.
+   Everyone sets their own; admins also have a page with the defaults for everyone.
    Changes save at once and are heard from the next sentence.  The server
    resolves the choice in core/speech.py; fallbackEngine mirrors it to say
    what "Default" means. */
 (function () {
+  const { el, card, note, ask } = window.SettingsUI;
   const LANGUAGES = {
     en: "English",
     ja: "Japanese",
@@ -20,15 +21,9 @@
   };
   let state = null;
   let scope = "mine";
+  let root = null;
   let saving = Promise.resolve();
   let playing = null;
-
-  function el(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
 
   function engine(alias) {
     return state.engines.find((e) => e.alias === alias) || null;
@@ -72,22 +67,14 @@
       scope === "mine"
         ? "/v1/api/voice/settings"
         : "/v1/api/admin/voice/settings";
-    const body = JSON.stringify(choices());
+    const body = structuredClone(choices());
+    const where = root;
     saving = saving
-      .then(() =>
-        authFetch(url, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: body,
-        }),
-      )
-      .then((r) => {
-        if (!r.ok) throw new Error("save failed");
-        showToast("Voice settings saved");
-      })
+      .then(() => ask(url, "PUT", body))
+      .then(() => showToast("Voice settings saved"))
       .catch(() => {
         showToast("Could not save voice settings", "error");
-        loadVoiceSettings();
+        if (where === root) loadVoiceSettings(root, scope);
       });
   }
 
@@ -130,21 +117,15 @@
       });
   }
 
-  function row(label, note, control, alias, lang) {
-    const r = el("div", "settings-row");
-    const left = el("div", "settings-label-col");
-    left.append(el("div", "settings-label", label));
-    if (note) left.append(el("div", "settings-desc", note));
-    const mid = el("div", "settings-input");
+  function voiceControls(label, text, control, alias, lang) {
     control.setAttribute("aria-label", label);
-    mid.append(control);
-    const btn = el("button", "admin-btn-action", "▶ Listen");
-    btn.type = "button";
-    btn.setAttribute("aria-label", "Listen to " + label);
-    btn.disabled = !alias;
-    btn.addEventListener("click", () => play(btn, alias, lang));
-    r.append(left, mid, btn);
-    return r;
+    const listen = window.SettingsUI.button(
+      "▶ Listen",
+      (b) => play(b, alias, lang),
+      { name: label },
+    );
+    listen.disabled = !alias;
+    return window.SettingsUI.row(label, text, [control, listen], true);
   }
 
   function select(options, value, onChange) {
@@ -172,7 +153,7 @@
       choose("engines", lang, v),
     );
     control.dataset.language = lang;
-    return row(LANGUAGES[lang] || lang, "", control, used && used.alias, lang);
+    return voiceControls(LANGUAGES[lang] || lang, "", control, used && used.alias, lang);
   }
 
   function voiceRow(e) {
@@ -184,7 +165,7 @@
       for (const v of e.voices) options.push([v.id, describeVoice(v)]);
       control = select(options, current, (v) => choose("voices", e.alias, v));
     } else {
-      control = el("input");
+      control = el("input", "set-input");
       control.type = "text";
       control.maxLength = 128;
       control.placeholder = shared || "Default";
@@ -196,25 +177,12 @@
     control.dataset.engine = e.alias;
     const spoken = e.languages.map((l) => LANGUAGES[l] || l).join(", ");
     const lang = speaks(e, "en") ? "en" : e.languages[0];
-    return row(e.alias, spoken, control, e.alias, lang);
-  }
-
-  function section(title, hint, rows) {
-    const s = el("section", "voice-settings-section");
-    s.append(el("h3", "section-header", title), el("p", "sh-hint", hint));
-    s.append(...rows);
-    return s;
+    return voiceControls(e.alias, spoken, control, e.alias, lang);
   }
 
   function render() {
-    const root = document.getElementById("admin-voice-content");
-    const scopeSelect = document.getElementById("voice-settings-scope");
-    scopeSelect.hidden = !state.can_edit_everyone;
-    scopeSelect.value = scope;
     if (!state.default_engine || !state.engines.length) {
-      root.replaceChildren(
-        el("div", "dashboard-empty", "No voice is available to you yet."),
-      );
+      root.replaceChildren(note("No voice is available to you yet."));
       return;
     }
     const known = new Set(state.engines.flatMap((e) => e.languages));
@@ -227,44 +195,32 @@
         (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) ||
         a.localeCompare(b),
     );
+    // Keep the keyboard on the menu that was just used.
+    const used = document.activeElement;
+    const label = root.contains(used) && used.getAttribute("aria-label");
     root.replaceChildren(
-      section(
-        "Voices",
-        "The voice each engine uses, in every language it speaks.",
-        state.engines.map(voiceRow),
-      ),
-      section(
-        "Languages",
-        "Which engine speaks each language.",
-        langs.map(languageRow),
-      ),
+      el("h3", "", "Languages"),
+      card(...langs.map(languageRow)),
+      note("Which engine speaks each language."),
+      el("h3", "", "Voices"),
+      card(...state.engines.map(voiceRow)),
+      note("The voice each engine uses, in every language it speaks."),
     );
+    for (const c of root.querySelectorAll("[aria-label]"))
+      if (label && c.getAttribute("aria-label") === label) c.focus();
   }
 
-  function loadVoiceSettings() {
-    const root = document.getElementById("admin-voice-content");
-    authFetch("/v1/api/voice/settings")
-      .then((r) => {
-        if (!r.ok) throw new Error("load failed");
-        return r.json();
-      })
+  function loadVoiceSettings(into, who) {
+    root = into;
+    scope = who;
+    ask("/v1/api/voice/settings")
       .then((data) => {
+        if (into !== root) return; // another page was opened meanwhile
         state = data;
-        if (!state.can_edit_everyone) scope = "mine";
         render();
       })
-      .catch(() => {
-        root.replaceChildren(
-          el("div", "dashboard-empty", "Failed to load voice settings"),
-        );
-      });
+      .catch(() => into.replaceChildren(note("Failed to load voice settings")));
   }
 
-  document
-    .getElementById("voice-settings-scope")
-    .addEventListener("change", (ev) => {
-      scope = ev.target.value;
-      render();
-    });
   window.loadVoiceSettings = loadVoiceSettings;
 })();

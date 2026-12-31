@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
-from pebble.console import devices, voice_settings
+from pebble.console import devices, git_link, voice_settings
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
@@ -7643,13 +7643,8 @@ async def admin_set_user_capabilities(request: Request) -> JSONResponse:
 
 
 async def admin_get_user_git(request: Request) -> JSONResponse:
-    """GET /v1/api/admin/users/{user_id}/git — is a push credential linked?
-
-    Never returns the token: only whether one is set, its host/login, and a
-    four-character tail so a person can tell which token it is.
-    """
+    """GET /v1/api/admin/users/{user_id}/git — is a push credential linked?"""
     from pebble.core.auth import require_permission
-    from pebble.core.secret_cipher import is_configured
     from pebble.core.web_helpers import require_storage_or_503
 
     storage, err = require_storage_or_503(request)
@@ -7658,19 +7653,7 @@ async def admin_get_user_git(request: Request) -> JSONResponse:
     err = require_permission(request, "admin.users")
     if err:
         return err
-    row = storage.get_user_git_credential(request.path_params["user_id"])
-    return JSONResponse(
-        {
-            "linked": bool(row),
-            "host": (row or {}).get("host", "github.com"),
-            "login": (row or {}).get("login", ""),
-            "hint": (row or {}).get("token_hint", ""),
-            "updated": (row or {}).get("updated", ""),
-            # Surfaced so the panel can explain why saving is unavailable
-            # rather than failing at submit time.
-            "storage_ready": is_configured(),
-        }
-    )
+    return JSONResponse(git_link.status(storage, request.path_params["user_id"]))
 
 
 async def admin_set_user_git(request: Request) -> JSONResponse:
@@ -7679,10 +7662,7 @@ async def admin_set_user_git(request: Request) -> JSONResponse:
     DELETE unlinks.  The token is encrypted before it touches the database;
     with no key configured this refuses rather than storing it in the clear.
     """
-    from pebble.core.audit import record_audit
     from pebble.core.auth import require_permission
-    from pebble.core.git_identity import identify_token, token_hint, wide_scopes
-    from pebble.core.secret_cipher import SecretCipherUnavailableError, encrypt
     from pebble.core.web_helpers import read_json_or_400, require_storage_or_503
 
     storage, err = require_storage_or_503(request)
@@ -7694,106 +7674,58 @@ async def admin_set_user_git(request: Request) -> JSONResponse:
     user_id = request.path_params["user_id"]
     if storage.get_user(user_id) is None:
         return JSONResponse({"error": "User not found"}, status_code=404)
-    audit_uid, ip = _audit_context(request)
+    actor = _audit_context(request)
 
     if request.method == "DELETE":
-        removed = storage.delete_user_git_credential(user_id)
-        record_audit(storage, audit_uid, "user.git.unlinked", "user", user_id, {}, ip)
-        return JSONResponse({"linked": False, "removed": removed})
+        return git_link.unlink(storage, user_id, actor)
 
     body = await read_json_or_400(request)
     if isinstance(body, JSONResponse):
         return body
-    token = str(body.get("token") or "").strip()
-    if not token:
-        return JSONResponse({"error": "token is required"}, status_code=400)
-    host = str(body.get("host") or "github.com").strip() or "github.com"
-    login = str(body.get("login") or "").strip()
-    # Ask the forge who this token belongs to, so commits carry the operator's
-    # own identity rather than the bot's, and so the console can say out loud
-    # what the token reaches.  Not fatal on failure: a token that cannot be
-    # identified may still be a working push credential.
-    ident = await asyncio.to_thread(identify_token, token, host)
-    login = login or ident["login"]
-
-    # Wide scopes are decided BEFORE the token is stored.  This check used to
-    # run after encrypt() and set_user_git_credential(), purely to fill in a
-    # response field — so a PAT that could delete repositories or administer
-    # an org was persisted first and the operator merely told afterwards.  A
-    # warning on the wrong side of the write is not a control.
-    wide = wide_scopes(ident["scopes"])
-    if wide and not bool(body.get("accept_wide_scopes")):
-        record_audit(
-            storage,
-            audit_uid,
-            "user.git.link_refused",
-            "user",
-            user_id,
-            {"host": host, "login": login, "wide_scopes": wide},
-            ip,
-        )
-        return JSONResponse(
-            {
-                "error": (
-                    f"This token carries {', '.join(wide)}. A credential pebble spends on "
-                    "your behalf should reach no further than the repositories it needs. "
-                    "Issue a narrower token, or re-submit with accept_wide_scopes to "
-                    "record that you accepted this."
-                ),
-                "wide_scopes": wide,
-                "needs_acknowledgement": True,
-            },
-            status_code=409,
-        )
-    if wide:
-        # Its own event, emitted before storage: a scope list on the link event
-        # records what was linked, not whether anyone decided to allow it.
-        # Separate rows make "the operator accepted this" and "the policy was
-        # bypassed" different findings rather than one row read two ways, and
-        # an acceptance with no matching link is a better failure than a link
-        # with no matching acceptance.
-        record_audit(
-            storage,
-            audit_uid,
-            "user.git.wide_scope_accepted",
-            "user",
-            user_id,
-            {"host": host, "login": login, "wide_scopes": wide},
-            ip,
-        )
-
-    try:
-        ct = encrypt(token)
-    except SecretCipherUnavailableError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=503)
-    storage.set_user_git_credential(
-        user_id, token_ct=ct, token_hint=token_hint(token), host=host, login=login
-    )
-    # The token is never audited — only that one was linked, to where, and
-    # what it can reach.  Scopes are not secret, and they are exactly what an
-    # auditor needs later: without them the only record of a credential's
-    # reach was a response body nobody kept.
-    record_audit(
+    return await git_link.link(
         storage,
-        audit_uid,
-        "user.git.linked",
-        "user",
         user_id,
-        {"host": host, "login": login, "scopes": ident["scopes"], "wide_scopes": wide},
-        ip,
+        actor,
+        token=str(body.get("token") or "").strip(),
+        host=str(body.get("host") or "github.com").strip() or "github.com",
+        login=str(body.get("login") or "").strip(),
+        accept_wide=bool(body.get("accept_wide_scopes")),
     )
-    return JSONResponse(
-        {
-            "linked": True,
-            "host": host,
-            "login": login,
-            "hint": token_hint(token),
-            "identified": bool(ident["login"]),
-            "identify_error": ident["error"],
-            # A classic PAT that can delete repos or administer an org reads
-            # exactly like a scoped one in a password box.  Say so.
-            "wide_scopes": wide,
-        }
+
+
+async def own_git(request: Request) -> JSONResponse:
+    """GET, PUT, DELETE /v1/api/github — the signed-in person's own GitHub token.
+
+    Always that person's: no user id is read from the request.  Nor is a host,
+    or anybody could make this server send requests to an address they choose.
+    """
+    from pebble.core.web_helpers import read_json_or_400, require_storage_or_503, signed_in_person
+
+    storage, err = require_storage_or_503(request)
+    if err:
+        return err
+    user_id = signed_in_person(request)
+    if not user_id or storage.get_user(user_id) is None:
+        return JSONResponse(
+            {"error": "Sign in with your own name and password for this"}, status_code=403
+        )
+    if request.method == "GET":
+        return JSONResponse(git_link.status(storage, user_id))
+    actor = _audit_context(request)
+    if request.method == "DELETE":
+        return git_link.unlink(storage, user_id, actor)
+
+    body = await read_json_or_400(request)
+    if isinstance(body, JSONResponse):
+        return body
+    return await git_link.link(
+        storage,
+        user_id,
+        actor,
+        token=str(body.get("token") or "").strip(),
+        host=git_link.status(storage, user_id)["host"],
+        accept_wide=bool(body.get("accept_wide_scopes")),
+        must_be_known=True,
     )
 
 
@@ -15316,6 +15248,7 @@ def create_app(
                         mcp_oauth_clear_pending,
                         methods=["DELETE"],
                     ),
+                    Route("/api/github", own_git, methods=["GET", "PUT", "DELETE"]),
                     Route("/api/devices", devices.list_mine),
                     WebSocketRoute("/api/devices/connect", devices.connect),
                     Route(

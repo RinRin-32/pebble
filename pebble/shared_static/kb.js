@@ -51,6 +51,7 @@ document.addEventListener("keydown", function (e) {
   if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
   const login = document.getElementById("login-overlay");
   if (login && login.style.display !== "none") return;
+  if (document.querySelector("dialog:modal")) return;
   if (e.key === "?" && !e.ctrlKey && !e.metaKey) {
     e.preventDefault();
     showKbHelp();

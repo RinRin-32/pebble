@@ -1,0 +1,477 @@
+/* The settings page (settings_frame.js) and what its pages are built from
+   (console/settings_pages.js).  Moss is set here, for this page only. */
+.settings {
+  --moss: #a3c181;
+  --moss-ink: #14190f;
+  --moss-soft: rgba(163, 193, 129, 0.13);
+  --moss-on: #7d9c5e;
+  --edge: #59606b;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: var(--bg);
+  color: var(--ink-2);
+  color-scheme: dark;
+  font: 15px/1.45 var(--font-ui);
+}
+[data-theme="light"] .settings {
+  --moss: #4f6b36;
+  --moss-ink: #fff;
+  --moss-soft: rgba(79, 107, 54, 0.1);
+  --moss-on: #5f7f43;
+  --edge: #8b8d85;
+  color-scheme: light;
+}
+.settings[open] {
+  display: flex;
+}
+.settings button,
+.settings select,
+.settings input {
+  color: inherit;
+  font: inherit;
+}
+.settings button {
+  cursor: pointer;
+}
+.settings :focus-visible {
+  outline: 2px solid var(--moss);
+  outline-offset: 2px;
+}
+.settings h2:focus {
+  outline: none;
+}
+.set-bar,
+.settings .rail-dock {
+  display: none;
+}
+
+/* ----- the list ----- */
+.set-side {
+  flex: none;
+  width: 272px;
+  overflow-y: auto;
+  padding: 18px 12px;
+  border-right: 1px solid var(--hair);
+  background: var(--panel);
+}
+.set-side h1 {
+  margin: 10px 10px 12px;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 650;
+}
+.set-back {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font-size: 14px;
+}
+.settings .set-back,
+.set-group {
+  color: var(--ink-3);
+}
+.set-group {
+  margin: 18px 10px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.set-box + .set-box {
+  margin-top: 14px;
+}
+.set-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  text-align: left;
+}
+.set-nav:hover {
+  background: var(--panel-2);
+}
+.set-nav svg {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.set-nav[aria-current] {
+  background: var(--moss-soft);
+  font-weight: 600;
+}
+.settings .set-nav[aria-current] {
+  color: var(--ink);
+}
+.set-nav[aria-current] svg {
+  stroke: var(--moss);
+}
+
+/* ----- a page ----- */
+.set-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 48px 40px;
+}
+.set-page {
+  max-width: 720px;
+  margin: 0 auto;
+}
+.set-page > h2 {
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 650;
+}
+.set-lead {
+  margin: 4px 0 26px;
+  color: var(--ink-3);
+}
+.set-body h3 {
+  margin: 28px 0 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.set-body h3:first-child {
+  margin-top: 0;
+}
+.set-card {
+  overflow: hidden;
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 12px 20px;
+  min-height: 66px;
+  padding: 14px 18px;
+}
+.set-row + .set-row {
+  border-top: 1px solid var(--hair);
+}
+.set-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.set-text b {
+  display: block;
+  color: var(--ink);
+  font-weight: 550;
+}
+.set-text small,
+.set-note {
+  color: var(--ink-3);
+  font-size: 13.5px;
+}
+.set-text small {
+  display: block;
+  margin-top: 1px;
+}
+.set-note {
+  margin: 10px 4px 0;
+}
+.set-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+.set-btn,
+.settings select,
+.set-input {
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+.settings .set-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.settings .set-btn--main {
+  border-color: transparent;
+  background: var(--moss);
+  color: var(--moss-ink);
+}
+.settings .set-btn--bad {
+  color: var(--err);
+}
+.set-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings select {
+  width: 220px;
+}
+.set-input {
+  width: 100%;
+  background: var(--bg);
+}
+.set-control > .set-input {
+  width: 220px;
+}
+.set-form > * + * {
+  margin-top: 12px;
+}
+.set-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.set-tag {
+  padding: 3px 11px;
+  border-radius: 20px;
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.set-seg {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  background: var(--panel-2);
+}
+.set-seg label {
+  position: relative;
+  flex: 1;
+  padding: 6px 14px;
+  border-radius: 8px;
+  color: var(--ink-3);
+  text-align: center;
+  cursor: pointer;
+}
+.set-seg input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.set-seg label:has(:checked) {
+  background: var(--moss-soft);
+  box-shadow: inset 0 0 0 1px var(--moss);
+  color: var(--ink);
+  font-weight: 600;
+}
+.set-seg label:has(:focus-visible) {
+  outline: 2px solid var(--moss);
+  outline-offset: 2px;
+}
+.set-switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: var(--panel-2);
+  appearance: none;
+  cursor: pointer;
+}
+.set-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.set-switch:checked {
+  border-color: transparent;
+  background: var(--moss-on);
+}
+.set-switch:checked::after {
+  left: 21px;
+  background: #fff;
+}
+.set-pick {
+  display: flex;
+  gap: 14px;
+  padding: 16px 18px;
+  cursor: pointer;
+}
+.set-pick + .set-pick {
+  border-top: 1px solid var(--hair);
+}
+.set-pick:has(:checked) {
+  background: var(--moss-soft);
+}
+.set-pick input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--moss);
+}
+
+/* ----- the person's icon in the phone's bottom row ----- */
+.rail-dock .rail-dock-user {
+  border-color: transparent;
+  background: var(--panel);
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 4px var(--moss, #7d9c5e);
+  font-size: 14px;
+  font-weight: 600;
+}
+.rail-dock .rail-dock-user::before {
+  content: none;
+}
+
+@media (max-width: 768px) {
+  .settings {
+    height: var(--pb-app-h, 100dvh);
+    font-size: 16px;
+  }
+  .settings[open] {
+    flex-direction: column;
+  }
+  .set-bar {
+    display: flex;
+    flex: none;
+    align-items: center;
+    padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
+  }
+  .set-bar-btn {
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 22px;
+    background: none;
+    font-size: 26px !important;
+    line-height: 1 !important;
+  }
+  .set-bar-title {
+    flex: 1;
+    color: var(--ink);
+    font-size: 17px;
+    font-weight: 600;
+    text-align: center;
+  }
+  .settings[data-view="list"] .set-main,
+  .settings[data-view="page"] .set-side,
+  .set-back,
+  .set-side h1 {
+    display: none;
+  }
+  .settings[data-view="list"] .set-bar-btn:first-child,
+  .settings[data-view="page"] .set-bar-btn:last-child {
+    visibility: hidden;
+  }
+  .set-side {
+    flex: 1;
+    width: 100%;
+    padding: 4px 14px 14px;
+    border: 0;
+    background: none;
+  }
+  .set-box {
+    overflow: hidden;
+    border: 1px solid var(--hair);
+    border-radius: 16px;
+    background: var(--panel);
+  }
+  .set-group {
+    margin: 22px 12px 7px;
+  }
+  .set-nav {
+    min-height: 52px;
+    padding: 0 14px;
+    border-radius: 0;
+  }
+  .set-nav + .set-nav {
+    border-top: 1px solid var(--hair);
+  }
+  .set-nav:focus-visible {
+    outline-offset: -3px;
+  }
+  .set-nav-value {
+    margin-left: auto;
+    color: var(--ink-3);
+    font-size: 14px;
+  }
+  .set-nav:not(.set-out)::after {
+    content: "›";
+    margin-left: auto;
+    color: var(--ink-4);
+  }
+  .set-nav:has(.set-nav-value)::after {
+    margin-left: 0;
+  }
+  .set-main {
+    padding: 0 16px 24px;
+  }
+  /* the bar shows it; screen readers still get the heading */
+  .set-page > h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .set-lead {
+    margin: 4px 4px 18px;
+    font-size: 15px;
+  }
+  .set-row {
+    padding: 13px 16px;
+  }
+  .set-row--stack {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .set-row--stack .set-seg,
+  .set-row--stack select,
+  .set-row--stack .set-input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .set-btn,
+  .settings select,
+  .set-input,
+  .set-seg label {
+    min-height: 44px;
+  }
+  .set-seg label {
+    padding: 10px 6px;
+  }
+  .settings .rail-dock {
+    display: flex;
+    flex: none;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+  body:has(.rail-history[hidden]) .settings .rail-dock-search {
+    display: none;
+  }
+  .settings .rail-dock-new {
+    background: var(--panel) !important;
+    border-color: var(--hair-2) !important;
+    color: var(--ink) !important;
+  }
+}
