@@ -45,7 +45,7 @@ docker compose exec node-1 /app/.venv/bin/python -P -m pebble.core.preflight
 
 A `!` line is an optional capability that is off — dispatch degrades rather than
 breaking (no Nix means the base image's runtimes; no codegraph means the agent
-greps). A `✗` line means dispatch will not work, and names the fix.
+greps) — or, for `secrets`, a warning that commands can read a token. A `✗` line means dispatch will not work, and names the fix.
 
 **What the stack needs, and why each one bites:**
 
@@ -161,6 +161,9 @@ docker compose exec -it node-1 cleanenv -i HOME=/home/turnstone \
 `docker compose exec` gives what it starts all secrets of the container, where
 agents' commands can read them. `cleanenv -i` starts a program without them; use it
 for every shell you open in a node.
+
+If you use `cap_drop`, drop `ALL` or nothing. Without only `NET_BIND_SERVICE`,
+`cleanenv` and process 1 no longer hide their environment.
 
 **Do not mount your own `~/.claude` or `~/.claude.json`.** Any command an agent
 runs could add a hook to the settings there, and it would run on your machine, as

@@ -38,6 +38,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   `pebble-doctor` and the preflight warn about it.
 - Shells and logins in a node: `docker compose exec node-1 cleanenv -i …`, since
   `docker compose exec` alone shows the container's secrets to commands.
+- The image starts through `tini`, which drops `TMPDIR`, `LD_LIBRARY_PATH` and
+  `RES_OPTIONS` if you set them on the container. With `cap_drop`, drop `ALL` or
+  nothing: without only `NET_BIND_SERVICE`, commands can read the server's secrets.
 - Commands no longer get variables that hold a URL with a password in it, except
   proxies and package indexes.
 - **Do not mount your own `~/.claude` into the nodes any more.** Give the coding

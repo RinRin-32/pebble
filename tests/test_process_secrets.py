@@ -398,22 +398,52 @@ def test_entrypoint() -> None:
     text = _without_comments("docker/entrypoint.sh")
     assert "/app/.venv/bin/python -P -m pebble.core.storage._migrate" in text
     assert text.rstrip().endswith('exec "$@"')
+    assert "PEBBLE_TLS_PEM_DIR" in text and "/run/pebble/tls-pem-dir" in text
+
+
+def _process(proc: Path, pid: str, parent: str, cmdline: bytes, environ: bytes) -> None:
+    (proc / pid).mkdir()
+    (proc / pid / "cmdline").write_bytes(cmdline)
+    (proc / pid / "stat").write_text(f"{pid} (a) b) S {parent} 1 1")
+    (proc / pid / "environ").write_bytes(environ)
 
 
 def test_exposed_secrets_are_found_but_not_shown(tmp_path: Path) -> None:
-    def process(pid: str, cmdline: bytes, environ: bytes) -> None:
-        (tmp_path / pid).mkdir()
-        (tmp_path / pid / "cmdline").write_bytes(cmdline)
-        (tmp_path / pid / "environ").write_bytes(environ)
+    secret = b"PATH=/bin\0PEBBLE_JWT_SECRET=fake-jwt\0"
+    _process(tmp_path, "900001", "0", b"/usr/bin/tini\0--\0", b"PATH=/bin\0")
+    _process(tmp_path, "900002", "900001", b"sh\0-c\0x\0", secret)
+    server = b"python\0/bin/pebble-server\0--api-key\0fake-api\0"
+    _process(tmp_path, "900003", "900002", server, b"PATH=/bin\0")
+    _process(tmp_path, "900004", "900003", b"mcp-thing\0", b"THING_TOKEN=fake-thing\0")
+    _process(tmp_path, "900005", "900003", b"rg\0x\0", b"PATH=/bin\0OPENAI_API_KEY=\0")
+    _process(tmp_path, "900006", "0", b"bash\0", secret)
+    _process(tmp_path, "900008", "900006", b"sleep\0", secret)
+    _process(tmp_path, "900009", "900004", b"node\0", secret)
+    (tmp_path / "900007").mkdir()  # not readable, or gone
+    found = protect.exposed_secrets(tmp_path)
+    text = " ".join(f.what for f in found)
+    assert "fake-" not in text
+    assert {f.what.split()[1]: f.tool for f in found} == {
+        "900002": False,  # the shell of an old compose file
+        "900003": False,
+        "900004": True,
+        "900006": False,  # docker exec
+        "900008": False,
+        "900009": True,
+    }
 
-    process("900001", b"sh\0-c\0x\0", b"PATH=/bin\0PEBBLE_JWT_SECRET=fake-jwt\0")
-    process("900002", b"/bin/pebble-server\0--api-key\0fake-api\0", b"PATH=/bin\0")
-    process("900003", b"rg\0x\0", b"PATH=/bin\0OPENAI_API_KEY=\0")
-    (tmp_path / "900004").mkdir()  # not readable, or gone
-    found = sorted(protect.exposed_secrets(tmp_path))
-    assert len(found) == 2
-    assert "(sh)" in found[0] + found[1] and "(pebble-server)" in found[0] + found[1]
-    assert "fake-" not in "".join(found)
+
+@pytest.mark.parametrize("tool", [True, False])
+def test_preflight_only_warns_about_exposed_secrets(
+    monkeypatch: pytest.MonkeyPatch, tool: bool
+) -> None:
+    from pebble.core import preflight
+
+    monkeypatch.setattr(protect, "exposed_secrets", lambda: [protect.Exposed("process 7", tool)])
+    check = preflight._check_exposed_secrets()
+    assert not check.ok and check.severity == preflight.SEVERITY_OPTIONAL
+    assert ("compose file" in check.fix) is not tool
+    assert ("MCP server" in check.fix) is tool
 
 
 class TestLoginMounts:
