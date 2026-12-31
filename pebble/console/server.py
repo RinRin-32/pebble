@@ -3231,6 +3231,7 @@ async def proxy_non_api(request: Request) -> Response:
 # these; the /node/{id} lane must match.
 _PROXY_PASS_HEADERS = (
     "content-security-policy",
+    "x-frame-options",
     "x-content-type-options",
     "content-disposition",
     "cache-control",
@@ -15877,7 +15878,9 @@ def create_app(
 
 def _build_console_middleware(cors_origins: list[str] | None = None) -> list[Middleware]:
     """Build the middleware stack with optional CORS."""
-    stack: list[Middleware] = []
+    from pebble.core.web_helpers import FrameProtectionMiddleware
+
+    stack: list[Middleware] = [Middleware(FrameProtectionMiddleware)]
     if cors_origins:
         from pebble.core.web_helpers import cors_middleware
 

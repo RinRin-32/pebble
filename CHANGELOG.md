@@ -258,6 +258,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Other sites can no longer show pebble in a frame** and trick you into
+  clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.
