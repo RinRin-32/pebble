@@ -57,6 +57,11 @@ class _Site:
                 Route("/admin/schedules", server.admin_create_schedule, methods=["POST"]),
                 Route(_PLAN, server.admin_update_schedule, methods=["PUT"]),
                 Route(_PLAN, server.admin_delete_schedule, methods=["DELETE"]),
+                Route("/admin/schedules", server.admin_list_schedules),
+                Route("/admin/settings/{key:path}", server.admin_update_setting, methods=["PUT"]),
+                Route(
+                    "/admin/settings/{key:path}", server.admin_delete_setting, methods=["DELETE"]
+                ),
                 Route("/admin/roles", server.admin_create_role, methods=["POST"]),
                 Route(_ROLES, server.admin_update_role, methods=["PUT"]),
                 Route(_ROLES, server.admin_delete_role, methods=["DELETE"]),
@@ -86,7 +91,8 @@ class _Site:
     def do(self, who: str, method: str, path: str, body: Any = None) -> int:
         headers = {"as-user": who}
         answer = self.client.request(method, "/admin/" + path, json=body, headers=headers)
-        self.error = answer.json().get("error", "")
+        self.answer = answer.json()
+        self.error = self.answer.get("error", "")
         return answer.status_code
 
     def rights(self, who: str) -> set[str]:
@@ -270,6 +276,7 @@ def test_the_schedule_of_somebody_with_more_rights_stays(
     planner: _Site, change: dict[str, Any]
 ) -> None:
     before = _plan(planner, "ann")
+    planner.db.set_user_capabilities("ann", ["full_access"])
     assert planner.do("plans", "PUT", "schedules/plan", change) == 403
     assert planner.db.get_scheduled_task("plan") == before
     assert planner.do("service", "PUT", "schedules/plan", change) == 200

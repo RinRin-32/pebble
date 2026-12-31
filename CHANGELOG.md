@@ -18,6 +18,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
+  full access".** Without it the answer is 403. **Check after the update:** schedules with
+  "Auto-approve tool calls" stop running until the person who made them has the right (the
+  list marks them), also for administrators. The Discord and Slack bots with
+  `--auto-approve` ask people without the right. Scripts need a token of somebody with it.
+  A one-time schedule that is refused is used up and needs a new time. An administrator
+  can switch this off: `tools.auto_approve_requires_full_access`. Switching on
+  `tools.skip_permissions` in the settings now needs the full administration.
 - **Removing a person also ends what runs in their name.** Their schedules and the
   watches in their chats are switched off, and their extra rights and stored GitHub token are
   deleted. Schedules of people who were

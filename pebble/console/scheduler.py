@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from pebble.sdk._types import TurnstoneAPIError
 from pebble.sdk.server import TurnstoneServer
 
 if TYPE_CHECKING:
@@ -352,8 +353,11 @@ class TaskScheduler:
                 client_type="scheduled",
             )
             ws_id = resp.ws_id
-        except Exception:
-            self._record_failure(task, now, f"SDK dispatch to {node_id} failed")
+        except Exception as exc:
+            why = f"SDK dispatch to {node_id} failed"
+            if isinstance(exc, TurnstoneAPIError) and exc.status_code == 403:
+                why = exc.message
+            self._record_failure(task, now, why)
             log.warning("scheduler.sdk_dispatch_failed", node_id=node_id, exc_info=True)
             return
 
