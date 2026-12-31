@@ -3,6 +3,7 @@
 // What is on the pages comes from window.TS_SETTINGS (console/settings_pages.js):
 //   groups()  -> [{ title, pages: [{ id, label, icon, lead, render, value }] }]
 //   find(id)  -> the page for an id this person may open, else null
+// A page with a `parent` is not in the menu; it leads back to that page.
 // The address says where one is: #settings, #settings/voice.
 
 const PHONE = "(max-width: 768px)";
@@ -47,7 +48,7 @@ export class SettingsFrame {
     this.dialog = el("dialog", "settings");
     this.dialog.setAttribute("aria-label", "Settings");
     this.back = button("set-bar-btn", "‹", () => this.toList());
-    this.back.setAttribute("aria-label", "All settings");
+    this.back.setAttribute("aria-label", "Back");
     this.title = el("span", "set-bar-title");
     this.title.setAttribute("aria-hidden", "true");
     this.close = button("set-bar-btn", "×", () => this.leave());
@@ -149,13 +150,23 @@ export class SettingsFrame {
   toList() {
     if (this.depth > 1) history.back();
     else {
-      this.show("", this.depth);
+      const page = this.page && this.content.find(this.page);
+      this.show((page && page.parent) || "", this.depth);
       history.replaceState(
-        { view: "settings", page: "", depth: this.depth },
+        { view: "settings", page: this.page, depth: this.depth },
         "",
         this.address(),
       );
     }
+  }
+
+  /** What is at the top of page `id`, once it is known. */
+  describe(id, { label, lead, face = "" }) {
+    if (this.page !== id) return;
+    this.title.textContent = this.heading.textContent = label;
+    this.lead.textContent = lead;
+    this.face.textContent = face;
+    this.face.hidden = !face;
   }
 
   hide() {
@@ -177,21 +188,35 @@ export class SettingsFrame {
     this.title.textContent = page ? page.label : "Settings";
     this.renderSide(page ? page.parent || page.id : "");
     this.main.replaceChildren();
-    let heading = null;
     if (page) {
       const box = el("div", "set-page");
-      heading = el("h2", "", page.label);
-      heading.tabIndex = -1;
+      const above = page.parent && this.content.find(page.parent);
+      if (above)
+        box.append(
+          button("set-back", "‹ " + above.label, () => this.open(above.id)),
+        );
+      this.heading = el("h2");
+      this.heading.tabIndex = -1;
+      this.lead = el("p", "set-lead");
+      this.face = el("span", "set-face");
+      this.face.setAttribute("aria-hidden", "true");
+      const words = el("div");
+      words.append(this.heading, this.lead);
+      const head = el("div", "set-head");
+      head.append(this.face, words);
       const root = el("div", "set-body");
-      box.append(heading, el("p", "set-lead", page.lead), root);
+      box.append(head, root);
       this.main.append(box);
       this.main.scrollTop = 0;
+      this.describe(this.page, page);
       page.render(root);
     }
     if (!wasOpen) this.dialog.showModal();
     const at = (key) => this.side.querySelector(`[data-page="${key}"]`);
     const target =
-      phone && page ? heading : at(this.page) || at(before) || this.close;
+      page && (phone || page.parent)
+        ? this.heading
+        : at(this.page) || at(before) || this.close;
     target.focus();
   }
 

@@ -1,12 +1,12 @@
 /* Admin panel — user & token management for pebble console */
 
-let _adminTab = "users";
+let _adminTab = "tokens";
 let _adminUsers = [];
 // In-flight /admin/users request, so N pickers opening at once make ONE call
 // and none of them race each other's writes to _adminUsers.
 let _adminUsersInFlight = null;
 
-// Every user picker in the console reads _adminUsers. Only the Users tab ever
+// Every user picker in the console reads _adminUsers. Only the Users page once
 // filled it, so opening Tokens (or Channels, or the audit filter) first showed
 // an empty dropdown until you visited Users and came back — the list was not
 // slow, it had never been requested.
@@ -174,7 +174,8 @@ function adminTabAllowed(tab) {
 
 function _firstAllowedAdminTab() {
   for (const grp of ADMIN_IA) {
-    for (const t of grp.tabs) if (adminTabAllowed(t.tab)) return t.tab;
+    for (const t of grp.tabs)
+      if (adminTabAllowed(t.tab) && !window.TS_SETTINGS.has(t.tab)) return t.tab;
   }
   return null;
 }
@@ -204,8 +205,18 @@ window.TS_ADMIN.onTabChange = function (cb) {
 window.TS_ADMIN.getActiveTab = function () {
   return _adminTab;
 };
-window.TS_ADMIN.openTab = function (tab) {
+/** With a person, "tokens" and "channels" open at theirs. */
+window.TS_ADMIN.openTab = function (tab, userId) {
   showAdmin(tab);
+  if (!userId) return;
+  const [id, load] =
+    tab === "tokens"
+      ? ["admin-token-user", loadAdminTokens]
+      : ["admin-channel-user", loadAdminChannels];
+  _ensureAdminUsers().then(function () {
+    document.getElementById(id).value = userId;
+    load();
+  });
 };
 
 // ---------------------------------------------------------------------------
@@ -213,31 +224,41 @@ window.TS_ADMIN.openTab = function (tab) {
 // ---------------------------------------------------------------------------
 
 function showAdmin(tab) {
-  // Tabs of old that are a person's own settings now.
-  if (tab && window.TS_SETTINGS.isPersonal(tab)) {
+  // Tabs of old that are pages of the settings now.
+  if (tab && window.TS_SETTINGS.has(tab)) {
     window.TS_SHELL.settings.open(tab);
     return;
   }
-  if (tab ? !adminTabAllowed(tab) : !_firstAllowedAdminTab()) return;
+  if (tab && !adminTabAllowed(tab)) return;
+  if (!tab && !_firstAllowedAdminTab()) {
+    window.TS_SHELL.settings.open();
+    return;
+  }
   // The admin surface is a singleton pane now — the L-shell PaneManager owns
   // show/hide and the rail's Manage groups are its navigation.  Open/focus the
   // pane (its onMount adopts #view-admin), then activate a tab the user may see.
   const pm = window.TS_SHELL && window.TS_SHELL.panes;
   if (pm && pm.hasType("admin")) pm.openPane("admin");
 
-  const target =
-    tab ||
-    (_adminTab && adminTabAllowed(_adminTab)
-      ? _adminTab
-      : _firstAllowedAdminTab());
-  switchAdminTab(target);
+  switchAdminTab(tab || _adminTabToShow());
 }
+
+function _adminTabToShow() {
+  return adminTabAllowed(_adminTab) ? _adminTab : _firstAllowedAdminTab();
+}
+
+// The pane is back after a reload, before anybody chose a tab.
+let _adminTabShown = false;
+window.TS_ADMIN.fill = function () {
+  const tab = _adminTabToShow();
+  if (!_adminTabShown && tab) switchAdminTab(tab);
+};
 
 function switchAdminTab(tab) {
   const tabChanged = tab !== _adminTab;
   _adminTab = tab;
+  _adminTabShown = true;
   const panels = [
-    "users",
     "tokens",
     "coding-jobs",
     "knowledge",
@@ -246,7 +267,6 @@ function switchAdminTab(tab) {
     "watches",
     "projects",
     "personas",
-    "roles",
     "policies",
     "skills",
     "usage",
@@ -275,7 +295,6 @@ function switchAdminTab(tab) {
     if (contentEl) contentEl.scrollTop = 0;
   }
 
-  if (tab === "users") loadAdminUsers();
   if (tab === "coding-jobs") loadCodingJobs();
   if (tab === "knowledge") loadKnowledge();
   if (tab === "skills-graph") loadSkillsGraph();
@@ -285,7 +304,6 @@ function switchAdminTab(tab) {
   if (tab === "watches") loadAdminWatches();
   if (tab === "projects") loadAdminProjects();
   if (tab === "personas") loadAdminPersonas();
-  if (tab === "roles") loadGovRoles();
   if (tab === "policies") loadGovPolicies();
   if (tab === "skills") loadGovSkills();
   if (tab === "usage") loadGovUsage();
@@ -510,418 +528,6 @@ function _initKebabMenus() {
     true,
   );
   window.addEventListener("resize", _closeAllKebabs);
-}
-
-// ---------------------------------------------------------------------------
-// Users
-// ---------------------------------------------------------------------------
-
-function loadAdminUsers() {
-  // Paint the cached list immediately when there is one, so revisiting the
-  // tab does not blank the table for a round trip, then refresh behind it.
-  if (_adminUsers.length) _renderUsers(_adminUsers);
-  _ensureAdminUsers(true).then(function (users) {
-    if (!users.length) {
-      // Genuinely empty and a failed fetch are different; _ensureAdminUsers
-      // preserves the last known list, so an empty result here means empty.
-      setSafeHtml(
-        document.getElementById("admin-users-table"),
-        '<div class="dashboard-empty">No users yet. Create one to get started.</div>',
-      );
-    } else {
-      _renderUsers(users);
-    }
-    _populateTokenUserSelect();
-  });
-}
-
-function _renderUsers(users) {
-  const container = document.getElementById("admin-users-table");
-  if (!users.length) {
-    setSafeHtml(
-      container,
-      '<div class="dashboard-empty">No users yet. Create one to get started.</div>',
-    );
-    return;
-  }
-  let html = "";
-  for (let i = 0; i < users.length; i++) {
-    const u = users[i];
-    html +=
-      '<div class="admin-row" role="listitem" data-expandable data-user-id="' +
-      escapeHtml(u.user_id) +
-      '" data-username="' +
-      escapeHtml(u.username) +
-      '" tabindex="0" aria-expanded="false">' +
-      '<span class="admin-col admin-col-username">' +
-      '<span class="admin-expand-indicator" aria-hidden="true">\u25b8</span>' +
-      escapeHtml(u.username) +
-      "</span>" +
-      '<span class="admin-col admin-col-name">' +
-      escapeHtml(u.display_name) +
-      "</span>" +
-      '<span class="admin-col admin-col-created">' +
-      escapeHtml(u.created || "").slice(0, 10) +
-      "</span>" +
-      '<span class="admin-col admin-col-actions">' +
-      _kebabMenu([
-        {
-          label: "roles",
-          title: "Manage roles",
-          attrs: { "data-user-roles": u.user_id },
-        },
-        {
-          label: "access",
-          title: "Model & persona access",
-          attrs: { "data-user-access": u.user_id },
-        },
-        {
-          label: "delete",
-          kind: "danger",
-          title: "Delete user",
-          attrs: { "data-delete-user": u.user_id, "data-username": u.username },
-        },
-      ]) +
-      "</span>" +
-      "</div>";
-  }
-  setSafeHtml(container, html);
-  // Bind roles buttons
-  const roleBtns = container.querySelectorAll("[data-user-roles]");
-  for (let rj = 0; rj < roleBtns.length; rj++) {
-    roleBtns[rj].addEventListener("click", function () {
-      showUserRolesModal(this.getAttribute("data-user-roles"));
-    });
-  }
-  // Bind access (model/persona allow-list) buttons
-  const accessBtns = container.querySelectorAll("[data-user-access]");
-  for (let aj = 0; aj < accessBtns.length; aj++) {
-    accessBtns[aj].addEventListener("click", function () {
-      showUserAccessModal(this.getAttribute("data-user-access"));
-    });
-  }
-  // Bind delete buttons via delegation (avoids inline JS injection)
-  const btns = container.querySelectorAll("[data-delete-user]");
-  for (let j = 0; j < btns.length; j++) {
-    btns[j].addEventListener("click", function () {
-      confirmDeleteUser(
-        this.getAttribute("data-delete-user"),
-        this.getAttribute("data-username"),
-      );
-    });
-  }
-  // Bind expandable row click + keyboard handlers for OIDC detail panel
-  const rows = container.querySelectorAll(".admin-row[data-expandable]");
-  for (let k = 0; k < rows.length; k++) {
-    (function (row) {
-      const _expand = function () {
-        const uid = row.getAttribute("data-user-id");
-        const uname = row.getAttribute("data-username");
-        _toggleOidcPanel(uid, uname, row);
-      };
-      row.addEventListener("click", function (e) {
-        // Clicks on the row's action menu (kebab trigger or any item) must
-        // not also toggle the OIDC detail panel.
-        if (
-          e.target.closest(".admin-kebab") ||
-          e.target.closest(".admin-btn-danger") ||
-          e.target.closest(".admin-btn-action")
-        )
-          return;
-        _expand();
-      });
-      row.addEventListener("keydown", function (e) {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          _expand();
-        }
-      });
-    })(rows[k]);
-  }
-}
-
-function confirmDeleteUser(userId, username) {
-  showConfirmModal(
-    "Delete User",
-    "Delete user \u2018" +
-      username +
-      "\u2019 and all their tokens and channel links? This cannot be undone.",
-    "Delete",
-    function () {
-      authFetch("/v1/api/admin/users/" + encodeURIComponent(userId), {
-        method: "DELETE",
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error("Delete failed");
-          showToast("User '" + username + "' deleted");
-          loadAdminUsers();
-        })
-        .catch(function () {
-          showToast("Failed to delete user");
-        });
-    },
-  );
-}
-
-// ---------------------------------------------------------------------------
-// OIDC identity expansion in Users tab
-// ---------------------------------------------------------------------------
-
-function _toggleOidcPanel(userId, username, rowEl) {
-  const existing = rowEl.nextElementSibling;
-  if (existing && existing.classList.contains("oidc-detail-panel")) {
-    // Collapse
-    existing.style.maxHeight = "0";
-    const indicator = rowEl.querySelector(".admin-expand-indicator");
-    if (indicator) indicator.classList.remove("expanded");
-    rowEl.setAttribute("aria-expanded", "false");
-    setTimeout(function () {
-      if (existing.parentNode) existing.remove();
-    }, 160);
-    return;
-  }
-  // Collapse any other open panel first
-  const openPanels = document.querySelectorAll(
-    "#admin-users-table .oidc-detail-panel",
-  );
-  for (let i = 0; i < openPanels.length; i++) {
-    openPanels[i].style.maxHeight = "0";
-    const prevRow = openPanels[i].previousElementSibling;
-    if (prevRow) {
-      const ind = prevRow.querySelector(".admin-expand-indicator");
-      if (ind) ind.classList.remove("expanded");
-      prevRow.setAttribute("aria-expanded", "false");
-    }
-    (function (panel) {
-      setTimeout(function () {
-        if (panel.parentNode) panel.remove();
-      }, 160);
-    })(openPanels[i]);
-  }
-  // Mark expanded
-  const indicator = rowEl.querySelector(".admin-expand-indicator");
-  if (indicator) indicator.classList.add("expanded");
-  rowEl.setAttribute("aria-expanded", "true");
-  // Create panel (role="none" so it doesn't break the parent role="list")
-  const panel = document.createElement("div");
-  panel.className = "oidc-detail-panel";
-  panel.setAttribute("role", "none");
-  setSafeHtml(
-    panel,
-    '<div class="oidc-detail-inner">' +
-      '<div class="oidc-detail-header">OIDC Identities</div>' +
-      '<div class="oidc-detail-body"><span class="oidc-detail-empty">Loading\u2026</span></div>' +
-      "</div>",
-  );
-  rowEl.after(panel);
-  // Animate open
-  requestAnimationFrame(function () {
-    panel.style.maxHeight = panel.scrollHeight + "px";
-  });
-  // Fetch identities
-  authFetch(
-    "/v1/api/admin/users/" + encodeURIComponent(userId) + "/oidc-identities",
-  )
-    .then(function (r) {
-      if (!r.ok) throw new Error("Failed");
-      return r.json();
-    })
-    .then(function (data) {
-      _renderOidcDetail(panel, data.oidc_identities || [], userId, username);
-    })
-    .catch(function () {
-      const body = panel.querySelector(".oidc-detail-body");
-      if (body)
-        setSafeHtml(
-          body,
-          '<span class="oidc-detail-empty">Failed to load</span>',
-        );
-    });
-}
-
-function _buildOidcRow(oid, userId, username) {
-  const shortIssuer = _issuerShortName(oid.issuer || "");
-  const shortSubject =
-    (oid.subject || "").length > 12
-      ? (oid.subject || "").slice(0, 12) + "\u2026"
-      : oid.subject || "";
-  const lastLogin = oid.last_login ? _relativeTime(oid.last_login) : "never";
-  return (
-    '<div class="oidc-identity-row">' +
-    '<span class="oidc-identity-issuer"><span class="scope-badge">' +
-    escapeHtml(shortIssuer) +
-    "</span></span>" +
-    '<span class="oidc-identity-subject" title="' +
-    escapeHtml(oid.subject || "") +
-    '">' +
-    escapeHtml(shortSubject) +
-    "</span>" +
-    '<span class="oidc-identity-email" title="' +
-    escapeHtml(oid.email || "") +
-    '">' +
-    escapeHtml(oid.email || "\u2014") +
-    "</span>" +
-    '<span class="oidc-identity-time">' +
-    escapeHtml(lastLogin) +
-    "</span>" +
-    '<span class="oidc-identity-actions">' +
-    '<button class="admin-btn-danger" aria-label="Unlink ' +
-    escapeHtml(shortIssuer) +
-    " identity " +
-    escapeHtml(shortSubject) +
-    '" data-oidc-issuer="' +
-    escapeHtml(oid.issuer || "") +
-    '" data-oidc-subject="' +
-    escapeHtml(oid.subject || "") +
-    '" data-oidc-username="' +
-    escapeHtml(username) +
-    '" data-oidc-user-id="' +
-    escapeHtml(userId) +
-    '">unlink</button>' +
-    "</span></div>"
-  );
-}
-
-function _renderOidcDetail(panel, identities, userId, username) {
-  const body = panel.querySelector(".oidc-detail-body");
-  if (!body) return;
-  if (!identities.length) {
-    setSafeHtml(
-      body,
-      '<span class="oidc-detail-empty">No OIDC identities linked</span>',
-    );
-    panel.style.maxHeight = panel.scrollHeight + "px";
-    return;
-  }
-  let html = "";
-  for (let i = 0; i < identities.length; i++) {
-    html += _buildOidcRow(identities[i], userId, username);
-  }
-  setSafeHtml(body, html);
-  // Update panel height for animation
-  panel.style.maxHeight = panel.scrollHeight + "px";
-  // Bind unlink buttons
-  const btns = body.querySelectorAll("[data-oidc-issuer]");
-  for (let j = 0; j < btns.length; j++) {
-    btns[j].addEventListener("click", function (e) {
-      e.stopPropagation();
-      const issuer = this.getAttribute("data-oidc-issuer");
-      const subject = this.getAttribute("data-oidc-subject");
-      const uname = this.getAttribute("data-oidc-username");
-      const uid = this.getAttribute("data-oidc-user-id");
-      _confirmUnlinkOidc(issuer, subject, uname, uid);
-    });
-  }
-}
-
-function _confirmUnlinkOidc(issuer, subject, username, userId) {
-  const shortIssuer = _issuerShortName(issuer);
-  const shortSubject =
-    subject.length > 16 ? subject.slice(0, 16) + "\u2026" : subject;
-  showConfirmModal(
-    "Unlink OIDC Identity",
-    "Unlink " +
-      shortIssuer +
-      " identity \u2018" +
-      shortSubject +
-      "\u2019 from user " +
-      username +
-      "?\n\nThe user will need to log in via OIDC again to re-link.",
-    "Unlink",
-    function () {
-      authFetch(
-        "/v1/api/admin/oidc-identities?issuer=" +
-          encodeURIComponent(issuer) +
-          "&subject=" +
-          encodeURIComponent(subject),
-        { method: "DELETE" },
-      )
-        .then(function (r) {
-          if (!r.ok) throw new Error("Unlink failed");
-          showToast("OIDC identity unlinked");
-          // Refresh the panel content in place (no close/reopen flicker)
-          const allRows = document.querySelectorAll(
-            "#admin-users-table .admin-row[data-expandable]",
-          );
-          let targetRow = null;
-          for (let ri = 0; ri < allRows.length; ri++) {
-            if (allRows[ri].getAttribute("data-user-id") === userId) {
-              targetRow = allRows[ri];
-              break;
-            }
-          }
-          if (targetRow) {
-            const panel = targetRow.nextElementSibling;
-            if (panel && panel.classList.contains("oidc-detail-panel")) {
-              const body = panel.querySelector(".oidc-detail-body");
-              if (body)
-                setSafeHtml(
-                  body,
-                  '<span class="oidc-detail-empty">Loading\u2026</span>',
-                );
-              authFetch(
-                "/v1/api/admin/users/" +
-                  encodeURIComponent(userId) +
-                  "/oidc-identities",
-              )
-                .then(function (r2) {
-                  if (!r2.ok) throw new Error("Failed");
-                  return r2.json();
-                })
-                .then(function (data) {
-                  _renderOidcDetail(
-                    panel,
-                    data.oidc_identities || [],
-                    userId,
-                    username,
-                  );
-                })
-                .catch(function () {
-                  if (body)
-                    setSafeHtml(
-                      body,
-                      '<span class="oidc-detail-empty">Failed to load</span>',
-                    );
-                });
-            }
-          }
-        })
-        .catch(function () {
-          showToast("Failed to unlink OIDC identity");
-        });
-    },
-  );
-}
-
-function _issuerShortName(issuer) {
-  try {
-    const host = new URL(issuer).hostname;
-    if (host.includes("google")) return "google";
-    if (host.includes("microsoftonline") || host.includes("azure"))
-      return "azure";
-    if (host.includes("okta")) return "okta";
-    if (host.includes("auth0")) return "auth0";
-    if (host.includes("keycloak")) return "keycloak";
-    return host.replace(/^(login|accounts|auth|id|sso)\./, "");
-  } catch (e) {
-    return issuer || "unknown";
-  }
-}
-
-function _relativeTime(isoStr) {
-  try {
-    const then = new Date(
-      isoStr + (isoStr.includes("Z") || isoStr.includes("+") ? "" : "Z"),
-    );
-    const diff = (Date.now() - then.getTime()) / 1000;
-    if (diff < 60) return "just now";
-    if (diff < 3600) return Math.floor(diff / 60) + "m ago";
-    if (diff < 86400) return Math.floor(diff / 3600) + "h ago";
-    if (diff < 2592000) return Math.floor(diff / 86400) + "d ago";
-    return isoStr.slice(0, 10);
-  } catch (e) {
-    return isoStr || "unknown";
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2508,87 +2114,7 @@ function submitCreateChannel() {
 }
 
 // ---------------------------------------------------------------------------
-// Create User Modal
-// ---------------------------------------------------------------------------
-
-let _userWired = false;
-
-function _userWire() {
-  if (_userWired) return;
-  _userWired = true;
-  document
-    .getElementById("cu-submit")
-    .addEventListener("click", submitCreateUser);
-}
-
-function showCreateUserModal() {
-  _userWire();
-  const shelf = document.getElementById("user-shelf");
-  document.getElementById("user-shelf-error").classList.remove("is-visible");
-  document.getElementById("cu-username").value = "";
-  document.getElementById("cu-displayname").value = "";
-  document.getElementById("cu-password").value = "";
-  document.getElementById("cu-confirm").value = "";
-  window.TurnstoneHatch.openShelf(shelf);
-  document.getElementById("cu-username").focus();
-}
-
-function hideCreateUserModal() {
-  window.TurnstoneHatch.closeShelf(document.getElementById("user-shelf"));
-}
-
-function submitCreateUser() {
-  const shelf = document.getElementById("user-shelf");
-  const username = (document.getElementById("cu-username").value || "").trim();
-  const displayName = (
-    document.getElementById("cu-displayname").value || ""
-  ).trim();
-  const password = document.getElementById("cu-password").value || "";
-  const confirm = document.getElementById("cu-confirm").value || "";
-  const errEl = document.getElementById("user-shelf-error");
-
-  if (!username) return _showModalError(errEl, "Username is required");
-  if (!displayName) return _showModalError(errEl, "Display name is required");
-  if (!password) return _showModalError(errEl, "Password is required");
-  if (password.length < 8)
-    return _showModalError(errEl, "Password must be at least 8 characters");
-  if (password !== confirm)
-    return _showModalError(errEl, "Passwords do not match");
-
-  errEl.classList.remove("is-visible");
-  window.TurnstoneHatch.setBusy(shelf, true);
-  authFetch("/v1/api/admin/users", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      username: username,
-      display_name: displayName,
-      password: password,
-    }),
-  })
-    .then(function (r) {
-      if (r.status === 409) throw new Error("Username already taken");
-      if (!r.ok)
-        return r.json().then(function (d) {
-          throw new Error(d.error || "Failed");
-        });
-      return r.json();
-    })
-    .then(function () {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      hideCreateUserModal();
-      showToast("User '" + username + "' created");
-      loadAdminUsers();
-    })
-    .catch(function (err) {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      _showModalError(errEl, err.message || "Failed to create user");
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Projects (resource containers) — list + create/edit + member whitelist.
-// Clones the Users tab (loadAdminUsers / showCreateUserModal / _renderUsers).
 // The tab gates on project.read; the server re-gates each mutation on
 // project.{create,write,delete} + per-project ownership, so a read-only viewer
 // sees the list but every action 403s (surfaced inline / as a toast).

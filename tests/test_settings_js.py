@@ -210,6 +210,7 @@ class El {
   get textContent() { return this.own; }
   append(...k) { this.kids.push(...k); }
   replaceChildren(...k) { this.own = ""; this.kids = k; }
+  get lastChild() { return this.kids[this.kids.length - 1]; }
   get childElementCount() { return this.kids.length; }
   setAttribute(k, v) { this.attrs[k] = v; }
   getAttribute(k) { return this.attrs[k]; }
@@ -341,7 +342,7 @@ def _menu_follows(steps: str) -> Any:
         let rights = null;
         globalThis.sessionStorage = {{ getItem: () => rights }};
         window.TS_ADMIN = {{ isTabAllowed: (t) => (rights || "").split(",").includes(t),
-          getActiveTab: () => "users" }};
+          getActiveTab: () => "users", fill() {{}} }};
         const mountManage = (root) => {{
           root.replaceChildren(...(rights || "").split(",").filter(Boolean).map(() => new El("g")));
         }};
@@ -452,6 +453,9 @@ def test_each_settings_page_has_its_script() -> None:
     scripts = re.findall(r'<script src="/static/(\w+\.js)"', html)
     after = scripts[scripts.index("settings_pages.js") + 1 :]
     code = "".join((_ROOT / "console/static" / name).read_text("utf-8") for name in after)
-    loaders = re.findall(r"window\.(load\w+)\(root", _PAGES.read_text("utf-8"))
+    pages = _PAGES.read_text("utf-8")
+    loaders = re.findall(r"window\.(load\w+)\(root|load: \"(load\w+)\"|window\.(\w+Page)\(", pages)
+    loaders = ["".join(found) for found in loaders]
+    assert "loadPeople" in loaders and "rolePage" in loaders
     assert "loadBrowserLogins" in loaders
     assert [name for name in loaders if f"window.{name} = " not in code] == []

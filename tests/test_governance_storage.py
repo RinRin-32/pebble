@@ -102,6 +102,16 @@ class TestRoleCRUD:
         assert roles[0]["role_id"] == "r1"
         assert roles[0]["assigned_by"] == "admin"
 
+    def test_role_names_by_user(self, db):
+        db.create_role("r1", "b", "Writers", "write", builtin=False, org_id="")
+        db.create_role("r2", "a", "Editors", "read", builtin=False, org_id="")
+        for user in ("u1", "u2", "u3"):
+            db.create_user(user, user, user, "$2b$hash")
+        db.assign_role("u1", "r1")
+        db.assign_role("u1", "r2")
+        db.assign_role("u2", "r1")
+        assert db.role_names_by_user() == {"u1": ["Editors", "Writers"], "u2": ["Writers"]}
+
     def test_assign_role_idempotent(self, db):
         db.create_role("r1", "editor", "Editor", "read,write", builtin=False, org_id="")
         db.create_user("u1", "alice", "Alice", "$2b$hash")
