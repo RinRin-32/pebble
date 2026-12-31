@@ -8,6 +8,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Any
 
+from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
 if TYPE_CHECKING:
@@ -16,6 +17,34 @@ if TYPE_CHECKING:
     from starlette.middleware import Middleware
     from starlette.requests import Request
     from starlette.responses import JSONResponse, Response
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+class FrameProtectionMiddleware:
+    """Keep other sites from showing our pages in a frame (clickjacking).
+
+    A page that brings its own policy is left as it is.  Browsers ignore
+    ``X-Frame-Options`` once there is a ``frame-ancestors``, so adding ours next
+    to a ``DENY`` would loosen it.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def protected(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                if (
+                    headers.get("content-type", "").lower().startswith("text/html")
+                    and "content-security-policy" not in headers
+                    and "x-frame-options" not in headers
+                ):
+                    headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+                    headers["X-Frame-Options"] = "SAMEORIGIN"
+            await send(message)
+
+        await self.app(scope, receive, protected if scope["type"] == "http" else send)
 
 
 class UIFiles(StaticFiles):
