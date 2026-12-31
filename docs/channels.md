@@ -226,7 +226,8 @@ an orange embed with:
 Buttons use static `custom_id` values so they survive bot restarts.
 Correlation data (`ws_id`, `correlation_id`) is stored in the embed footer.
 
-**Auto-approval:** When `auto_approve` is true (via `--auto-approve`), or when
+**Auto-approval:** When `auto_approve` is true (via `--auto-approve`) and the
+person who wrote last has the right for it (see [auto-approve.md](auto-approve.md)), or when
 all tools in the request match the `auto_approve_tools` list in the adapter
 config, the bot auto-responds with approval and posts a
 "*Tool auto-approved.*" notice to the thread instead of showing buttons. The
@@ -250,7 +251,7 @@ still requiring manual approval for others).
 | `--server-url` | `PEBBLE_SERVER_URL` | `http://localhost:8080` | Server URL (single-node) |
 | `--console-url` | `PEBBLE_CONSOLE_URL` | — | Console URL (multi-node routing proxy) |
 | `--model` | — | server default | Default model for new workstreams |
-| `--auto-approve` | — | `false` | Auto-approve ALL tool calls (skips approval buttons entirely) |
+| `--auto-approve` | — | `false` | Auto-approve ALL tool calls, for people with the extra right "Turn on full access" |
 | `--http-host` | — | `127.0.0.1` | HTTP server bind address for notify endpoint |
 | `--http-port` | `PEBBLE_CHANNEL_PORT` | `8091` | HTTP server port |
 | `--log-level` | `PEBBLE_LOG_LEVEL` | `INFO` | Log level |

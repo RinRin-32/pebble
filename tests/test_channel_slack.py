@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from pebble.channels._routing import ASKS_BECAUSE
+
 slack_bolt = pytest.importorskip("slack_bolt")
 
 
@@ -736,7 +738,8 @@ class TestWsEventDispatch:
         text = client.chat_postMessage.call_args[1]["text"]
         assert "Something went wrong" in text
 
-    def test_approve_request_auto_approve(self) -> None:
+    @pytest.mark.parametrize("may", [True, False])
+    def test_approve_request_auto_approve(self, may: bool) -> None:
         from pebble.channels._routing import PolicyVerdict
         from pebble.channels.slack.bot import TurnstoneSlackBot
         from pebble.channels.slack.config import SlackConfig
@@ -760,6 +763,7 @@ class TestWsEventDispatch:
             ),
         ):
             bot = TurnstoneSlackBot(config, server_url="http://localhost:8080", storage=storage)
+        router.auto_approves = AsyncMock(return_value=may)
         bot.router = router  # type: ignore[attr-defined]
         bot._client = client  # type: ignore[attr-defined]
         bot.storage = None  # type: ignore[attr-defined]
@@ -770,7 +774,12 @@ class TestWsEventDispatch:
         route = SlackRoute(channel="C1", user_id="U1", thread_ts="123.456")
         _run(bot._on_ws_event("ws-1", route, event))  # type: ignore[attr-defined]
 
-        router.send_approval.assert_awaited_once_with("ws-1", "", approved=True)
+        router.auto_approves.assert_awaited_once_with("ws-1")
+        if may:
+            router.send_approval.assert_awaited_once_with("ws-1", "", approved=True)
+        else:  # it asks, and says why
+            router.send_approval.assert_not_awaited()
+            assert ASKS_BECAUSE in str(client.chat_postMessage.call_args[1]["blocks"])
 
     def test_approve_request_sends_approval_buttons(self) -> None:
         from pebble.channels.slack.routes import SlackRoute

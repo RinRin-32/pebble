@@ -200,6 +200,17 @@ def _build_registry() -> dict[str, SettingDef]:
             "and take actions without human review.",
         ),
         SettingDef(
+            "tools.auto_approve_requires_full_access",
+            "bool",
+            True,
+            "Chats that never ask need the right for full access",
+            "tools",
+            help="When enabled, a chat or a schedule can only start with every step approved in "
+            "advance (auto_approve) for a person with the extra right 'Turn on full access' "
+            "(Settings, Users). Switched off, everybody who may start chats can do that, also "
+            "without the right. Only somebody with the full administration can switch it off.",
+        ),
+        SettingDef(
             "tools.allow_private_network",
             "bool",
             False,

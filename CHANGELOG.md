@@ -18,6 +18,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
+  full access".** Without it the answer is 403. **Check after the update:** schedules with
+  "Auto-approve tool calls" stop running until the person who made them has the right (the
+  list marks them), also for administrators. The Discord and Slack bots with
+  `--auto-approve` ask people without the right. Scripts need a token of somebody with it.
+  An administrator can switch this off: `tools.auto_approve_requires_full_access`.
 - **Changing or switching on somebody else's schedule** needs every right that person has,
   since it runs as them. Everybody with the right for schedules can still switch it off or
   delete it.

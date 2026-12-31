@@ -23,7 +23,7 @@ import httpx
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import chunk_message
-from pebble.channels._routing import ChannelRouter, pop_cycle_entry, pop_ws_entries
+from pebble.channels._routing import ASKS_BECAUSE, ChannelRouter, pop_cycle_entry, pop_ws_entries
 from pebble.channels._sse import run_sse_stream
 from pebble.core.log import get_logger
 from pebble.sdk.events import (
@@ -807,7 +807,10 @@ class TurnstoneBot:
             await thread.send("*Tool approved by policy.*")
             policy_handled = True
 
-        if not policy_handled and (self.config.auto_approve or self._should_auto_approve(event)):
+        if not policy_handled and (
+            self._should_auto_approve(event)
+            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await thread.send("*Tool auto-approved.*")
         elif not policy_handled:
@@ -817,6 +820,8 @@ class TurnstoneBot:
                 description=text,
                 color=discord.Color.orange(),
             )
+            if self.config.auto_approve:
+                embed.add_field(name="Why", value=ASKS_BECAUSE, inline=False)
             # Include heuristic verdicts from approval items.
             for item in event.items:
                 verdict = item.get("verdict")
