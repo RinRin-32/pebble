@@ -446,6 +446,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Settings:** a repository with a name such as "constructor" no longer leaves the knowledge
+  page and the map of skills blank. "Change it" on an installed skill no longer drops what
+  you typed. The personas say that their choice of tools is no lock, and are not offered to
+  people whom the server refuses there.
 - **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
   when a skill is saved, which could also change its safety check. "Check again" keeps what
   you typed, and a text that is too long is refused instead of cut.

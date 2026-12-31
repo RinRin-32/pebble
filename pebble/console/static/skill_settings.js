@@ -167,9 +167,10 @@
     });
     const files = el("div");
     showFiles(files, s);
+    const { parts, touched } = form(s, models);
     root.replaceChildren(
-      ...originCard(s, again),
-      ...form(s, models),
+      ...originCard(s, again, touched),
+      ...parts,
       el("h3", "", "Files"),
       files,
       el("h3", "", "Safety check"),
@@ -207,7 +208,7 @@
     );
 
   /** Where it comes from, and making it one's own. */
-  function originCard(s, again) {
+  function originCard(s, again, touched) {
     const from =
       s.origin === "mcp" ? "The MCP server " + s.mcp_server : s.source_url;
     if (!s.readonly && s.origin !== "source") return [];
@@ -222,6 +223,11 @@
       rows.push(
         row("Make it your own", "To change its text and files.", [
           button("Change it", (b) => {
+            // The page is drawn anew after it.
+            if (touched()) {
+              showToast("Save what you changed below first", "error");
+              return;
+            }
             const question =
               "Make " +
               s.name +
@@ -375,6 +381,7 @@
   }
 
   // ----- the form -----
+  /** Its parts, and whether somebody changed how the skill runs. */
   function form(s, models) {
     const id = s.template_id || "";
     const fixed = Boolean(s.readonly);
@@ -705,7 +712,17 @@
       showSlots();
     }
 
-    return [
+    const state = () => {
+      try {
+        return JSON.stringify(running());
+      } catch {
+        return ""; // something in it is not finished
+      }
+    };
+    const before = state();
+    const touched = () => state() !== before;
+
+    const parts = [
       ...(id
         ? []
         : [note("A whole SKILL.md pasted into the text fills in the rest.")]),
@@ -733,6 +750,7 @@
       ).box,
       ...saving(id ? "Save" : "Add", save, back),
     ];
+    return { parts, touched };
   }
 
   // ----- finding one -----
@@ -871,7 +889,8 @@
     new: [
       "New skill",
       "",
-      async (root) => root.replaceChildren(...form({}, await modelList())),
+      async (root) =>
+        root.replaceChildren(...form({}, await modelList()).parts),
     ],
     find: ["Find a skill", "In the public list or on GitHub.", renderFind],
   };
