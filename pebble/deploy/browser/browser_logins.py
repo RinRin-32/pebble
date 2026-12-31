@@ -219,6 +219,32 @@ def folder(pid: int) -> Path:
     raise OSError("no browser")
 
 
+def strays(open_now: set[str], proc: Path = Path("/proc")) -> dict[int, Path | None]:
+    """Browsers without a session among *open_now*: process ids, with the folder.
+
+    One that was still starting when its session was closed can outlive that.
+    Whatever agent-browser starts for a session has its name in the environment.
+    """
+    found: dict[int, Path | None] = {}
+    for p in proc.glob("[0-9]*"):
+        with suppress(OSError, ValueError, IndexError):
+            env = dict(v.partition("=")[::2] for v in _strings(p / "environ"))
+            if env.get("AGENT_BROWSER_DAEMON") != "1":
+                continue
+            argv = _strings(p / "cmdline")
+            of = [a.split("=", 1)[1] for a in argv if a.startswith("--user-data-dir=")]
+            chromium = of and "crashpad" not in argv[0] and "--type=" not in " ".join(argv)
+            parent = int((p / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            alone = chromium and parent == 1  # what drove it is gone
+            if alone or env.get("AGENT_BROWSER_SESSION") not in open_now:
+                found[int(p.name)] = Path(of[0]) if chromium else None
+    return found
+
+
+def _strings(file: Path) -> list[str]:
+    return file.read_bytes().decode(errors="replace").split("\0")
+
+
 def control(pid: int) -> str:
     """Chromium's own control address.  Another one after each start."""
     lines = (folder(pid) / "DevToolsActivePort").read_text().split()

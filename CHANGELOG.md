@@ -125,7 +125,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   encrypted, yours alone and not used in shared chats, watches or schedules. On a
   saved site you are asked before every click and all typing, whatever is set to
   approve by itself.
-  Needs `PEBBLE_SECRET_KEY`.
+  Needs `PEBBLE_SECRET_KEY`. While you use a browser that keeps no logins, the live
+  window says so.
 - **Approve tools in voice mode.** The approval card appears there, with the
   call, its safety rating and the buttons, instead of sending you to the chat.
 - **Camera in voice mode.** With a model that watches video (the new "Video
