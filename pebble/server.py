@@ -4738,7 +4738,10 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[None, None]:
 
 def _build_middleware(cors_origins: list[str] | None = None) -> list[Middleware]:
     """Build the middleware stack with optional CORS."""
+    from pebble.core.web_helpers import FrameProtectionMiddleware
+
     stack: list[Middleware] = [
+        Middleware(FrameProtectionMiddleware),
         Middleware(LogContextMiddleware),
         Middleware(MetricsMiddleware),
     ]
