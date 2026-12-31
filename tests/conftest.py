@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
+import structlog
 
 
 def stop_loop_thread(loop: asyncio.AbstractEventLoop, thread: threading.Thread) -> None:
@@ -136,6 +137,25 @@ if TYPE_CHECKING:
 # error. Don't let the logging module turn that race into noisy stderr
 # tracebacks. (Process-global, test-only — product runtime keeps the default.)
 logging.raiseExceptions = False
+
+
+@pytest.fixture(autouse=True)
+def _logging_put_back() -> Iterator[None]:
+    """Undo what a test did to logging, which belongs to the whole process.
+
+    ``configure_logging()`` sets the level for all of pebble.  A test that left
+    it at ERROR made a later one miss the warning it looked for.
+    """
+    from pebble.core.log import _QUIET_LOGGERS
+
+    root = logging.getLogger()
+    handlers, config = list(root.handlers), structlog.get_config()
+    levels = {name: logging.getLogger(name).level for name in (None, *_QUIET_LOGGERS)}
+    yield
+    root.handlers[:] = handlers
+    structlog.configure(**config)
+    for name, level in levels.items():
+        logging.getLogger(name).setLevel(level)
 
 
 # Threads a test leaves running after teardown bleed into LATER tests' captured

@@ -252,16 +252,17 @@ def test_renew_callback_swallows_reload_hook_errors():
 # ── swap_context_cert (shared listener/client hot-swap) ───────────────────────
 
 
-def _tmp_pem_dirs() -> set[str]:
-    import glob
+@pytest.fixture
+def own_tmp(tmp_path, monkeypatch):
+    """A temp dir of its own: other tests make PEM dirs in the shared one meanwhile."""
     import tempfile
-    from pathlib import Path
 
-    return set(glob.glob(str(Path(tempfile.gettempdir()) / "lacme-pem-*")))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path
 
 
 @pytest.mark.anyio
-async def test_swap_context_cert_loads_and_leaves_no_temp_dir():
+async def test_swap_context_cert_loads_and_leaves_no_temp_dir(own_tmp):
     """The hot-swap loads the renewed cert and reclaims its temp PEM dir."""
     import ssl
 
@@ -273,13 +274,12 @@ async def test_swap_context_cert_loads_and_leaves_no_temp_dir():
     bundle = mgr._ca.issue(["server-1"])
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 
-    before = _tmp_pem_dirs()
     swap_context_cert(ctx, bundle, ca_pem=mgr.get_root_cert_pem())
-    assert _tmp_pem_dirs() == before  # no net leaked temp dir
+    assert not list(own_tmp.glob("lacme-pem-*"))
 
 
 @pytest.mark.anyio
-async def test_swap_context_cert_cleans_up_on_failure():
+async def test_swap_context_cert_cleans_up_on_failure(own_tmp):
     """A malformed bundle must not leave private-key material on disk."""
     import ssl
     from types import SimpleNamespace
@@ -292,7 +292,6 @@ async def test_swap_context_cert_cleans_up_on_failure():
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     bad = SimpleNamespace(domain="x", fullchain_pem=b"not a cert", key_pem=b"not a key")
 
-    before = _tmp_pem_dirs()
     with pytest.raises(ssl.SSLError):
         swap_context_cert(ctx, bad, ca_pem=mgr.get_root_cert_pem())
-    assert _tmp_pem_dirs() == before  # temp dir removed even on load failure
+    assert not list(own_tmp.glob("lacme-pem-*"))  # removed even on load failure
