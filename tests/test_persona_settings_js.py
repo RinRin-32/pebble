@@ -117,6 +117,8 @@ def test_only_what_changed_is_sent() -> None:
 def test_tools_can_be_all_none_or_some() -> None:
     assert _saved(_persona(), 'await set("Tools", "none");') == {"tool_allowlist": []}
     some = _persona(tool_allowlist=["bash", "x__y"])
+    run = _run("persona-x1", 'await set("Tools", "list"); await press("Save");', _persona())
+    assert "Choose at least one tool, or None" in run["text"] and run["sent"] == []
     assert _saved(some, 'await set("Tools", "all");') == {"tool_allowlist": None}
     assert _saved(some, 'await tick("memory");') == {"tool_allowlist": ["bash", "memory", "x__y"]}
     assert "bash" not in _run("persona-x1", "", _persona())["text"].split("|")
@@ -125,8 +127,11 @@ def test_tools_can_be_all_none_or_some() -> None:
 
 def test_another_kind_keeps_the_chosen_tools() -> None:
     some = _persona(tool_allowlist=["bash", "memory"])
-    body = _saved(some, 'await set("For", "coordinator"); out.other = named("Other tools").value;')
+    body = _saved(some, 'await set("For", "coordinator");')
     assert body == {"applies_to_kinds": ["coordinator"]}  # the names are the same
+    # What was ticked just before counts too.
+    body = _saved(some, 'await tick("memory"); await set("For", "coordinator");')
+    assert body["tool_allowlist"] == ["bash"]
     run = _run("persona-x1", 'await set("For", "coordinator");', some)
     assert "spawn" in run["text"].split("|") and "bash" not in run["text"].split("|")
 

@@ -255,8 +255,11 @@
             name,
             "The name begins with a small letter; then also digits, - and _",
           )) ||
-        (!builtIn && !text.value.trim() && wrong(text, "It needs a text"));
-      pointOut(problem, [name, text]);
+        (!builtIn && !text.value.trim() && wrong(text, "It needs a text")) ||
+        (tools.mode.value === "list" &&
+          !tools.value().length &&
+          wrong(tools.mode, "Choose at least one tool, or None"));
+      pointOut(problem, [name, text, tools.mode]);
       if (problem) throw problem;
       const now = {
         display_name: label.value.trim(),

@@ -88,7 +88,7 @@
       line(
         "Who sees it",
         owner
-          ? "Its chats too. Everybody can then also start chats in it."
+          ? "Its chats too. With Everybody, all can also start chats in it."
           : "Only its owner can change this.",
         who,
       ),
@@ -307,7 +307,7 @@
           ),
         ]),
       );
-    return rows.length ? [card(...rows)] : [];
+    return rows.length ? [el("h3", "", "When it is over"), card(...rows)] : [];
   }
 
   async function renderProject(root, page, id) {
