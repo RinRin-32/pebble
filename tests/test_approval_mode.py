@@ -327,6 +327,29 @@ class TestStepsOnTheMac:
                 c.switch(mode)
             assert c.gate(_on_the_mac(c, on_its_own=True), {**c.call(), "call_id": "c2"}).asks()
 
+    @pytest.mark.parametrize("guards", [True, False])
+    def test_to_full_access_while_a_card_waits(self, chat: Any, guards: bool) -> None:
+        c = chat(lambda p: REVIEW)
+        c.ui._FULL_ACCESS_POLL_SECONDS = 0.02
+        armed = threading.Event()
+        c.ui._full_access_armed = armed.is_set
+        gate = c.gate({**_on_the_mac(c), "mac_guards": guards})
+        assert gate.wait_for_card()
+        armed.set()
+        gate.thread.join(5 if guards else 0.3)
+        assert gate.thread.is_alive() is not guards
+        if guards:
+            assert gate.result == (True, None)
+            assert gate.items[0]["auto_approve_reason"] == "full_access"
+        else:
+            gate.no()
+
+    def test_the_judge_is_asked_when_blanket_approval_does_not_count(self, chat: Any) -> None:
+        c = chat(lambda p: APPROVE)
+        c.ui.auto_approve = True
+        assert not c.gate(_on_the_mac(c, on_its_own=True)).asks()
+        c.wait_for_judge(1)
+
     def test_the_budget_question_still_asks(self, chat: Any) -> None:
         c = chat(lambda p: APPROVE)
         c.ui._full_access_armed = lambda: True
@@ -520,6 +543,7 @@ class TestWhatTheJudgeSees:
             [{"type": "text", "text": "Do this"}, {"type": "audio", "attachment_id": "a"}],
             [{"type": "text", "text": "Do this"}, {"type": "image", "attachment_id": "a"}],
             "x" * 2_000_000,
+            "Do this\n[file, not copied]",  # a copied chat, loaded again
         ],
     )
     def test_it_is_not_asked_without_the_owners_newest_words(self, chat: Any, newest: Any) -> None:

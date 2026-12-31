@@ -1,6 +1,7 @@
 """Command safety guards — soft guardrails against destructive commands."""
 
 import re
+from bisect import bisect_left
 
 # Soft guardrail — catches common accidental destructive commands but is
 # trivially bypassable (e.g. extra spaces, shell variable expansion).
@@ -56,13 +57,13 @@ def sanitize_command(cmd: str) -> str:
 #: "halt" does not fire on "asphalt" and "shutdown" not on "graceful_shutdown".
 _WORD_PATTERNS = frozenset({"mkfs", "shutdown", "reboot", "halt", "poweroff"})
 
-#: A quoted heredoc (no shell expansion) fed to ``cat``/``tee``: its body is
-#: file CONTENT being written, not commands being run.
-_DATA_HEREDOC = re.compile(
-    r"\b(?:cat|tee)\b[^\n]*?<<-?\s*(['\"])(?P<tag>[A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n"
-    r"(?P<body>.*?)^[ \t]*(?P=tag)[ \t]*$",
-    re.DOTALL | re.MULTILINE,
-)
+#: The parts of a quoted heredoc (no shell expansion) fed to ``cat``/``tee``: its
+#: body is file CONTENT being written, not commands being run.  Searched one by
+#: one: a single pattern over all of it tries every pair of ``cat`` and ``<<``,
+#: and holds up every chat of the node for seconds on a long command.
+_WRITER = re.compile(r"\b(?:cat|tee)\b")
+_HEREDOC = re.compile(r"(?=<<-?\s*(['\"])(?P<tag>[A-Za-z_][A-Za-z0-9_]*)(?P<end>\1))")
+_CLOSING_LINE = re.compile(r"^[ \t]*(?P<tag>[A-Za-z_][A-Za-z0-9_]*)[ \t]*$", re.MULTILINE)
 
 _BLOCK_HINT = (
     "If this is a false positive (the text is data, not a command you meant "
@@ -80,7 +81,38 @@ def _strip_data_heredocs(cmd: str) -> str:
     exempt; heredocs fed to an interpreter (``bash <<EOF``, ``python3 <<EOF``)
     and unquoted ones (which expand ``$(...)``) are still scanned.
     """
-    return _DATA_HEREDOC.sub(lambda m: m.group(0).replace(m.group("body"), ""), cmd)
+    if "<<" not in cmd:
+        return cmd
+    closing: dict[str, list[tuple[int, int]]] = {}
+    for line in _CLOSING_LINE.finditer(cmd):
+        closing.setdefault(line["tag"], []).append(line.span())
+    writers = [m.span() for m in _WRITER.finditer(cmd)]
+
+    kept = []
+    done = 0  # up to here the command is dealt with
+    line_start = seen = 0
+    w = 0
+    for heredoc in _HEREDOC.finditer(cmd):
+        at = heredoc.start()
+        line_start = max(line_start, cmd.rfind("\n", seen, at) + 1)
+        seen = at
+        # The first cat or tee before it, on the same line.
+        while w < len(writers) and writers[w][0] < max(done, line_start):
+            w += 1
+        if w == len(writers) or writers[w][1] > at:
+            continue
+        ends = closing.get(heredoc["tag"], [])
+        body = cmd.find("\n", heredoc.end("end")) + 1 if ends else 0
+        i = bisect_left(ends, (body, 0))
+        if not body or i == len(ends):
+            continue
+        start = writers[w][0]
+        body_end, end = ends[i]
+        kept.append(cmd[done:start])
+        kept.append(cmd[start:end].replace(cmd[body:body_end], ""))
+        done = end
+    kept.append(cmd[done:])
+    return "".join(kept)
 
 
 def is_command_blocked(cmd: str) -> str | None:

@@ -634,7 +634,37 @@ def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -
         ("cap3", "r3-2"),
     ]
     # The Mac gets a plain click, as in the protocol.
-    assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot"}
+    assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot", "level"}
+
+
+def test_pebbles_own_judgement_of_a_step_reaches_the_mac(server: _Console) -> None:
+    def pay(request: dict[str, Any]) -> dict[str, Any]:
+        buttons = [{"ref": "r", "role": "button", "name": "Pay now"}, VIEW["elements"][0]]
+        return ok(request, {**VIEW, "elements": buttons})
+
+    mac = _Mac(server, pay, approves=True)
+    _observe()
+    raw = [{"action": "click", "ref": "r"}, {"action": "key", "keys": "tab"}]
+    step = {"step": plan_steps(raw, pay({"id": "x"})["data"], vision=False)[0].params}
+    server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "click", step))] = "ann"
+    _do(step)
+    sent = mac.requests()[-1]["params"]
+    assert sent["level"] == "sensitive" and "Pay now" in sent["reason"]
+
+
+def test_claiming_to_be_sensitive_opens_nothing(server: _Console) -> None:
+    """Only a single step goes to the Mac on that word, which then asks itself."""
+    mac = _Mac(server, _calculator, approves=True)
+    step = _approved(server, "1", "1")[0]
+    server.storage.grants.clear()
+    for claim in ({**step, "level": "sensitive"}, {"step": {**step["step"], "level": "sensitive"}}):
+        with pytest.raises(DeviceError, match="nobody approved"):
+            _do(claim)
+    for action in ("calendar_delete", "reminder_complete"):
+        with pytest.raises(DeviceError, match="nobody approved"):
+            params = {"id": "e", "level": "sensitive"}
+            DeviceClient("ws-ann", "ann").request(_device_id(), action, params, call_id="c1")
+    assert len(mac.requests()) == 1
 
 
 def test_steps_need_a_mac_that_judges_them(server: _Console) -> None:

@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A long command no longer holds up all chats of a node.** Some built-in judge rules took
+  seconds on a long line, in every approval mode: 50 chained downloads were enough. They
+  match the same commands as before, in a few milliseconds. The same goes for the list of
+  blocked commands.
+- In a copied chat, Auto asks you when your newest message had a file that was not copied.
 - **A new approval card no longer takes the keys from somebody who types.** A card that
   arrived while you typed into the browser you had taken over took the focus: the rest of
   a password went into its feedback field, and Enter approved it. The focus now stays in
@@ -69,6 +74,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
+  to close it. The page follows your finger. Wide code and tables, text fields and the live
+  view keep their own swipes. In Safari the outermost edge still goes back.
 - **Choose how each chat asks for approval.** At the message box: Ask, Auto, or
   Full access for those who may use it. In Auto, calls the judge finds harmless
   run by themselves and everything else asks you. You can switch at any time,
@@ -77,6 +85,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   cannot talk it into a yes. Only what the owner wrote in person counts, not
   messages from a coordinator or another person. The usual commands for key
   files, sending data out, `git push` and pebble's own data always ask. Migration 087. See `docs/auto-approve.md`.
+- **Agents follow links by address.** The browser tool lists where links lead, and the
+  agent opens that address instead of clicking. In Auto this can run without asking,
+  but not after a sign-in or with unusual data in the address.
 - **Calendar and reminders on two devices.** With phone and Mac connected, a chat stays
   with one of them and can look on the other. Nothing is changed on a device it was not
   listed on. A repeating reminder is only marked as done for the day you saw.

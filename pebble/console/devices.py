@@ -639,7 +639,8 @@ def _may_run(
 ) -> bool:
     """Whether this step may go to the device, written down either way."""
     step = step_hash(device.id, action, params)
-    if device.approves and action in computer.ACT_ACTIONS and params.get("level") == "sensitive":
+    touch = params.get("level") == "sensitive" and "step" not in params
+    if device.approves and action in computer.ACT_ACTIONS and touch:
         how = "device"  # the app never does these without a touch
     elif storage.take_device_grant(ws_id, call_id, step, GRANT_SECONDS) == owner:
         how = "chat"

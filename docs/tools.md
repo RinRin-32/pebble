@@ -377,6 +377,12 @@ Use a real web browser. Offered when `tools.browser_url` is set, see
 | `value`   | string | no       | Text for `fill`, option for `select`, key for `press`, direction for `scroll`. |
 | `find`    | string | no       | For `look`: list only elements containing this text. |
 
+Links are listed with their address, and the agent follows them with `open`. Clicks
+always ask, since a page can name its buttons as it likes. In a chat on Auto, `open`
+runs if the judge agrees. You are asked when the address is long or carries unusual
+data, and always once you took over or something was typed into a page, until the
+browser is closed. When an address leads to another site, the agent is told.
+
 Each chat has its own session, without saved logins. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
