@@ -154,12 +154,12 @@ Resolution is forgiving on all surfaces (they share one rule):
 ## Authoring (console)
 
 Personas are managed in the console's settings, under **Administration →
-Projects, personas, jobs → Personas**. The admin shelf exposes exactly the four levers plus the kind
-list, the default marker, and archive. Rules:
+Projects, personas, jobs → Personas**. A persona's page has exactly the four levers plus the kind,
+the default marker, and archive. Rules:
 
 - `name` is an immutable lowercase slug — and the identifier agents and
   the CLI launch the persona by (`persona=` on the spawn tools,
-  `--persona` on the CLI); the create shelf says so under **Name**.
+  `--persona` on the CLI); the page for a new one says so under **Name**.
   `display_name` is a list label, editable any time, and deliberately
   not an identifier (a unique display name happens to resolve, as a
   forgiveness fallback — don't design workflows around it).
