@@ -1321,7 +1321,9 @@ class MCPClientManager:
             return 0
         disarmed = 0
         for obj in gc.get_objects():
-            if not isinstance(obj, _AnyioCancelScope):
+            # Not isinstance(): that asks the object for its class.  A weak proxy
+            # whose object is gone raises, and openai's lazy modules get imported.
+            if not issubclass(type(obj), _AnyioCancelScope):
                 continue
             handle = getattr(obj, "_cancel_handle", None)
             tasks = getattr(obj, "_tasks", None)
