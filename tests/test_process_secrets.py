@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from pebble.core import compose_check, protect
 from pebble.core import env as env_mod
 from pebble.core import git_identity as gi
-from pebble.core import login_mounts
 
 CORE = Path(env_mod.__file__).parent
 ROOT = CORE.parent.parent
@@ -38,21 +39,144 @@ def _assert_clean(text: str) -> None:
     assert "fake-" not in text
 
 
-def test_every_process_start_in_core_chooses_its_environment() -> None:
-    """Without ``env=`` a program inherits everything the server has."""
-    missing = []
-    for path in sorted(CORE.rglob("*.py")):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "subprocess"
-                and node.func.attr in {"run", "Popen", "call", "check_call", "check_output"}
-                and not any(k.arg == "env" for k in node.keywords)
-            ):
-                missing.append(f"{path.relative_to(CORE)}:{node.lineno}")
-    assert missing == []
+#: What may make the environment of a program.  Each is tested on its own.
+ENV_HELPERS = {
+    "agent_cli_env",
+    "agent_env",
+    "command_env",
+    "env_for_credential",
+    "git_env",
+    "scrubbed_env",
+}
+#: Functions that start a program with the ``env`` they are given.  Their callers
+#: are checked like the process start itself.
+WRAPPERS = {"run_agent", "spawn", "spawn_group_leader"}
+STARTS = {"run", "Popen", "call", "check_call", "check_output"}
+OTHER_WAYS = re.compile(
+    r"os\.(system|popen|exec\w+|spawn\w+|posix_spawnp?|fork)\(|pty\.spawn|create_subprocess_"
+    r"|from subprocess import|import subprocess as"
+)
+#: Command line tools a person runs, and what runs in other containers.
+NOT_THE_SERVER = {"deploy", "doctor.py", "eval", "optimizer.py"}
+
+
+def _safe_env(node: ast.expr, function: ast.AST) -> bool:
+    """Whether *node* is made by one of the helpers only."""
+    if isinstance(node, ast.Call):
+        name = node.func.attr if isinstance(node.func, ast.Attribute) else ast.unparse(node.func)
+        if "environ" in ast.unparse(node):
+            return False  # a helper that is given everything
+        return name in ENV_HELPERS or ast.unparse(node) == "_git_env.get()"
+    if isinstance(node, ast.BoolOp):
+        return all(_safe_env(v, function) for v in node.values)
+    if isinstance(node, ast.IfExp):
+        return _safe_env(node.body, function) and _safe_env(node.orelse, function)
+    if isinstance(node, ast.Dict):
+        # {**helper(), "NAME": "text"}; adapters add fixed settings of a CLI.
+        return all(
+            isinstance(v, ast.Constant)
+            if k is not None
+            else _safe_env(v, function) or ast.unparse(v) == "adapter.env_overrides()"
+            for k, v in zip(node.keys, node.values, strict=True)
+        )
+    if isinstance(node, ast.Name):
+        values = [
+            n.value
+            for n in ast.walk(function)
+            if isinstance(n, ast.Assign | ast.AnnAssign)
+            and n.value is not None
+            and node.id
+            in {ast.unparse(t) for t in getattr(n, "targets", [getattr(n, "target", n)])}
+        ]
+        arguments = getattr(function, "args", None)
+        given = (
+            isinstance(function, ast.FunctionDef)
+            and function.name in WRAPPERS
+            and arguments is not None
+            and node.id in {a.arg for a in [*arguments.args, *arguments.kwonlyargs]}
+        )
+        return (given or bool(values)) and all(_safe_env(v, function) for v in values)
+    return False
+
+
+def _unsafe_starts(source: str) -> list[str]:
+    tree = ast.parse(source)
+    parent = {c: n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}
+    found = [m.group() for m in OTHER_WAYS.finditer(source)]
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = ast.unparse(node.func)
+        start = name in {f"subprocess.{s}" for s in STARTS} or name == "StdioServerParameters"
+        if not start and not (name.split(".")[-1] in WRAPPERS and "_coord_client" not in name):
+            continue
+        # The outermost function, so that a nested one sees its variables.
+        function: ast.AST = tree
+        up: ast.AST = node
+        while up in parent:
+            up = parent[up]
+            if isinstance(up, ast.FunctionDef | ast.AsyncFunctionDef):
+                function = up
+        env = next((k.value for k in node.keywords if k.arg == "env"), None)
+        if env is None or not _safe_env(env, function):
+            found.append(f"line {node.lineno}: {name}")
+    return found
+
+
+def test_every_program_gets_an_environment_from_a_helper() -> None:
+    package = CORE.parent
+    unsafe = {
+        str(path.relative_to(package)): found
+        for path in sorted(package.rglob("*.py"))
+        if path.relative_to(package).parts[0] not in NOT_THE_SERVER
+        and (found := _unsafe_starts(path.read_text(encoding="utf-8")))
+    }
+    assert unsafe == {}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "subprocess.run(['x'])",
+        "subprocess.run(['x'], env=os.environ)",
+        "subprocess.run(['x'], env=dict(os.environ))",
+        "subprocess.run(['x'], env={**os.environ})",
+        "def f():\n    e = dict(os.environ)\n    subprocess.Popen(['x'], env=e)",
+        "def f(e):\n    subprocess.Popen(['x'], env=e)",
+        "def f():\n    e = scrubbed_env()\n    e = os.environ\n    subprocess.run([], env=e)",
+        "run_agent(a, env=dict(os.environ))",
+        "run_agent(a, env=env_for_credential(cred, dict(os.environ)))",
+        "os.system('x')",
+        "asyncio.create_subprocess_exec('x', env=scrubbed_env())",
+        "from subprocess import run",
+        "StdioServerParameters(command='x')",
+    ],
+)
+def test_the_check_above_notices(source: str) -> None:
+    assert _unsafe_starts(source)
+
+
+def test_the_check_above_accepts_a_helper() -> None:
+    assert _unsafe_starts("def f():\n    e = scrubbed_env()\n    subprocess.run([], env=e)") == []
+
+
+def test_every_secret_the_code_reads_is_scrubbed() -> None:
+    """Names are taken from the code, so a new secret cannot be forgotten."""
+    package = CORE.parent
+    names = {
+        name
+        for path in package.rglob("*.py")
+        for name in re.findall(
+            r"""["']((?:PEBBLE|TURNSTONE)_[A-Z_]+)["']""", path.read_text("utf-8")
+        )
+    }
+    names |= set(re.findall(r"^\s+(PEBBLE_[A-Z_]+):", (ROOT / "compose.yaml").read_text(), re.M))
+    secret = re.compile("SECRET|TOKEN|PASSW|CREDENTIAL|_KEY|DB_.*URL|DSN")
+    not_secret = {"PEBBLE_DB_SSLKEY", "PEBBLE_OIDC_PASSWORD_ENABLED"}  # a path, a switch
+    candidates = {n for n in names if secret.search(n)} - not_secret
+    assert {"PEBBLE_SECRET_KEY", "PEBBLE_SECRET_KEYS", "PEBBLE_DB_LISTEN_URL"} <= candidates
+    assert {n for n in candidates if not env_mod._is_secret(n)} == set()
+    assert env_mod._is_secret("PGPASSWORD")
 
 
 def test_experiment_does_not_see_secrets(tmp_path: Path) -> None:
@@ -94,8 +218,9 @@ def test_agent_cli_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_proxy_with_password_stays(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("https_proxy", "http://u:p@proxy:1")
     monkeypatch.setenv("PLAIN_URL", "http://host/a:b@c")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://u:p@packages/simple")
     env = env_mod.scrubbed_env()
-    assert "https_proxy" in env and "PLAIN_URL" in env
+    assert {"https_proxy", "PLAIN_URL", "PIP_INDEX_URL"} <= env.keys()
 
 
 def test_command_path_comes_first_for_commands_only(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,6 +267,34 @@ class TestDispatchedAgent:
         cred = gi.ResolvedCredential("", "github.com", "", "none")
         out = self._run(tmp_path, gi.env_for_credential(cred, env_mod.agent_cli_env()))
         assert "instance-token" not in out
+
+
+def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole way from the tool to the program, with a stand-in for the CLI."""
+    from pebble.core import agents
+    from pebble.core.agents.base import AgentAdapter, AgentEvent
+    from pebble.core.session import ChatSession
+    from tests.test_session import _make_session
+
+    class Probe(AgentAdapter):
+        name = binary = "sh"
+
+        def build_command(self, prompt: str, **_: object) -> list[str]:
+            return ["sh", "-c", f"env > '{tmp_path}/seen'; echo ok"]
+
+        def parse_line(self, line: str) -> list[AgentEvent]:
+            return [AgentEvent(kind="text", text=line.strip())]
+
+    monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
+    monkeypatch.setitem(agents.ADAPTERS, "sh", Probe)
+    monkeypatch.setattr(ChatSession, "_workspace_cwd", lambda self: str(tmp_path))
+    session = _make_session()
+    item = session._prepare_dispatch_agent("c1", {"task": "go", "agent": "sh"})
+    item["execute"](item)
+    seen = (tmp_path / "seen").read_text()
+    assert "PATH=" in seen
+    _assert_clean(seen)
+    assert "instance-token" not in seen
 
 
 def test_askpass_does_not_use_a_folder_somebody_else_made(
@@ -201,13 +354,67 @@ def test_servers_protect_themselves_first(module: str) -> None:
     assert 0 < body.index("protect_process()\n") < body.index("parse_args()")
 
 
-@pytest.mark.parametrize("name", ["compose.yaml", "pebble/deploy/compose.yaml"])
-def test_compose_keeps_the_api_key_off_the_command_line(name: str) -> None:
+def _without_comments(name: str) -> str:
     lines = (ROOT / name).read_text(encoding="utf-8").splitlines()
-    text = "\n".join(ln for ln in lines if not ln.lstrip().startswith("#"))
-    assert "--api-key" not in text
-    # Without exec, a shell with the whole environment stays as process 1.
+    return "\n".join(ln for ln in lines if not ln.lstrip().startswith("#"))
+
+
+@pytest.mark.parametrize("name", ["compose.yaml", "pebble/deploy/compose.yaml"])
+def test_compose_does_not_show_secrets(name: str) -> None:
+    text = _without_comments(name)
+    assert compose_check.exposing_lines(text) == []
     assert "exec pebble-server" in text and "exec pebble-channel" in text
+    checks = [part.split("interval:")[0] for part in text.split("test:")[1:]]
+    ours = [c for c in checks if "healthcheck.py" in c]
+    assert len(ours) == 2
+    for check in ours:
+        assert re.match(r"\s+- CMD\n\s+- /usr/local/bin/cleanenv\n\s+- -i\n", check)
+        assert "- -I\n" in check
+
+
+def test_old_compose_files_are_noticed() -> None:
+    old = """
+        pebble-server
+        --api-key "$${OPENAI_API_KEY}"
+      test: ["CMD", "python", "/usr/local/bin/healthcheck.py", "http://127.0.0.1:8080/health"]
+    """
+    assert len(compose_check.exposing_lines(old)) == 3
+
+
+def test_image() -> None:
+    text = _without_comments("Dockerfile")
+    assert 'ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]' in text
+    assert "chmod 0711 /usr/bin/tini" in text
+    assert "-m 0711 /usr/bin/env /usr/local/bin/cleanenv" in text
+    # The mode does not hide what Docker itself starts, the capability does.
+    for program in ("/usr/bin/tini", "/usr/local/bin/cleanenv"):
+        assert f"setcap cap_net_bind_service+p {program}" in text
+    # What commands can write to comes last for the server, first for them.
+    nix = "/nix/var/nix/profiles/default/bin"
+    assert f'PATH="${{PATH}}:{nix}"' in text and f"{nix}:${{PATH}}" not in text
+    assert f'PEBBLE_COMMAND_PATH="{nix}"' in text
+
+
+def test_entrypoint() -> None:
+    text = _without_comments("docker/entrypoint.sh")
+    assert "/app/.venv/bin/python -P -m pebble.core.storage._migrate" in text
+    assert text.rstrip().endswith('exec "$@"')
+
+
+def test_exposed_secrets_are_found_but_not_shown(tmp_path: Path) -> None:
+    def process(pid: str, cmdline: bytes, environ: bytes) -> None:
+        (tmp_path / pid).mkdir()
+        (tmp_path / pid / "cmdline").write_bytes(cmdline)
+        (tmp_path / pid / "environ").write_bytes(environ)
+
+    process("900001", b"sh\0-c\0x\0", b"PATH=/bin\0PEBBLE_JWT_SECRET=fake-jwt\0")
+    process("900002", b"/bin/pebble-server\0--api-key\0fake-api\0", b"PATH=/bin\0")
+    process("900003", b"rg\0x\0", b"PATH=/bin\0OPENAI_API_KEY=\0")
+    (tmp_path / "900004").mkdir()  # not readable, or gone
+    found = sorted(protect.exposed_secrets(tmp_path))
+    assert len(found) == 2
+    assert "(sh)" in found[0] + found[1] and "(pebble-server)" in found[0] + found[1]
+    assert "fake-" not in "".join(found)
 
 
 class TestLoginMounts:
@@ -221,7 +428,7 @@ class TestLoginMounts:
         ],
     )
     def test_own_folder_is_found(self, line: str) -> None:
-        assert len(login_mounts.in_compose(f"    volumes:\n      {line}\n")) == 1
+        assert len(compose_check.in_compose(f"    volumes:\n      {line}\n")) == 1
 
     @pytest.mark.parametrize(
         "line",
@@ -234,24 +441,24 @@ class TestLoginMounts:
         ],
     )
     def test_others_are_not(self, line: str) -> None:
-        assert login_mounts.in_compose(f"      {line}\n") == []
+        assert compose_check.in_compose(f"      {line}\n") == []
 
     def test_the_example_is_fine(self) -> None:
         text = (ROOT / "compose.override.yaml.example").read_text(encoding="utf-8")
-        assert login_mounts.in_compose(text) == []
+        assert compose_check.in_compose(text) == []
 
     def test_mountinfo(self) -> None:
         def line(source: str, target: str, mode: str) -> str:
             return f"36 35 8:1 {source} {target} {mode},relatime shared:1 - ext4 /dev/sda1 rw\n"
 
         home = "/home/turnstone/.claude"
-        assert login_mounts.in_mountinfo(line("/home/me/.claude", home, "rw")) == [home]
-        assert login_mounts.in_mountinfo(line("/home/me/.claude", home, "ro")) == []
-        assert login_mounts.in_mountinfo(line("/home/me/.pebble-claude", home, "rw")) == []
+        assert compose_check.in_mountinfo(line("/home/me/.claude", home, "rw")) == [home]
+        assert compose_check.in_mountinfo(line("/home/me/.claude", home, "ro")) == []
+        assert compose_check.in_mountinfo(line("/home/me/.pebble-claude", home, "rw")) == []
 
     def test_doctor_reads_the_override_file(self, tmp_path: Path) -> None:
         base = tmp_path / "compose.yaml"
         base.write_text("services: {}\n")
         override = tmp_path / "compose.override.yaml"
         override.write_text("- ${HOME}/.claude:/home/turnstone/.claude\n")
-        assert login_mounts.compose_files_with_overrides([base]) == [base, override]
+        assert compose_check.compose_files_with_overrides([base]) == [base, override]

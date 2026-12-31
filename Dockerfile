@@ -26,8 +26,22 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/docker
 # login step, no config file — so the same token that pushes also opens PRs.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq5 git curl jq man-db manpages procps file ripgrep ffmpeg \
-    gh \
+    gh tini libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
+
+# Two programs that other processes of the same user cannot look into.  The
+# kernel refuses that for a process with a capability the reader lacks.  This one
+# is never switched on (+p, not +ep) and not passed on.  Mode 0711 alone is not
+# enough: Docker starts programs while it still has root's rights to files.
+# - tini is process 1 and holds the whole environment.  It collects orphaned
+#   processes and passes signals on.
+# - cleanenv is `env` under another name.  Docker gives everything it starts in
+#   the container the whole environment (health checks, `docker exec`);
+#   `cleanenv -i` starts a program without it.
+RUN install -o root -g root -m 0711 /usr/bin/env /usr/local/bin/cleanenv \
+    && chmod 0711 /usr/bin/tini \
+    && setcap cap_net_bind_service+p /usr/bin/tini \
+    && setcap cap_net_bind_service+p /usr/local/bin/cleanenv
 
 # Node.js LTS (for npx-based MCP servers like @modelcontextprotocol/server-github)
 COPY --from=node:24-slim /usr/local/bin/node /usr/local/bin/node
@@ -113,7 +127,7 @@ USER turnstone
 RUN codegraph install -t claude,opencode,codex -y --location global || true
 
 
-ENTRYPOINT ["entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 
 # Default command (overridden per service in compose.yaml)
 CMD ["pebble-server", "--host", "0.0.0.0", "--port", "8080"]
