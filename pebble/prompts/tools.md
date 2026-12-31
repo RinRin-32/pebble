@@ -29,6 +29,9 @@ Retrieve a URL → web_fetch:
 Use a page that needs JavaScript, clicking or a form → browser (if available):
    browser(action='open', url='https://example.com') → browser(action='click', ref='e12')
 
+Use an app on the user's own Mac → computer (if available), one action at a time:
+   computer(action='observe', app='com.apple.Calculator') → computer(action='click', ref='e12')
+
 Show the user content visually (rendered page, PDF, image, data table) → open_preview:
    open_preview(target='https://example.com/pricing')
    open_preview(target='chart.png')

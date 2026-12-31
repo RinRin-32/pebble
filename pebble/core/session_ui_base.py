@@ -1589,6 +1589,9 @@ class SessionUIBase:
         # before the carve-out gate at the auto-approve fall-through can see
         # it. Same intent gates the policy block above.
         has_budget_override = any(it.get("func_name") == "__budget_override__" for it in items)
+        # ``every_time``: a click or keystroke on the owner's own computer.
+        # Nothing set up beforehand answers for it, except a policy that denies.
+        must_ask = has_budget_override or any(it.get("every_time") for it in items)
 
         # -- Tool policy evaluation -----------------------------------------------
         # Check admin-defined tool policies before the auto_approve check.
@@ -1626,7 +1629,7 @@ class SessionUIBase:
                                 it["denial_msg"] = (
                                     f"Blocked by tool policy (pattern match for '{policy_name}')"
                                 )
-                            elif verdict == "allow":
+                            elif verdict == "allow" and not it.get("every_time"):
                                 # Admin-defined ``allow`` rule fires the
                                 # auto-approve gate without any UI prompt.
                                 # Tag for /dashboard visibility so the
@@ -1670,7 +1673,7 @@ class SessionUIBase:
         # at the next gate stays effective even if ``__budget_override__`` ever
         # lands in ``auto_approve_tools`` (defensive — listings filter it out
         # today, but the worker can be configured by a skill template).
-        if pending and self.auto_approve_tools and not has_budget_override:
+        if pending and self.auto_approve_tools and not must_ask:
             pending_names = {
                 it.get("approval_label", "") or it.get("func_name", "")
                 for it in pending
@@ -1698,7 +1701,7 @@ class SessionUIBase:
         # from the pre-filter ``items`` list at the top of the function so a
         # policy/auto-approve pass that drained the override from ``pending``
         # cannot disarm this gate.
-        blanket_active = self.auto_approve and not has_budget_override
+        blanket_active = self.auto_approve and not must_ask
 
         # Full access (an operator armed this workstream at runtime).  Read
         # from storage HERE, once per batch, rather than cached on the UI:
@@ -1709,10 +1712,7 @@ class SessionUIBase:
         # has not already decided, so a session that never arms pays no
         # read on its auto-approved paths and blanket stays bit-identical.
         full_access_active = (
-            bool(pending)
-            and not blanket_active
-            and not has_budget_override
-            and self._full_access_armed()
+            bool(pending) and not blanket_active and not must_ask and self._full_access_armed()
         )
 
         # -- Smart Approvals (judge.smart_approvals) -----------------------------
@@ -1728,7 +1728,7 @@ class SessionUIBase:
             and self.smart_approvals_enabled
             and not blanket_active
             and not full_access_active
-            and not has_budget_override
+            and not must_ask
         ):
             pending = self._apply_smart_approvals(pending)
 
@@ -1899,7 +1899,7 @@ class SessionUIBase:
             self._replay_pending_verdicts(items)
         drained_by_full_access = False
         try:
-            decided, drained_by_full_access = self._wait_for_decision(cycle, has_budget_override)
+            decided, drained_by_full_access = self._wait_for_decision(cycle, must_ask)
             if not decided:
                 # Approval timed out (e.g., user disconnected). Deny via
                 # resolve_approval so verdicts and state are updated
@@ -1967,20 +1967,18 @@ class SessionUIBase:
             log.debug("full_access.read_failed ws=%s", self.ws_id, exc_info=True)
             return False
 
-    def _wait_for_decision(
-        self, cycle: ApprovalCycle, has_budget_override: bool
-    ) -> tuple[bool, bool]:
+    def _wait_for_decision(self, cycle: ApprovalCycle, must_ask: bool) -> tuple[bool, bool]:
         """Block until *cycle* is resolved: ``(decided, drained_by_full_access)``.
 
         Same total budget as the single ``event.wait`` this replaces.  When
         full access could clear the batch, the wait is sliced so a session
         armed while its card is showing is drained within one poll interval
         rather than left to time out (and be denied) an hour later.  A batch
-        carrying ``__budget_override__`` keeps the plain wait: full access
+        that must ask a person keeps the plain wait: full access
         never clears it, so polling would be wasted reads.
         """
         timeout = self._APPROVAL_WAIT_TIMEOUT
-        if has_budget_override or not self.ws_id:
+        if must_ask or not self.ws_id:
             return cycle.event.wait(timeout=timeout), False
         deadline = time.monotonic() + timeout
         while True:
@@ -2659,6 +2657,9 @@ class SessionUIBase:
                 "needs_approval": it.get("needs_approval", False),
                 "error": it.get("denial_msg") if denied else it.get("error"),
             }
+            for key in ("approver", "every_time"):
+                if it.get(key):
+                    entry[key] = it[key]
             if "_heuristic_verdict" in it:
                 entry["heuristic_verdict"] = it["_heuristic_verdict"]
             if it.get("_llm_verdict"):

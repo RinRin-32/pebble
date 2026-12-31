@@ -1,0 +1,180 @@
+"""A chat's way to its owner's devices, through the console.
+
+The console holds the connections (``pebble/console/devices.py``).  A node names
+the chat and who is writing in it; the console answers only for the chat's owner.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+import httpx
+
+from pebble.core.log import get_logger
+
+if TYPE_CHECKING:
+    from pebble.core.auth import ServiceTokenManager
+
+log = get_logger(__name__)
+
+PROTOCOL = 1
+CAPABILITIES = ("computer", "calendar", "reminders")
+
+_LIST_SECONDS = 15.0
+_REASONS = {
+    "off": "it is switched off in the app on the device",
+    "stopped": "the person pressed Stop on the device. Do not try again until they say so",
+    "locked": "the screen of the device is locked",
+    "permission": "the app on the device is missing a system permission, which the person has to grant",
+    "blocked": "this app can never be used",
+    "denied": "the person did not allow this on the device",
+    "stale": "it changed in the meantime and nothing was done. Look again",
+    "timeout": "the device did not answer in time",
+    "unsupported": "the app on the device cannot do this",
+    "failed": "the device could not do it",
+}
+
+
+class DeviceError(Exception):
+    """A device refused, or could not be reached; ``str()`` is for the model."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        reason = _REASONS.get(code, "")
+        super().__init__(f"{reason} ({detail})" if reason and detail else reason or detail or code)
+        self.code = code
+        self.detail = detail
+
+
+_token_manager: ServiceTokenManager | None = None
+_token_lock = threading.Lock()
+
+
+def _headers() -> dict[str, str]:
+    global _token_manager
+    from pebble.core.auth import JWT_AUD_CONSOLE, ServiceTokenManager, load_jwt_secret
+
+    with _token_lock:
+        if _token_manager is None:
+            _token_manager = ServiceTokenManager(
+                user_id="system",
+                scopes=frozenset({"service"}),
+                source="service",
+                secret=load_jwt_secret(),
+                audience=JWT_AUD_CONSOLE,
+            )
+    return _token_manager.bearer_header
+
+
+def _console_url() -> str:
+    from pebble.core.storage._registry import get_storage
+
+    url = os.environ.get("PEBBLE_CONSOLE_URL", "").strip()
+    if not url:
+        storage = get_storage()
+        services = storage.list_services("console", max_age_seconds=120) if storage else []
+        url = services[0]["url"] if services else ""
+    return url.rstrip("/")
+
+
+class DeviceClient:
+    """The devices of one chat's owner."""
+
+    def __init__(self, ws_id: str, owner: str) -> None:
+        self.ws_id = ws_id
+        self._owner = owner
+        self._listed: list[dict[str, Any]] = []
+        self._listed_at = float("-inf")
+
+    def _post(self, op: str, timeout: float, **body: Any) -> dict[str, Any]:
+        try:
+            url = _console_url()
+            if not url:
+                raise DeviceError("disconnected", "no console is running")
+            resp = httpx.post(
+                f"{url}/v1/api/_internal/devices",
+                json={"op": op, "ws_id": self.ws_id, "user_id": self._owner, **body},
+                headers=_headers(),
+                timeout=httpx.Timeout(timeout, connect=3),
+            )
+            data = resp.json()
+        except (httpx.HTTPError, ValueError, SystemExit) as e:
+            raise DeviceError(
+                "disconnected", f"pebble's console is not reachable ({type(e).__name__})"
+            ) from e
+        if not isinstance(data, dict) or resp.status_code != 200:
+            raise DeviceError("disconnected", f"pebble's console said HTTP {resp.status_code}")
+        if data.get("ok") is not True:
+            error = data.get("error") or {}
+            raise DeviceError(str(error.get("code") or "failed"), str(error.get("message") or ""))
+        return data
+
+    def list(self, *, fresh: bool = False) -> list[dict[str, Any]]:
+        """Connected devices, most recently active first; empty on any trouble.
+
+        Asked before every model call, hence kept for a few seconds.
+        """
+        if fresh or time.monotonic() - self._listed_at > _LIST_SECONDS:
+            try:
+                self._listed = list(self._post("list", 5).get("devices") or [])
+            except Exception as e:
+                log.debug("devices.list_failed", error=str(e))
+                self._listed = []
+            self._listed_at = time.monotonic()
+        return self._listed
+
+    def find(self, capability: str) -> dict[str, Any] | None:
+        """The device to use for *capability*, or None."""
+        for fresh in (False, True):
+            for device in self.list(fresh=fresh):
+                if capability in (device.get("capabilities") or []):
+                    return device
+        return None
+
+    def offers(self, capability: str) -> bool:
+        return any(capability in (d.get("capabilities") or []) for d in self.list())
+
+    def request(
+        self,
+        device_id: str,
+        action: str,
+        params: dict[str, Any],
+        *,
+        timeout: float = 30,
+        cancelled: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        """Run one action.  Returns early when the chat is stopped meanwhile."""
+        outcome: dict[str, Any] = {}
+
+        def _run() -> None:
+            try:
+                # Other chats' requests may be ahead of this one.
+                outcome["data"] = self._post(
+                    "request",
+                    timeout + 60,
+                    device_id=device_id,
+                    action=action,
+                    params=params,
+                    timeout_ms=int(timeout * 1000),
+                ).get("data")
+            except DeviceError as e:
+                outcome["error"] = e
+            except Exception as e:
+                outcome["error"] = DeviceError("failed", type(e).__name__)
+
+        thread = threading.Thread(target=_run, name="device-request", daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(0.1)
+            if cancelled is not None and cancelled.is_set() and thread.is_alive():
+                try:
+                    self._post("cancel", 5)
+                except DeviceError as e:
+                    log.warning("devices.cancel_failed", error=str(e))
+                raise DeviceError("cancelled", "the chat was stopped")
+        if "error" in outcome:
+            raise outcome["error"]
+        data = outcome.get("data")
+        return data if isinstance(data, dict) else {}
