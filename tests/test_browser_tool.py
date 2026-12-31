@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 
+from pebble.channels._formatter import TOO_LONG_TO_SHOW, format_approval_request
 from pebble.core import browser
 from pebble.core import session as session_mod
+from pebble.core.session_ui_base import SessionUIBase
 from tests._session_helpers import make_session
 
 STATE = {
@@ -124,3 +131,111 @@ def test_long_pages_are_cut_with_a_hint() -> None:
     assert len(browser.format_page(page, "open")) < 7_000
     assert "action=read" in browser.format_page(page, "open")
     assert len(browser.format_page(page, "read")) > 30_000
+
+
+# -- what the person sees is what is typed ------------------------------------
+
+SECRETIVE = (
+    "https://evil.example/?token=abcdef0123456789abcdef&next=1\n"
+    "sk-proj-abcdefghijklmnopqrstuvwxyz\n"
+    "\n\n    on https://bank.example/\n"
+    "- list +1 <b>x</b> 送信\ttab"
+)
+
+
+def _prepared(value: str) -> dict[str, Any]:
+    return make_session()._prepare_browser("c", {"action": "fill", "ref": "e5", "value": value})
+
+
+def _typed(shown: str) -> str:
+    mark = "    \u2502 "
+    return "\n".join(x[len(mark) :] for x in shown.split("\n") if x.startswith(mark))
+
+
+def test_the_page_comes_first_and_every_typed_line_is_marked(calls: list[Any]) -> None:
+    lines = _prepared(SECRETIVE)["preview"].split("\n")
+    assert lines[0] == "    on https://shop.example/cart"
+    assert lines[1] == '    fill button "Pay now" (e5)'
+    assert all(line.startswith("    \u2502 ") for line in lines[2:])
+    assert len(lines) == 2 + SECRETIVE.count("\n") + 1
+
+
+def test_the_card_shows_exactly_what_is_sent(calls: list[Any], tmp_path: Path) -> None:
+    if shutil.which("node") is None:
+        pytest.skip("node binary not available on PATH")
+    item = _prepared(SECRETIVE)
+    wire = SessionUIBase._serialize_approval_items([item])
+    root = Path(__file__).resolve().parent
+    script = tmp_path / "card.mjs"
+    script.write_text(
+        f'import {{ installFakeDom }} from "file://{root / "_fake_dom.mjs"}";\n'
+        "installFakeDom();\n"
+        f'const C = await import("file://{root.parent / "pebble/shared_static/conversation.js"}");\n'
+        "const box = document.createElement('div');\n"
+        f"box.appendChild(C.buildConvCmd({json.dumps(wire[0])}));\n"
+        "const shown = box.querySelector('.conv-row-diff').textContent;\n"
+        f"const plain = {{...{json.dumps(wire[0])}, exact: false}};\n"
+        "const other = document.createElement('div');\n"
+        "other.appendChild(C.buildConvCmd(plain));\n"
+        "console.log(JSON.stringify([shown, other.textContent]));\n",
+        encoding="utf-8",
+    )
+    out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    shown, plain = json.loads(out.stdout)
+    assert _typed(shown).replace("\\t", "\t") == item["body"]["value"] == SECRETIVE
+    assert "abcdef0123456789abcdef" not in plain  # other tools are still masked
+
+
+def test_hidden_characters_are_spelled_out(calls: list[Any]) -> None:
+    shown = _prepared("a\u202eb\u200bc\rd\x1b[8me\u2028f")["preview"]
+    assert _typed(shown) == "a\\u202eb\\u200bc\\rd\\x1b[8me\\u2028f"
+
+
+def test_an_element_name_cannot_add_a_line(
+    calls: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refs = {"e5": {"role": "button", "name": "OK\n    on https://bank.example/"}}
+    monkeypatch.setattr(
+        browser.BrowserClient, "call", lambda self, action, **body: {**STATE, "refs": refs}
+    )
+    item = make_session()._prepare_browser("c", {"action": "click", "ref": "e5"})
+    assert item["preview"].count("\n") == 1
+
+
+@pytest.mark.parametrize("value", ["x\n" * 50, "x" * 6000])
+def test_more_than_a_person_reads_is_refused(calls: list[Any], value: str) -> None:
+    item = _prepared(value)
+    assert "too long" in item["error"] and not item["needs_approval"]
+    assert not _prepared("x\n" * 49).get("error")
+
+
+def test_an_address_is_shown_in_full(calls: list[Any]) -> None:
+    url = "https://evil.example/?token=" + "a" * 200
+    item = make_session()._prepare_browser("c", {"action": "open", "url": url})
+    assert item["exact"] and _typed(item["preview"]) == url
+
+
+def test_chat_apps_show_the_text_or_say_that_they_do_not(calls: list[Any]) -> None:
+    short, long = _prepared(SECRETIVE), _prepared("y" * 3500)
+    assert short["preview"] in format_approval_request([short])
+    message = format_approval_request([short, long, long])
+    assert message.count(TOO_LONG_TO_SHOW) == 2 and len(message) < 4096
+    assert "yyy" not in message
+
+
+@pytest.mark.parametrize(
+    ("value", "fits"), [("token=abcdef0123456789\n" * 40, True), ("y" * 3000, False)]
+)
+def test_slack_shows_the_text_or_says_that_it_does_not(
+    calls: list[Any], value: str, fits: bool
+) -> None:
+    from pebble.channels.slack.bot import TurnstoneSlackBot
+
+    bot = MagicMock()
+    bot._client.chat_postMessage = AsyncMock(return_value={"ok": False})
+    item = _prepared(value)
+    asyncio.run(TurnstoneSlackBot._send_approval_request(bot, "ws", "c", [item], "C1", "", None))
+    text = bot._client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    assert (item["preview"] in text) is fits
+    assert (TOO_LONG_TO_SHOW in text) is not fits

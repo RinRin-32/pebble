@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import httpx
 
-from pebble.core import fence
+from pebble.core import approval_text, fence
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.attachments import (
     IMAGE_SIZE_CAP as _ATTACH_IMAGE_SIZE_CAP,
@@ -11185,8 +11185,9 @@ class ChatSession:
             if screen_err:
                 return refuse(screen_err)
             item.update(
-                header=f"\u2699 browser: open {url[:80]}",
-                preview=f"    {url}",
+                header=f"\u2699 browser: open {approval_text.visible(url[:80])}",
+                preview=approval_text.typed(url),
+                exact=True,
                 needs_approval=True,
                 approval_label="browser",
                 body={"url": url},
@@ -11200,6 +11201,10 @@ class ChatSession:
                 return refuse(f"{action} needs a ref from the page")
             if action != "click" and not value:
                 return refuse(f"{action} needs a value")
+            if approval_text.too_long(value):
+                return refuse(
+                    f"value is too long to approve at once, at most {approval_text.MAX_LINES} lines"
+                )
             try:
                 state = client.call("state")
             except BrowserUnavailableError as e:
@@ -11208,14 +11213,16 @@ class ChatSession:
             if ref and element is None:
                 return refuse(f"no element {ref!r} on this page, use action=look")
             target = describe_element(ref, element) if element else "the page"
+            target = approval_text.visible(target)
             page_url = str(state.get("url", ""))
-            shown = "" if action == "click" else f": {value}"
+            shown = "" if action == "click" else "\n" + approval_text.typed(value)
             body: dict[str, Any] = {"url": page_url, "value": value}
             if element:
                 body.update(ref=ref, expect=element)
             item.update(
                 header=f"\u2699 browser: {action} {target}",
-                preview=f"    {action} {target}{shown}\n    on {page_url}",
+                preview=f"    on {approval_text.visible(page_url)}\n    {action} {target}{shown}",
+                exact=True,
                 needs_approval=True,
                 approval_label="browser_act",
                 # The judge only sees text the page itself chose, so a

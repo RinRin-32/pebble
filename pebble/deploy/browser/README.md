@@ -31,6 +31,8 @@ container through the gateway, a node and the console to the page:
 - Frames are sent only while someone looks and the page changes, at most 5 a
   second, each after the last one was drawn. Watching does not keep a browser
   open.
+- At most 8 views per person on a node, 16 per browser and 64 in total. Views of
+  a closed browser take no place in the total.
 - The last picture stays in the viewer's own page until it is reloaded.
 
 ## Taking over

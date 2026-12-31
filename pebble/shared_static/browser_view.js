@@ -38,13 +38,18 @@ function make(tag, className, text) {
   return node;
 }
 
-/** The part of an address worth reading first. */
-export function hostOf(url) {
+/**
+ * The part of an address to show: the host, with the scheme unless it is
+ * https.  Never empty for a page, or its title could pass for the address.
+ */
+export function addressOf(url) {
   try {
-    return new URL(url).host;
+    const { protocol, host } = new URL(url);
+    if (host) return protocol === "https:" ? host : protocol + "//" + host;
   } catch {
-    return "";
+    // shown as it is
   }
+  return redactCredentials(url).slice(0, 200) || "(no address)";
 }
 
 /** Where a page position lands on the picture, in percent; null if outside. */
@@ -59,7 +64,8 @@ export function markAt(pointer, size) {
 class BrowserFeed {
   constructor(url) {
     this.url = url;
-    this.views = new Set();
+    this.views = new Set(); // on screen now
+    this.users = new Set(); // showing this chat, on screen or not
     this.socket = null;
     this.state = "connecting";
     this.page = { url: "", title: "" };
@@ -222,8 +228,9 @@ function feedFor(ctx) {
   feeds.set(url, feed);
   for (const [key, old] of feeds) {
     if (feeds.size <= KEPT) break;
-    if (old.views.size || old === feed) continue;
+    if (old.users.size || old === feed) continue;
     if (old.picture) old.picture.close();
+    old.picture = null;
     feeds.delete(key);
   }
   return feed;
@@ -235,17 +242,32 @@ function feedFor(ctx) {
  * nothing.
  */
 export class BrowserView {
-  /** @param {boolean} [small] only a picture, as in the chat's card */
+  /** @param {boolean} [small] a picture inside a button, as in the chat's card */
   constructor(small) {
     this.feed = null;
+    this.name = null;
     this.visible = false;
     this.root = make("span", "browser-view");
     this.root.dataset.state = "connecting";
     const bar = make("span", "browser-bar");
     this.stateEl = make("span", "browser-state");
-    this.hostEl = make("span", "browser-host");
+    this.chatEl = make("span", "browser-chat");
+    this.hostEl = make(small ? "span" : "button", "browser-host");
+    this.addressEl = make("bdi", "");
+    this.addressEl.setAttribute("dir", "ltr");
+    this.hostEl.append(this.addressEl);
     this.titleEl = make("span", "browser-title");
-    bar.append(this.stateEl, this.hostEl, this.titleEl);
+    bar.append(this.chatEl, this.stateEl, this.hostEl, this.titleEl);
+    if (!small) {
+      this.hostEl.type = "button";
+      this.hostEl.setAttribute("aria-expanded", "false");
+      this.hostEl.addEventListener("click", () => {
+        const full = this.root.dataset.full !== "true";
+        this.root.dataset.full = String(full);
+        this.hostEl.setAttribute("aria-expanded", String(full));
+        this.render(this.feed);
+      });
+    }
     this.stage = make("span", "browser-stage");
     this.frameEl = make("span", "browser-frame");
     this.canvas = make("canvas", "browser-canvas");
@@ -317,17 +339,30 @@ export class BrowserView {
     this.input.setActive(feed.owner && ready);
   }
 
-  /** Show the browser of this chat ({base, wsId}). */
-  show(ctx) {
+  /** Show the browser of this chat ({base, wsId}); `name` returns its title. */
+  show(ctx, name) {
+    this.name = name || null;
     const feed = feedFor(ctx);
-    if (feed === this.feed) return;
-    if (this.feed) this.feed.remove(this);
+    if (feed === this.feed) {
+      this.render(feed);
+      return;
+    }
+    this.release();
     this.feed = feed;
+    feed.users.add(this);
     this.markEl.hidden = true;
     this.canvas.width = 0;
     this.render(feed);
     this.draw(feed.picture);
     this.sync();
+  }
+
+  /** Stop using the chat's feed, before showing another or for good. */
+  release() {
+    if (!this.feed) return;
+    this.feed.remove(this);
+    this.feed.users.delete(this);
+    this.feed = null;
   }
 
   sync() {
@@ -341,8 +376,15 @@ export class BrowserView {
     const url = redactCredentials(feed.page.url);
     this.root.dataset.state = feed.state;
     this.stateEl.textContent = STATE_TEXT[feed.state];
-    this.hostEl.textContent = hostOf(url);
+    const known = feed.page.url || feed.page.title;
+    this.chatEl.textContent = this.name ? this.name() : "";
+    this.addressEl.textContent = !known
+      ? ""
+      : this.root.dataset.full === "true"
+        ? url || addressOf("")
+        : addressOf(feed.page.url);
     this.hostEl.title = url;
+    this.hostEl.hidden = !known;
     this.titleEl.textContent = feed.page.title;
     this.canvas.setAttribute(
       "aria-label",
@@ -389,22 +431,69 @@ export function buildBrowserCard(ctx, onOpen) {
   card.setAttribute("aria-label", "Show the browser");
   const view = new BrowserView(true);
   view.show(ctx);
+  card.release = () => view.release();
   card.append(make("span", "browser-card-label", "Show browser"), view.root);
   card.addEventListener("click", () => onOpen());
   return card;
 }
 
+/**
+ * The side panel's Browser tab, which exists from the first use on.  It follows
+ * the focused chat, so another chat's browser never stands beside it.
+ */
+export class BrowserPanel {
+  /**
+   * @param {RightPanel} panel
+   * @param {{isWide: () => boolean, nameOf: (wsId: string) => string}} opts
+   */
+  constructor(panel, opts) {
+    this.panel = panel;
+    this.opts = opts;
+    this.view = null;
+    this.shown = new Set(); // chats that opened it by themselves
+  }
+
+  /** `auto` (the agent uses it) opens it once per chat and never covers the chat. */
+  open(ctx, auto) {
+    const key = (ctx.base || "") + "/" + ctx.wsId;
+    const { panel } = this;
+    if (auto) {
+      const showing = panel.isOpen() && panel.active === "browser";
+      if (!this.opts.isWide() || !panel.hasRoom()) return;
+      if (this.shown.has(key) && !showing) return;
+    } else if (!panel.hasRoom()) {
+      openBrowserDialog(ctx, () => this.opts.nameOf(ctx.wsId));
+      return;
+    }
+    this.shown.add(key);
+    if (!this.view) {
+      this.view = new BrowserView();
+      panel.addTab("browser", "Browser").append(this.view.root);
+    }
+    this.follow(ctx);
+    panel.show("browser");
+  }
+
+  /** This chat has the focus now. */
+  follow(ctx) {
+    if (this.view) this.view.show(ctx, () => this.opts.nameOf(ctx.wsId));
+  }
+}
+
 /** Full screen, for windows with no room for the side panel. */
-export function openBrowserDialog(ctx) {
+export function openBrowserDialog(ctx, name) {
   const dialog = make("dialog", "browser-dialog");
   dialog.setAttribute("aria-label", "Browser");
   const close = make("button", "browser-close", "Close");
   close.type = "button";
   close.addEventListener("click", () => dialog.close());
   const view = new BrowserView();
-  view.show(ctx);
+  view.show(ctx, name);
   dialog.append(close, view.root);
-  dialog.addEventListener("close", () => dialog.remove());
+  dialog.addEventListener("close", () => {
+    view.release();
+    dialog.remove();
+  });
   document.body.append(dialog);
   dialog.showModal();
 }
