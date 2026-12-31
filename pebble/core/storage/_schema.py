@@ -546,6 +546,16 @@ voice_settings = sa.Table(
     sa.Column("updated", sa.Text, nullable=False),
 )
 
+# A person's own settings, one row each (e.g. how their new chats approve).
+user_settings = sa.Table(
+    "user_settings",
+    metadata,
+    sa.Column("user_id", sa.Text, nullable=False),
+    sa.Column("key", sa.Text, nullable=False),
+    sa.Column("value", sa.Text, nullable=False),
+    sa.PrimaryKeyConstraint("user_id", "key"),
+)
+
 # Sessions a user keeps at the top of their own history.  Rows for a deleted
 # workstream are harmless: readers join against ``workstreams``.
 workstream_pins = sa.Table(

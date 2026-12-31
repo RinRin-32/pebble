@@ -331,6 +331,11 @@ class TestOldMirrors:
         config = _out("config", "remote.origin.mirror", cwd=workspace.mirror_path("r1"))
         assert config == "false"
 
+    def test_the_next_fetch_converts_it(self, origin: Path) -> None:
+        _old_mirror(origin, "r1")
+        workspace.ensure_mirror("r1", str(origin))
+        assert _out("config", "remote.origin.mirror", cwd=workspace.mirror_path("r1")) == "false"
+
     def test_the_server_does_it_at_the_start(self) -> None:
         from pebble import server
 

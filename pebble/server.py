@@ -2724,7 +2724,7 @@ async def _interactive_create_post_install(
                 bind = getattr(session, "bind_acting_user", None)
                 if person and callable(bind):
                     bind(person)
-                    session.person_writing = person
+                session.person_writing = person
                 session.send(
                     initial_message,
                     attachments=resolved_atts or None,
@@ -2816,7 +2816,7 @@ async def _interactive_create_post_install(
                 # backpressure surface: the create reports the first message
                 # as undelivered (``queue_full``) and the client retries.
                 raise queue.Full()
-            session.queue_message(initial_message)
+            session.queue_message(initial_message, typed_by=person)
             if resolved_atts:
                 log.warning(
                     "ws_init.live_worker_at_creation ws=%s — %d attachment(s) left staged "
@@ -5023,6 +5023,22 @@ def create_app(
         Route(
             "/api/workstreams/{ws_id}/full-access",
             _full_access_handler(surface="node", ws_access=_full_access_ws_access),
+            methods=["GET", "POST"],
+        )
+    )
+    # Ask / Auto / Full access, the choice at the message box.
+    from pebble.core import approval_mode
+
+    def _never_asks(request: Request, ws_id: str) -> bool:
+        ws = request.app.state.workstreams.get(ws_id)
+        return bool(ws is not None and getattr(ws.ui, "auto_approve", False))
+
+    v1_routes.append(
+        Route(
+            "/api/workstreams/{ws_id}/approval-mode",
+            approval_mode.make_http_handler(
+                surface="node", ws_access=_full_access_ws_access, never_asks=_never_asks
+            ),
             methods=["GET", "POST"],
         )
     )

@@ -940,6 +940,35 @@ console applies the same private-project visibility check.
 
 ---
 
+### `GET|POST /v1/api/workstreams/{ws_id}/approval-mode`
+
+Read or choose how a chat asks for approval. On the console:
+`/v1/api/route/workstreams/{ws_id}/approval-mode`. See
+[auto-approve.md](auto-approve.md).
+
+**Request body (`POST`):** `{"mode": "ask"}`, `"auto"` or `"full_access"`.
+Refused with `403` for anyone but the owner in person (`ask` also for holders of
+`full_access`); `full_access` needs the capability. `503` if it could not be
+stored or read.
+
+**Response:** the fields of `full-access` above, and
+
+| Field | Description |
+|-------|-------------|
+| `mode` | `ask`, `auto` or `full_access` |
+| `from_server` | Nobody chose for this chat, `mode` is the server's setting |
+| `allowed` | What the caller may switch to |
+| `judge` | Whether the judge is on. Without it, Auto asks every time |
+| `never_asks` | The chat was created to approve everything (`blanket`) |
+
+### `GET|PUT /v1/api/approval-default` (Console)
+
+What the caller's own new chats start with: `{"mode": "ask"}` or `"auto"`. Only
+for a person, not for coordinator or service tokens. The response has `mode`,
+`from_server` and `judge`.
+
+---
+
 ### `POST /v1/api/command`
 
 Executes a slash command in the given workstream. Commands run on the

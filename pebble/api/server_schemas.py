@@ -360,7 +360,8 @@ class RecentAutoApproval(BaseModel):
             "``blanket`` (workstream-level ``auto_approve=True``), "
             "``smart_approval`` (Smart Approvals: high-confidence LLM "
             "judge ``approve`` verdict), ``full_access`` (an operator "
-            "armed this workstream at runtime), or ``auto_approve_tools`` "
+            "armed this workstream at runtime), ``auto_mode`` (the chat is on "
+            "Auto and the judge cleared the call), or ``auto_approve_tools`` "
             "(legacy / unknown writer)."
         ),
     )
