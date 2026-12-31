@@ -136,7 +136,7 @@ The captured credential is a single per-user secret that can mint for every `oau
 
 ## Admin status indicators
 
-A server's page in the settings (Skills and tools → MCP servers) shows:
+A server's page in the settings (Skills and MCP servers → MCP servers) shows:
 
 - **Linked accounts**: how many people have a token for this server that has not expired. "Take back" removes them all after a question. Not shown when there are none.
 - **The state on each node**: connected with its number of tools, or that it does not work. The error itself is in the logs of the node.

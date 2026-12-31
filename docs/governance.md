@@ -140,8 +140,8 @@ etc.) since workstream templates were merged into the skills system in v0.8.0.
   - `POST /v1/api/admin/skills/install` — install from skills.sh or GitHub.
     Fetches the `SKILL.md` file, parses YAML frontmatter, creates a skill with
     `origin="source"` and `readonly=True`, stores bundled resources.
-  - Admin UI: Skills tab has "Installed" / "Discover" pill toggle.
-    Discovery view has search bar, result cards, and "Import from GitHub" modal.
+  - In the settings: "Find one" on the skills page searches the list, and takes
+    the address of a repository or a `SKILL.md` on GitHub.
   - SDK: `discover_skills(q)` and `install_skill(source, skill_id=..., url=...)`
     on both Python and TypeScript console clients.
 - **Runtime config on installed skills**: Installed (readonly) skills can have
@@ -150,14 +150,9 @@ etc.) since workstream templates were merged into the skills system in v0.8.0.
   and enabled flag. The server restricts updates to these fields only via
   `_SKILL_RUNTIME_CONFIG_FIELDS` filtering; spec/content fields (name,
   description, tags, license, compatibility, content, activation) remain
-  immutable. The admin UI shows "Save Config" instead of "Save" for these
-  skills. Audit action: `skill.update.config`.
-- **Admin UI**: Create/Edit skill modals use a two-column spec manifest layout
-  (left: Identity / Manifest / Deployment; right: Skill Content editor with
-  monospace font). Runtime Config is a collapsible 3-column grid below.
-  License uses an SPDX identifier dropdown (MIT, Apache-2.0, GPL-3.0, etc.).
-  Installed skills show a cyan origin badge with source URL, spec fields are
-  disabled, and all collapsible sections auto-expand in view mode.
+  immutable. Their page in the settings shows the rest
+  as text; "Change it" turns the skill into your own. Audit action: `skill.update.config`.
+- **In the settings**: see [Console](console.md), "Skills".
 
 ### Usage Tracking
 
@@ -236,8 +231,8 @@ Governance-related tabs within the 18-tab admin panel:
   person's roles are on their page under Users
 - **Policies** — CRUD tool policies with colored action badges (green/red/amber)
 - **Prompts** — Prompt-policy editor (heuristics for admin guardrails)
-- **Skills** — CRUD skills with wide modal, textarea editor; Discover pill for
-  installing from skills.sh / GitHub; per-row scan badges (safe/low/med/high/critical)
+- **Skills** — in the settings: a page per skill with its text, how it runs, its
+  files and its safety check; "Find one" adds skills from skills.sh or GitHub
 - **Judge** — Intent validation configuration and verdict history
 - **Usage** — Summary readouts + CSS bar chart, time range + group-by selectors
 - **Audit** — Filterable log with relative timestamps, load-more pagination

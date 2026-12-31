@@ -8,6 +8,7 @@
     row,
     button,
     link,
+    webLink,
     toggle,
     saving,
     note,
@@ -280,17 +281,6 @@
         webLink("Website", meta.website_url),
       ),
     );
-  }
-
-  /** A link to the web, only for real web addresses. */
-  function webLink(text, address, name = "") {
-    if (!/^https?:\/\//i.test(address || "")) return [];
-    const a = el("a", "set-btn", text + " ↗");
-    a.href = address;
-    a.target = "_blank";
-    a.rel = "noopener noreferrer";
-    if (name) a.setAttribute("aria-label", text + ": " + name);
-    return [a];
   }
 
   async function renderServer(root, page) {

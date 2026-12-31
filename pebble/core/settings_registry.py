@@ -418,7 +418,7 @@ def _build_registry() -> dict[str, SettingDef]:
             restart_required=True,
             help="Model Context Protocol (MCP) lets the AI connect to external tool servers. "
             "This points to a JSON file listing which MCP servers to connect to on startup. "
-            "Tip: add servers under Skills and tools in the settings instead.",
+            "Tip: add servers under Skills and MCP servers in the settings instead.",
             reference_url="https://modelcontextprotocol.io",
         ),
         SettingDef(

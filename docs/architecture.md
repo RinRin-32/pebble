@@ -521,7 +521,7 @@ bridges this with a background asyncio event loop in a daemon thread.
 
 **Configuration sources:** MCP servers can be defined in config files (TOML/JSON)
 or in the database via the admin UI. Database-backed definitions are managed
-through the console's settings (Skills and tools) and stored in the
+through the console's settings (Skills and MCP servers) and stored in the
 `mcp_servers` table. On startup, `load_mcp_config(storage=)` uses
 first-match-wins priority: DB rows (if any enabled) take precedence over
 config files. The console can trigger a cluster-wide reload (`POST
