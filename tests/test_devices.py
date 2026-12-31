@@ -755,6 +755,13 @@ def test_an_error_says_whether_the_device_got_the_request(server: _Console) -> N
     assert not undone(_device_id(), timeout=0.3)  # sent, and no answer
 
 
+def test_a_device_that_is_off_was_not_asked(server: _Console) -> None:
+    mac = _Mac(server, enabled=False, capabilities=[])
+    with pytest.raises(DeviceError) as e:
+        _click()
+    assert e.value.code == "off" and e.value.undone and not mac.requests()
+
+
 def test_nothing_is_sent_when_the_time_is_up(
     server: _Console, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -908,3 +915,25 @@ def test_no_console_means_no_devices(monkeypatch: pytest.MonkeyPatch) -> None:
     assert client.list() == []
     with pytest.raises(DeviceError, match="no console"):
         client.request("x", "observe", {})
+
+
+@pytest.mark.parametrize(
+    ("error", "undone"),
+    [
+        (httpx.ReadTimeout("x"), False),
+        (httpx.ReadError("x"), False),
+        (httpx.ConnectError("x"), True),
+    ],
+)
+def test_a_lost_answer_does_not_mean_nothing_was_done(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, undone: bool
+) -> None:
+    def post(*a: Any, **k: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(node, "_console_url", lambda: "http://console")
+    monkeypatch.setattr(node, "_headers", dict)
+    monkeypatch.setattr(node.httpx, "post", post)
+    with pytest.raises(DeviceError) as e:
+        DeviceClient("ws-ann", "ann").request("x", "click", {})
+    assert e.value.undone is undone

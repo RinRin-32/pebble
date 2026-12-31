@@ -515,7 +515,7 @@ async def for_node(request: Request) -> Response:
     if target is None:
         return _refused(DeviceError("disconnected", "the device is not connected", undone=True))
     if not target.enabled:
-        return _refused(DeviceError("off", ""))
+        return _refused(DeviceError("off", undone=True))
     send = params
     if "step" in params:
         # One of several approved together.  Its target is found here, in what the
