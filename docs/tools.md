@@ -376,9 +376,16 @@ Use a real web browser. Offered when `tools.browser_url` is set, see
 | `value`   | string | no       | Text for `fill`, option for `select`, key for `press`, direction for `scroll`. |
 | `find`    | string | no       | For `look`: list only elements containing this text. |
 
-Each chat has its own session. The approval names the
-element and page. If either has changed by the time you answer, nothing is
-clicked and the agent has to look again.
+Links are listed with their address, and the agent follows them with `open`. Clicks
+always ask, since a page can name its buttons as it likes. In a chat on Auto, `open`
+runs if the judge agrees. You are asked when the address is long or carries unusual
+data, and always once you took over or something was typed into a page, until the
+browser is closed, or while one of your logins is saved. When an address leads to
+another site, the agent is told.
+
+Each chat has its own session. The approval names the element and page. If either
+has changed by the time you answer, nothing is clicked and the agent has to look
+again.
 
 You can watch in the [live window](#live-window), with the address, the title
 and a ring where the agent clicks.
@@ -390,9 +397,10 @@ the keyboard out of the page. What you type is not logged and not shown to the
 agent.
 
 The browser forgets everything when it closes. To stay logged in, switch on
-**System → Browser logins**: sites you log in to with **Take over** are then
-kept, for you alone and only in chats you do not share. On those sites you are
-asked before every click and all typing, whatever is set to approve by itself.
+**System → Browser logins**: sites you type on with **Take over** are then kept,
+and you are asked about others that look signed in. They are for you alone: only
+in chats you do not share, and not for watches or schedules. On those sites you
+are asked before every click and all typing, whatever is set to approve by itself.
 
 ---
 

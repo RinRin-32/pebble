@@ -85,6 +85,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   cannot talk it into a yes. Only what the owner wrote in person counts, not
   messages from a coordinator or another person. The usual commands for key
   files, sending data out, `git push` and pebble's own data always ask. Migration 087. See `docs/auto-approve.md`.
+- **Agents follow links by address.** The browser tool lists where links lead, and the
+  agent opens that address instead of clicking. In Auto this can run without asking,
+  but not after a sign-in or with unusual data in the address.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked
@@ -112,8 +115,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   logged and is removed from what the agent reads.
 - **Stay logged in in the browser.** Off until you switch it on in the new
   Browser logins tab, which lists your saved sites with Forget. Logins are
-  encrypted, yours alone and not used in shared chats. On a saved site you are
-  asked before every click and all typing, whatever is set to approve by itself.
+  encrypted, yours alone and not used in shared chats, watches or schedules. On a
+  saved site you are asked before every click and all typing, whatever is set to
+  approve by itself.
   Needs `PEBBLE_SECRET_KEY`.
 - **Approve tools in voice mode.** The approval card appears there, with the
   call, its safety rating and the buttons, instead of sending you to the chat.

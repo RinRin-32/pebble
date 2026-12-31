@@ -83,6 +83,7 @@ class BrowserFeed {
     this.held = { on: false, ready: false, private: false };
     this.windows = 1; // open ones
     this.refused = false; // taking over is not set up
+    this.offer = []; // sites whose login the owner may keep too
     this.waiting = []; // input for the next connection
   }
 
@@ -134,6 +135,7 @@ class BrowserFeed {
       held: { on: false, ready: false, private: false },
       page: { url: "", title: "" },
       state: "connecting",
+      offer: [],
       waiting: [],
     });
     if (this.socket) this.renew();
@@ -163,6 +165,7 @@ class BrowserFeed {
     socket.binaryType = "blob";
     this.socket = socket;
     this.windows = 1; // it says so if there are more
+    this.offer = [];
     socket.onmessage = async (e) => {
       if (socket !== this.socket) return;
       if (typeof e.data === "string") {
@@ -207,6 +210,9 @@ class BrowserFeed {
     } else if (msg.type === "windows") {
       this.windows = msg.count;
       this.render();
+    } else if (msg.type === "offer") {
+      this.offer = msg.sites;
+      this.render();
     } else if (msg.type === "refused") {
       this.refused = true;
       this.render();
@@ -232,6 +238,7 @@ class BrowserFeed {
       this.sendWaiting();
     } else if (msg.type === "closed") {
       this.held = { on: false, ready: false, private: false };
+      this.offer = [];
       this.set("closed");
       this.render();
     }
@@ -265,6 +272,7 @@ const NO_FEED = {
   owner: false,
   windows: 1,
   refused: false,
+  offer: [],
   held: { on: false, ready: false },
 };
 
@@ -350,7 +358,10 @@ export class BrowserView {
     this.noteEl.setAttribute("role", "status");
     this.frameEl.append(this.canvas, this.markEl);
     this.stage.append(this.frameEl, this.emptyEl);
-    this.root.append(bar, this.noteEl, this.stage);
+    this.offerEl = make("span", "browser-offer");
+    this.offerEl.hidden = true;
+    this.offered = "";
+    this.root.append(bar, this.noteEl, this.offerEl, this.stage);
     this.addControls(bar);
     this.markTimer = 0;
     // Also reports "gone" when the element is hidden or taken out of the page.
@@ -392,7 +403,44 @@ export class BrowserView {
     this.root.insertBefore(this.input.field, this.stage);
   }
 
+  /** After a hand-back: which other sites should stay logged in as well. */
+  renderOffer(feed) {
+    const sites = feed.owner && !feed.held.on ? feed.offer : [];
+    this.offerEl.hidden = !sites.length;
+    if (this.offered === sites.join(" ")) return; // the ticks stay
+    this.offered = sites.join(" ");
+    const boxes = sites.map((site) => {
+      const box = make("input", "");
+      box.type = "checkbox";
+      box.value = site;
+      return box;
+    });
+    const labels = boxes.map((box) => {
+      const label = make("label", "");
+      label.append(box, make("bdi", "", box.value));
+      return label;
+    });
+    const button = (text, chosen) => {
+      const node = make("button", "browser-button", text);
+      node.type = "button";
+      node.addEventListener("click", () => {
+        this.feed.send({ type: "keep", sites: chosen() });
+        this.root.focus({ preventScroll: true });
+      });
+      return node;
+    };
+    this.offerEl.replaceChildren(
+      make("span", "", "Keep these logins too?"),
+      ...labels,
+      button("Keep ticked", () =>
+        boxes.filter((b) => b.checked).map((b) => b.value),
+      ),
+      button("None", () => []),
+    );
+  }
+
   renderControls(feed) {
+    this.renderOffer(feed);
     const { on, ready } = feed.held;
     // Somebody else's view stays blank while the owner is at it or logged in.
     const blank = !feed.owner && (on || feed.held.private);

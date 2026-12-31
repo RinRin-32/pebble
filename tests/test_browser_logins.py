@@ -45,10 +45,14 @@ def box(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     import browser_logins as files  # type: ignore[import-not-found]
 
     fake = _Fake()
-    state = SimpleNamespace(fake=fake, jar=[], dir=tmp_path, files=files)
+    state = SimpleNamespace(fake=fake, jar=[], dir=tmp_path, files=files, broken=False)
 
-    async def chromium(_pid: int, method: str, **params: Any) -> dict[str, Any]:
+    async def chromium(address: str, method: str, **params: Any) -> dict[str, Any]:
+        if address != "the first browser" or state.broken:
+            raise OSError("no browser")
         if method == "Storage.setCookies":
+            if any(c["name"] == "bad" for c in params["cookies"]):
+                raise files.RefusedError(method)
             state.jar.extend(
                 {**c, "domain": c.get("domain") or c["url"].split("/")[2]}
                 for c in params["cookies"]
@@ -61,6 +65,7 @@ def box(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     monkeypatch.setattr(files, "DIR", tmp_path)
     monkeypatch.setattr(server, "chromium", chromium)
     monkeypatch.setattr(server, "browser_pid", lambda name: 1)
+    monkeypatch.setattr(server, "control", lambda pid: "the first browser")
     monkeypatch.setattr(server, "end_browser", end)
     monkeypatch.setattr(server, "run", fake.run)
     monkeypatch.setattr(server, "unsandboxed", lambda: False)
@@ -92,7 +97,7 @@ def log_in(box: Any, *cookies: dict[str, Any], type_it: bool = True) -> None:
             pass
         assert m["private"]
         if type_it:
-            server.sessions["one"].logging_in = True
+            server.sessions["one"].typed_on.add("a.example")
         box.jar.extend(cookies)
         sock.send_json({"type": "release"})
         while (m := sock.receive_json())["type"] != "held" or m["on"]:
@@ -177,6 +182,259 @@ def test_only_a_site_where_the_person_typed_is_saved(
     assert [s["site"] for s in api(box, "status")["sites"]] == ["a.example"]
 
 
+def saved(box: Any, who: dict[str, str] = ALICE) -> list[str]:
+    return [s["site"] for s in api(box, "status", who)["sites"]]
+
+
+def meanwhile(box: Any, body: dict[str, Any], change: Any) -> Any:
+    """The answer to an ``open`` that waited for the person, who did *change*."""
+    import asyncio
+
+    async def both() -> Any:
+        session = server.sessions["one"]
+        session.held = True
+        session.free.clear()
+        ask = SimpleNamespace(path_params={"session": "one", "action": "open"}, json=None)
+
+        async def json_() -> Any:
+            return {"url": "https://a.example/", **body}
+
+        ask.json = json_
+        waiting = asyncio.create_task(server.handle(ask))
+        await asyncio.sleep(0.05)
+        await change(session)
+        session.held = False
+        session.free.set()
+        return await waiting
+
+    return box.client.portal.call(both)
+
+
+async def _post(action: str, who: dict[str, str], **more: Any) -> None:
+    async def body() -> Any:
+        return {**who, **more}
+
+    await server.logins_api(SimpleNamespace(path_params={"action": action}, json=body))
+
+
+@pytest.mark.parametrize("action", ["off", "forget"])
+def test_a_waiting_agent_does_not_bring_back_what_was_forgotten(box: Any, action: str) -> None:
+    api(box, "on")
+    open_page(box)
+    log_in(box, cookie(".a.example"))
+    answer = meanwhile(box, {"logins": ALICE}, lambda _s: _post(action, ALICE, site="a.example"))
+    assert answer.status_code == 200
+    assert box.jar == [] and saved(box) == []
+    call(box, "close")
+    assert api(box, "status") == {"on": action == "forget", "sites": []}
+
+
+@pytest.mark.parametrize("action", ["off", "forget"])
+def test_a_browser_saves_nothing_that_was_forgotten_since(box: Any, action: str) -> None:
+    old = box.files.Logins(**ALICE)
+    old.save()
+    old.update([cookie(".a.example"), cookie(".b.example")], {"a.example", "b.example"})
+    now = old.fresh()
+    now.delete() if action == "off" else now.forget("a.example")
+    old.update([cookie(".a.example"), cookie(".b.example")], set())
+    assert list(old.fresh().sites) == ([] if action == "off" else ["b.example"])
+    assert old.fresh().on is (action == "forget")
+    assert [c["domain"] for c in old.fresh().cookies] == ([] if action == "off" else [".b.example"])
+
+
+@pytest.mark.parametrize("who", [BOB, None])
+def test_a_browser_that_got_logins_meanwhile_is_not_for_others(
+    box: Any, monkeypatch: pytest.MonkeyPatch, who: dict[str, str] | None
+) -> None:
+    open_page(box)
+    logins = box.files.Logins(**ALICE)
+    acquire = server.acquire
+
+    async def late(name: str, given: Any) -> Any:
+        session = await acquire(name, given)
+        session.logins = logins  # Alice handed back just now
+        box.jar.append(cookie(".a.example"))
+        return session
+
+    monkeypatch.setattr(server, "acquire", late)
+    before = len(box.fake.log)
+    assert call(box, "read", who).status_code == 409
+    assert len(box.fake.log) == before and box.jar == [] and not server.sessions
+
+
+def test_other_sites_cannot_send_forms_with_a_saved_login(box: Any) -> None:
+    logins = box.files.Logins(**ALICE)
+    logins.cookies = [cookie(".a.example"), cookie(".a.example", "any", sameSite="None")]
+    assert [c["sameSite"] for c in logins.for_browser()] == ["Lax", "None"]
+
+
+def test_only_https_sites_are_saved(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "LINK_SECONDS", 0.05)
+    api(box, "on")
+    open_page(box)
+    box.jar.append(cookie(".a.example"))
+    box.jar.append(cookie(".plain.example"))
+    with _within(10), box.client.websocket_connect("/v1/one/watch") as sock:
+        for url in ("http://plain.example/", "https://a.example/"):
+            server.sessions["one"].url = url
+            sock.send_json({"type": "take"})
+            while not sock.receive_json().get("ready"):
+                pass
+            sock.send_json({"type": "text", "text": "x"})
+            sock.send_json({"type": "release"})
+            while (m := sock.receive_json())["type"] != "held" or m["on"]:
+                pass
+            assert saved(box) == ([] if url.startswith("http:") else ["a.example"])
+
+
+@pytest.mark.parametrize("first", ["switch on", "log in"])
+def test_switching_on_counts_for_the_open_browser(box: Any, first: str) -> None:
+    open_page(box)
+    if first == "switch on":
+        api(box, "on")
+        log_in(box, cookie(".a.example"))
+    else:
+        with box.client.websocket_connect("/v1/one/watch") as sock:
+            sock.send_json({"type": "take"})
+            while not sock.receive_json().get("ready"):
+                pass
+            server.sessions["one"].typed_on.add("a.example")
+            box.jar.append(cookie(".a.example"))
+            sock.send_json({"type": "release"})
+            while (m := sock.receive_json())["type"] != "held" or m["on"]:
+                pass
+        api(box, "on")
+    assert "one" in server.sessions and saved(box) == ["a.example"]
+
+
+def test_switching_on_does_not_count_for_a_chat_with_others(box: Any) -> None:
+    open_page(box)
+    call(box, "look", None)  # somebody else's turn, or nobody's
+    api(box, "on")
+    assert server.sessions["one"].logins is None
+
+
+def test_logins_that_did_not_load_are_not_overwritten(box: Any) -> None:
+    logins = box.files.Logins(**ALICE)
+    logins.save()
+    logins.update([cookie(".a.example")], {"a.example"})
+    box.broken = True
+    assert open_page(box).status_code == 500
+    box.broken = False
+    assert not server.sessions and saved(box) == ["a.example"]
+    open_page(box)
+    assert [c["domain"] for c in box.jar] == [".a.example"]
+
+
+def test_one_bad_cookie_does_not_stop_the_others(box: Any) -> None:
+    logins = box.files.Logins(**ALICE)
+    logins.save()
+    all_ = [cookie(".a.example", n) for n in ("one", "bad", "two")]
+    logins.update(all_, {"a.example"})
+    assert open_page(box).status_code == 200
+    assert sorted(c["name"] for c in box.jar) == ["one", "two"]
+
+
+def test_switching_off_while_a_browser_closes_does_not_stop_the_cleaning_up(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api(box, "on")
+    open_page(box)
+    session = server.sessions["one"]
+
+    async def chromium(*_a: Any, **_k: Any) -> dict[str, Any]:
+        box.files.Logins(**ALICE).delete()
+        session.logins = None
+        return {"cookies": [cookie(".a.example")]}
+
+    monkeypatch.setattr(server, "chromium", chromium)
+    session.used = -1e9
+    box.client.portal.call(server.reap_one, session)
+    assert not server.sessions and api(box, "status") == {"on": False, "sites": []}
+
+
+def test_one_browser_that_cannot_be_closed_does_not_keep_the_others(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    seen: list[str] = []
+
+    async def reap_one(s: Any) -> None:
+        seen.append(s)
+        raise RuntimeError
+
+    real = asyncio.sleep
+    monkeypatch.setattr(server, "reap_one", reap_one)
+    monkeypatch.setattr(server, "all_sessions", lambda: [SimpleNamespace(logins=None)] * 2)
+
+    async def rounds() -> None:
+        monkeypatch.setattr(server.asyncio, "sleep", lambda _s: real(0))
+        task = asyncio.create_task(server.reap())
+        while len(seen) < 4:
+            await real(0)
+        task.cancel()
+
+    with _within(10):
+        box.client.portal.call(rounds)
+
+
+def test_forgetting_on_an_old_page_does_not_switch_it_on(box: Any) -> None:
+    assert api(box, "forget", site="a.example") == {"on": False, "sites": []}
+    assert list(box.dir.iterdir()) == []
+
+
+def test_other_signed_in_sites_are_offered(box: Any) -> None:
+    api(box, "on")
+    open_page(box)
+    box.jar += [cookie(".sso.example", httpOnly=True), cookie(".ads.example", httpOnly=True)]
+    box.jar += [cookie(".a.example"), cookie(".news.example")]
+    with _within(10), box.client.websocket_connect("/v1/one/watch") as sock:
+
+        def until(kind: str) -> Any:
+            while (m := sock.receive_json())["type"] != kind:
+                pass
+            return m
+
+        sock.send_json({"type": "take"})
+        while not until("held")["ready"]:
+            pass
+        session = server.sessions["one"]
+        session.typed_on.add("a.example")
+        session.visited |= {"login.sso.example", "news.example", "a.example"}
+        sock.send_json({"type": "release"})
+        assert until("offer")["sites"] == ["sso.example"]
+        assert saved(box) == ["a.example"]
+        sock.send_json({"type": "keep", "sites": ["sso.example", "ads.example", 5]})
+        assert until("offer")["sites"] == []
+    assert saved(box) == ["a.example", "sso.example"]
+
+
+def test_files_nobody_used_for_months_are_deleted(box: Any) -> None:
+    import os
+
+    for who in (ALICE, BOB):
+        box.files.Logins(**who).save()
+    for file in box.dir.iterdir():
+        os.utime(file, (1, 1))
+    box.files.forget_unused({BOB["profile"]})
+    assert [f.stem for f in box.dir.iterdir()] == [BOB["profile"]]
+
+
+def test_a_browsers_folder_goes_with_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    monkeypatch.setattr(server.Path, "home", lambda: tmp_path)
+    (tmp_path / ".agent-browser").mkdir()
+    (tmp_path / ".agent-browser" / "one.pid").write_text("999999999")
+    for name, left in (("agent-browser-chrome-1", False), ("other", True)):
+        profile = tmp_path / name
+        (profile / "Downloads").mkdir(parents=True)
+        monkeypatch.setattr(server, "folder", lambda pid, p=profile: p)
+        asyncio.run(server.end_browser("one"))
+        assert profile.exists() is left
+
+
 def test_a_container_that_stops_closes_its_browsers_first(box: Any) -> None:
     open_page(box)
 
@@ -197,7 +455,7 @@ def test_handing_back_twice_is_once(box: Any) -> None:
         import asyncio
 
         session.held = True
-        session.logging_in = True
+        session.typed_on.add("a.example")
         await asyncio.gather(server.hand_back(session), server.hand_back(session))
 
     box.client.portal.call(twice)
@@ -303,13 +561,17 @@ def test_cookies_go_back_as_they_came(box: Any) -> None:
 
 def test_which_pages_a_login_counts_on(box: Any) -> None:
     logins = box.files.Logins(**ALICE)
+    logins.save()
     logins.update([cookie(".shop.example"), cookie("notshop.example")], {"www.shop.example"})
     assert list(logins.sites) == ["shop.example"]
     assert [c["domain"] for c in logins.cookies] == [".shop.example"]
-    for url in ("https://shop.example/x", "http://pay.shop.example/", "https://[bad"):
+    odd = ("about:blank", "blob:https://notshop.example/1", "data:text/html,x", "", "https://[bad")
+    for url in ("https://shop.example/x", "http://pay.shop.example/", *odd):
         assert logins.covers(url)
-    for url in ("https://notshop.example/", "https://shop.example.evil.test/", "about:blank"):
+    for url in ("https://notshop.example/", "https://shop.example.evil.test/"):
         assert not logins.covers(url)
+    logins.forget("shop.example")
+    assert not logins.covers("about:blank")  # nothing is saved
 
 
 def test_only_the_browser_container_has_the_volume() -> None:
@@ -345,7 +607,10 @@ def test_logins_only_in_a_chat_the_owner_has_to_themselves(
     )
     monkeypatch.setattr("pebble.core.storage._registry.get_storage", lambda: storage)
     chat = make_session(user_id="alice")
+    chat._db_senders_loaded = True
     mine = browser.logins_of("alice")
+    assert chat._browser_logins() is None  # a watch or a schedule: nobody wrote
+    chat.person_writing = "alice"
     assert chat._browser_logins() == mine
 
     chat._project_id = "p"
@@ -359,9 +624,14 @@ def test_logins_only_in_a_chat_the_owner_has_to_themselves(
     assert chat._browser_logins() is None
 
     chat._project_id = ""
-    chat._acting_user_id = "bob"
+    chat.person_writing = "bob"
     assert chat._browser_logins() is None
-    chat._acting_user_id = "alice"
+    chat.person_writing = "alice"
+    # Who wrote here cannot be read.
+    chat._db_senders_loaded, chat._senders_dirty = False, True
+    monkeypatch.setattr(chat, "_load_persisted_senders", set)
+    assert chat._browser_logins() is None
+    chat._db_senders_loaded = True
     chat._shared_workstream = True
     assert chat._browser_logins() is None
     chat._shared_workstream = False
@@ -400,6 +670,8 @@ def test_opening_a_page_with_saved_logins_is_not_left_to_the_judge(
     monkeypatch: pytest.MonkeyPatch, saved: dict[str, Any] | None, asks: bool
 ) -> None:
     def post(url: str, json: Any, **_: Any) -> Any:
+        if url.endswith("/state"):  # no page yet
+            return SimpleNamespace(status_code=409, json=dict)
         assert url == "http://gw:8000/logins/status"  # before the first page too
         return SimpleNamespace(status_code=200 if saved else 503, json=lambda: saved or {})
 
@@ -410,9 +682,10 @@ def test_opening_a_page_with_saved_logins_is_not_left_to_the_judge(
     step = {"action": "open", "url": "https://a.example/logout"}
     item = chat._prepare_browser("c", step)
     assert item["needs_approval"] and may_run_in_auto(item) is not asks
-    # A chat without them does not even ask the container.
+    assert item.get("approver") == ("alice" if asks else None)
+    # A chat without them does not ask for them.
     monkeypatch.setattr(chat, "_browser_logins", lambda: None)
-    monkeypatch.setattr(browser.httpx, "post", None)
+    saved = {"on": True, "sites": [{"site": "a.example", "saved": 1}]}
     assert may_run_in_auto(chat._prepare_browser("c", step))
 
 
@@ -458,6 +731,8 @@ def test_the_page_is_for_ones_own_logins(secret: None, monkeypatch: pytest.Monke
 
     monkeypatch.setattr(tab, "call_logins", call_logins)
     monkeypatch.setattr(tab, "auth_user_id", lambda request: "alice")
+    monkeypatch.setattr(tab, "person_id", lambda request: person)
+    person = "alice"
     monkeypatch.setattr(browser, "get_browser_url", lambda: "http://gw:8000")
     app = Starlette(
         routes=[Route("/l", tab.show), Route("/l", tab.change, methods=["POST"])],
@@ -471,6 +746,33 @@ def test_the_page_is_for_ones_own_logins(secret: None, monkeypatch: pytest.Monke
     assert asked == [(mine, "status", ""), (mine, "forget", "a.example")]
     for bad in ({"action": "status"}, {"action": "forget"}, {"action": "../v1/one/open"}):
         assert http.post("/l", content=json.dumps(bad)).status_code == 400
+    person = ""  # a coordinator
+    assert http.post("/l", content=json.dumps(body)).status_code == 403
+    person = "alice"
     monkeypatch.setattr(browser, "get_browser_url", lambda: "")
     assert http.get("/l").json() == {"unavailable": "No browser is set up."}
     assert len(asked) == 2
+
+
+def test_changing_it_needs_more_than_reading() -> None:
+    from pebble.core.auth import required_scope
+
+    for path in ("/api/browser/logins", "/v1/api/browser/logins"):
+        assert required_scope("POST", path) == "write"
+        assert required_scope("GET", path) == "read"
+
+
+def test_a_deleted_users_logins_are_deleted(secret: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    asked: list[Any] = []
+
+    def call_logins(base: str, logins: Any, action: str, site: str) -> dict[str, Any]:
+        asked.append((logins, action))
+        raise browser.BrowserUnavailableError("off")  # does not stop the deleting
+
+    monkeypatch.setattr(tab, "call_logins", call_logins)
+    monkeypatch.setattr(browser, "get_browser_url", lambda: "http://gw:8000")
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    asyncio.run(tab.forget_user(request, "bob"))
+    assert asked == [(browser.logins_of("bob"), "off")]

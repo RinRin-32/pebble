@@ -66,12 +66,19 @@ Off until a person switches them on for themselves under **System → Browser
 logins** in the console. The page lists their saved sites, each with **Forget**. It needs
 `PEBBLE_SECRET_KEY` on the console and the nodes.
 
-- To save one: **Take over**, log in, **Hand back**. A site is saved when its
-  owner typed something while they had the browser. Only cookies of saved sites
-  are kept; the rest of the browser's profile is still thrown away.
-- They are used only in chats the person has to themselves: not where somebody
-  else wrote, nor in a project others can see. When a chat becomes shared, the
-  browser with the logins is closed.
+- To save one: **Take over**, log in, **Hand back**. Saved are the `https` sites
+  its owner typed on while they had the browser. Other sites that look signed in,
+  such as the one behind "Sign in with ...", are listed after the hand-back, to
+  tick or not. Only cookies of saved sites are kept; the rest of the browser's
+  profile is still thrown away, downloads included.
+- Switched on while a browser is open, it counts for that one too, as long as no
+  site is saved yet. Later it counts from the next browser.
+- They are used only in chats the person has to themselves, and only in turns
+  they started: not where somebody else wrote, nor in a project others can see,
+  nor by watches, schedules or coordinators. If one of those uses the chat's
+  browser, the browser with the logins is closed first.
+- With any site saved, opening an address asks the owner or follows "Always" and
+  full access; Auto never decides it alone.
 - On a saved site every click and all typing asks the chat's owner, whatever is
   set to approve by itself, "Always" and full access included. Opening and
   reading pages follows the usual rules, so an agent can read there what the
@@ -83,6 +90,9 @@ logins** in the console. The page lists their saved sites, each with **Forget**.
 - One person's logins are open in one browser at a time.
 - The check looks at the page's own address. A page of another site that shows a
   saved site inside a frame does not count as that site.
+- Any page can send the browser on to a saved site, which then sees the login.
+  This is not stopped, because ordinary sign-ins work the same way.
+- Files of deleted users are deleted, and those unused for 6 months.
 
 ## What keeps it shut in
 

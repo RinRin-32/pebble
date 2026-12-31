@@ -5905,6 +5905,7 @@ async def admin_delete_user(request: Request) -> JSONResponse:
             {"username": target_user.get("username", "") if target_user else ""},
             ip,
         )
+        await browser_logins.forget_user(request, user_id)
         return JSONResponse({"status": "ok"})
     return JSONResponse({"error": "User not found"}, status_code=404)
 

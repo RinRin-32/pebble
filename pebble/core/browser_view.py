@@ -30,7 +30,8 @@ log = get_logger(__name__)
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 MAX_INPUT = 16 * 1024
-INPUT = frozenset({"take", "release", "mouse", "key", "text", "window"})
+INPUT = frozenset({"take", "release", "mouse", "key", "text", "window", "keep"})
+MAX_OFFERED = 20
 MAX_FRAME_SIDE = 4096  # pixels; a small file can hold a picture that fills the memory
 MAX_PER_USER = 8  # views at once, on this node
 # The page reconnects after this, and with that login and access to the chat
@@ -100,6 +101,10 @@ def clean(raw: str | bytes) -> dict[str, Any] | bytes | None:
         }
     if kind == "windows":
         return {"type": "windows", "count": int(number("count"))}
+    if kind == "offer":
+        sites = message.get("sites")
+        listed = sites[:MAX_OFFERED] if isinstance(sites, list) else []
+        return {"type": "offer", "sites": [str(s)[:255] for s in listed]}
     if kind in ("closed", "refused"):
         return {"type": kind}
     return None
@@ -161,6 +166,8 @@ async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -
                 if skipped and not private:
                     skipped = False
                     await upstream.send(ACK)
+            elif isinstance(message, dict) and message["type"] == "offer" and not owner:
+                continue
             elif message is None and isinstance(raw, bytes):
                 await upstream.send(ACK)  # or no further picture comes
             elif private:

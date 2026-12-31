@@ -642,6 +642,7 @@ WRITE_PATHS: frozenset[str] = frozenset(
         "/api/tts",
         "/api/voice/preview",
         "/api/devices/connect",
+        "/api/browser/logins",
     }
 )
 

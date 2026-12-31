@@ -222,7 +222,8 @@
 .live-window[data-form="small"] .live-view {
   flex-direction: row;
 }
-.live-window[data-form="small"] :is(.live-bar, .browser-button, .browser-title) {
+.live-window[data-form="small"]
+  :is(.live-bar, .browser-button, .browser-title, .browser-offer) {
   display: none;
 }
 .live-window[data-form="small"] :is(.browser-view, .computer-view) {
