@@ -134,3 +134,13 @@ def test_a_forbidden_search_is_not_offered_to_a_sub_agent(session: Any) -> None:
     _rule("web_search")
     session._run_agent([Turn.user("go")], tools=TASK_AGENT_TOOLS)
     assert "web_search" in sent[0] and sent[1] == sent[0] - {"web_search"}
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_without_a_search_server_only_a_provider_can_search(
+    session: Any, native: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caps = SimpleNamespace(supports_web_search=native, supports_tool_search=False)
+    monkeypatch.setattr(session, "_get_capabilities", lambda: caps)
+    monkeypatch.setattr(session, "_resolve_search_client", lambda: None)
+    assert ("web_search" in _names(session._get_active_tools())) is native
