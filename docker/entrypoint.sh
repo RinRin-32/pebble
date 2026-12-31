@@ -6,7 +6,8 @@
 # is not the same as tolerance -- a rename once left this line invoking a module
 # that no longer existed, and every node skipped migrations without a word.
 # So the failure is still survivable, and now it is at least audible.
-if ! python -m pebble.core.storage._migrate; then
+# -P: do not import from the working directory, agents' commands can write there.
+if ! /app/.venv/bin/python -P -m pebble.core.storage._migrate; then
     echo "entrypoint: migrations did not complete cleanly (continuing)" >&2
 fi
 

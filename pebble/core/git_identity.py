@@ -24,13 +24,16 @@ at call time.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pebble.core.env import scrubbed_env
 from pebble.core.log import get_logger
 
 log = get_logger(__name__)
@@ -130,15 +133,16 @@ def _askpass_path() -> str | None:
     Written at runtime rather than shipped as package data: git executes this
     path directly, so it has to carry the exec bit, and package installers do
     not reliably preserve one.  The file holds no secret — it reads the token
-    from the environment when git calls it — so a 0700 file in the temp dir is
-    the whole of it.
+    from the environment when git calls it.  The folder is new and random for
+    each process: at a fixed path in the temp dir, a command could put its own
+    script there first and be handed the token.
     """
     global _askpass_cache
     if _askpass_cache and Path(_askpass_cache).is_file():
         return _askpass_cache
     try:
-        d = Path(tempfile.gettempdir()) / "pebble-git"
-        d.mkdir(parents=True, exist_ok=True)
+        d = Path(tempfile.mkdtemp(prefix="pebble-git-"))
+        atexit.register(shutil.rmtree, d, ignore_errors=True)
         p = d / "askpass.sh"
         p.write_text(_ASKPASS_SCRIPT, encoding="utf-8")
         p.chmod(stat.S_IRWXU)  # 0700 — owner only
@@ -155,8 +159,11 @@ def git_env(base: dict[str, str] | None = None) -> dict[str, str]:
     ``GIT_TERMINAL_PROMPT=0`` stays set either way — with a token the askpass
     helper answers, and without one git must fail fast instead of hanging a
     tool call on a prompt nobody can see.
+
+    The default base is scrubbed: a repository's own config and hooks can make
+    git start programs, and agents can edit both.
     """
-    env = dict(base if base is not None else os.environ)
+    env = dict(base) if base is not None else scrubbed_env()
     name, email = author_identity()
     env.update(
         {
@@ -321,14 +328,13 @@ def env_for_credential(
     """Git/gh environment for a specific resolved credential.
 
     A credential that did NOT resolve produces an env with every credential
-    variable stripped, not merely one where none were added.  The base is the
-    process environment, which on a node holding ``PEBBLE_GIT_TOKEN`` would
-    otherwise let git authenticate as the instance for a user who has linked
-    nothing — the push succeeds, the audit trail names the bot, and the
+    variable stripped, not merely one where none were added.  A base holding
+    ``PEBBLE_GIT_TOKEN`` would otherwise let git authenticate as the instance
+    for a user who has linked nothing — the push succeeds, the audit trail names the bot, and the
     console says the user dispatched it.  Failing to add a credential and
     removing the ambient one are different acts, and only the second is safe.
     """
-    env = dict(base if base is not None else os.environ)
+    env = dict(base) if base is not None else scrubbed_env()
     if not cred.ok:
         for var in CREDENTIAL_VARS:
             env.pop(var, None)

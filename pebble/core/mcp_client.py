@@ -2001,9 +2001,9 @@ class MCPClientManager:
                             streamablehttp_client(url=cfg["url"], headers=cfg.get("headers"))
                         )
                 else:
-                    from pebble.core.env import scrubbed_env
+                    from pebble.core.env import command_env
 
-                    env = scrubbed_env(extra=cfg.get("env", {}))
+                    env = command_env(extra=cfg.get("env", {}))
                     params = StdioServerParameters(
                         command=cfg.get("command", ""),
                         args=cfg.get("args", []),

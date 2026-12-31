@@ -159,7 +159,8 @@ def _filter_lines_bounded(pattern: re.Pattern[str], lines: list[str], shell_id: 
     )
     try:
         proc = subprocess.Popen(
-            [sys.executable, "-c", _FILTER_HELPER_SRC],
+            # -P: do not import from the working directory, commands can write there.
+            [sys.executable, "-P", "-c", _FILTER_HELPER_SRC],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -458,9 +459,9 @@ class BackgroundShellRegistry:
         at the live-shell cap, and propagates ``OSError`` from a failed spawn.
         """
         if env is None:
-            from pebble.core.env import scrubbed_env
+            from pebble.core.env import command_env
 
-            env = scrubbed_env()
+            env = command_env()
         # Fast-fail before paying disk + fork; re-checked authoritatively
         # under the lock after the fork (spawn stays lock-free through the
         # slow syscalls so close()/reap() — which serialize on the registry

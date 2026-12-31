@@ -6,6 +6,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from pebble.core.env import scrubbed_env
+
 # One frame a second, which is how omni models such as MiniCPM-o watch video.
 FRAMES_PER_SECOND = 1
 MAX_FRAMES = 8
@@ -36,7 +38,11 @@ def clip_from_jpegs(frames: list[bytes]) -> bytes:
         command += ["-pix_fmt", "yuv420p", "-movflags", "+faststart", f"file:{out}"]
         try:
             proc = subprocess.run(
-                command, input=b"".join(frames), capture_output=True, timeout=_TIMEOUT_S
+                command,
+                input=b"".join(frames),
+                capture_output=True,
+                timeout=_TIMEOUT_S,
+                env=scrubbed_env(),
             )
         except FileNotFoundError as exc:
             raise ClipError("ffmpeg is not installed") from exc

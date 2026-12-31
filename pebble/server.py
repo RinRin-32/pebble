@@ -5176,6 +5176,9 @@ def create_app(
 
 
 def main() -> None:
+    from pebble.core.protect import protect_process
+
+    protect_process()
     parser = argparse.ArgumentParser(
         description="turnstone web server — browser-based chat UI.",
         formatter_class=argparse.RawDescriptionHelpFormatter,

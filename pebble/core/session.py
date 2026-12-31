@@ -15621,7 +15621,7 @@ class ChatSession:
             proc: subprocess.Popen[str] | None = None
             script_path: str | None = None
             try:
-                from pebble.core.env import scrubbed_env
+                from pebble.core.env import command_env
 
                 # Shared prologue with the background registry (script file +
                 # detached group leader + pgid snapshot) — one spawn recipe
@@ -15629,7 +15629,7 @@ class ChatSession:
                 proc, pgid, script_path = spawn_group_leader(
                     command,
                     stop_on_error=item.get("stop_on_error") is True,
-                    env=scrubbed_env(extra=self._skill_resource_env()),
+                    env=command_env(extra=self._skill_resource_env()),
                     cwd=self._workspace_cwd(),
                 )
                 with self._procs_lock:
@@ -15800,12 +15800,12 @@ class ChatSession:
         trajectory stays faithful on replay.
         """
         call_id, command = item["call_id"], item["command"]
-        from pebble.core.env import scrubbed_env
+        from pebble.core.env import command_env
 
         try:
             shell = self._background_shells.spawn(
                 command,
-                env=scrubbed_env(extra=self._skill_resource_env()),
+                env=command_env(extra=self._skill_resource_env()),
                 owner=_active_shell_owner.get(),
                 stop_on_error=item.get("stop_on_error") is True,
                 cwd=self._workspace_cwd(),
@@ -18576,13 +18576,16 @@ class ChatSession:
         # The dispatched agent inherits the CALLER's git credential, not the
         # instance one: it may fetch, and if it opens a pull request that PR
         # should be attributed to the person who asked for the work.
-        _agent_env: dict[str, str] | None = None
-        try:
-            from pebble.core.git_identity import env_for_credential
+        # Always an explicit env: without a credential the agent gets none,
+        # rather than the instance's.
+        from pebble.core.env import agent_cli_env
+        from pebble.core.git_identity import ResolvedCredential, env_for_credential
 
-            _cred = self._publish_credential()
-            if _cred.ok:
-                _agent_env = env_for_credential(_cred)
+        _agent_env = env_for_credential(
+            ResolvedCredential(token="", host="", login="", source="none"), agent_cli_env()
+        )
+        try:
+            _agent_env = env_for_credential(self._publish_credential(), agent_cli_env())
         except Exception:
             log.debug("dispatch.agent_credential_failed", exc_info=True)
 
