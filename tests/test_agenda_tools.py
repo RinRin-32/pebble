@@ -486,6 +486,7 @@ def test_an_entry_is_looked_for_on_its_own_device(session: Any, tool: str, args:
         (DeviceError("disconnected", undone=True), False),
         (DeviceError("cancelled", undone=True), False),
         (DeviceError("failed", "title is empty"), False),
+        (DeviceError("stale"), False),
         (DeviceError("busy"), False),
     ],
 )

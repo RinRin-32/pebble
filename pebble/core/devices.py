@@ -42,7 +42,7 @@ _REASONS = {
     "permission": "the app on the device is missing a system permission, which the person has to grant",
     "blocked": "this app can never be used",
     "denied": "the person did not allow this on the device",
-    "stale": "it changed in the meantime and nothing was done. Look again",
+    "stale": "it changed in the meantime. Look again",
     "timeout": "the device did not answer in time",
     "busy": "the device was busy with something else and nothing was done",
     "not_approved": "nobody approved this step, so nothing was done",
@@ -66,8 +66,18 @@ class DeviceError(Exception):
 
     @property
     def unclear(self) -> bool:
-        """Whether an action may have happened all the same."""
-        return not self.undone and self.code in ("timeout", "disconnected", "cancelled", "failed")
+        """Whether an action may have happened all the same.
+
+        The Mac also answers "stale" or "stopped" when it acted and then could not
+        look at the window again.
+        """
+        lost = self.code in ("timeout", "disconnected", "cancelled")
+        return not self.undone and (lost or self.answered)
+
+    @property
+    def answered(self) -> bool:
+        """The device itself said that it did not work out."""
+        return self.code in ("failed", "stale", "stopped")
 
 
 def step_hash(device_id: str, action: str, params: dict[str, Any]) -> str:

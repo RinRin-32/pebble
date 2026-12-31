@@ -408,7 +408,7 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 | `text`    | string | no       | For `type`. |
 | `keys`    | string | no       | For `key`, such as `cmd+n`. |
 | `direction`, `amount` | string, integer | no | For `scroll`: notches of 3 lines, 1 to 50, default 3. |
-| `steps`   | array  | no       | For `steps`: 2 to 20 of `click`, `type`, `key` and `scroll`, with the same parameters. |
+| `steps`   | array  | no       | For `steps`: 2 to 30 of `click`, `type`, `key` and `scroll`, with the same parameters. |
 | `find`    | string | no       | For `observe`: list only elements containing this text. |
 
 Every action returns the window as it is afterwards, with a screenshot if the
@@ -423,9 +423,13 @@ target by role and exact name in the window as it is by then. It stops, and says
 how far it got, when the target is missing or not unique, another window or a
 dialog is there, a step failed, or you pressed Stop.
 
-Steps that may do something for good (a button like Send, Delete or OK, return, a
-shortcut, a line break in the text) cannot be in a list, unless your Mac asks for
-Touch ID. Then they are marked in the list and wait for your touch.
+Lists need a Mac app that can ask with Touch ID. It judges each step again when it
+happens, and asks for a touch for what does something for good, like Send or
+Delete. The list marks the steps where this is likely. Without such an app the
+agent does the steps one by one.
+
+If a step was sent and the answer is not clear, the agent is told that it may or
+may not have happened.
 
 ---
 

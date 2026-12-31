@@ -523,7 +523,9 @@ async def for_node(request: Request) -> Response:
         try:
             if action not in computer.STEP_ACTIONS or not isinstance(params["step"], dict):
                 raise ValueError("this is not a step")
-            send = computer.resolve(params["step"], target.view(ws_id))
+            if not target.approves:
+                raise ValueError("this Mac does not judge steps itself")
+            send = computer.resolve(action, params["step"], target.view(ws_id))
         except ValueError as e:
             return _refused(DeviceError("stale", str(e), undone=True))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))

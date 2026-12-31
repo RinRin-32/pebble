@@ -1684,6 +1684,7 @@ class ChatSession:
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
         self._app_names: dict[str, dict[str, str]] = {}  # by device
+        self._app_names_later: dict[str, float] = {}
         self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -11368,9 +11369,12 @@ class ChatSession:
         item["touch"] = devices.approves(seen["device_id"])
         try:
             if action == "steps":
-                steps = computer.plan_steps(
-                    args.get("steps"), view, touch=item["touch"], vision=vision
-                )
+                if not item["touch"]:
+                    return refuse(
+                        "the pebble app on this Mac does not judge steps itself (it needs a newer"
+                        " version and Touch ID), so do them one by one"
+                    )
+                steps = computer.plan_steps(args.get("steps"), view, vision=vision)
                 return self._prepare_steps(item, steps, computer.app_name(view), place)
             step = computer.plan_step(action, args, view)
         except ValueError as e:
@@ -11392,10 +11396,14 @@ class ChatSession:
     def _mac_apps(self, devices: DeviceClient, device_id: str) -> dict[str, str]:
         """The Mac's own names for its apps, asked once, for what the owner approves."""
         if device_id not in self._app_names:
+            if time.monotonic() < self._app_names_later.get(device_id, 0):
+                return {}
             try:
                 data = devices.request(device_id, "list_apps", {}, timeout=5)
             except DeviceError:
-                return {}  # the card shows the bundle id alone
+                # The card shows the bundle id alone.  Not every card waits for this.
+                self._app_names_later[device_id] = time.monotonic() + 60
+                return {}
             self._app_names[device_id] = computer.app_names(data)
         return self._app_names[device_id]
 
@@ -11405,8 +11413,7 @@ class ChatSession:
         """One card for a list of steps, and a grant for each of them."""
         rows = computer.describe_steps(steps)
         lines = [f"in {place}", f"{len(steps)} steps, one after the other:", *rows]
-        if item["touch"]:
-            lines.append("The Mac may ask for Touch ID for others, too.")
+        lines.append("The Mac judges each step itself, and may ask for Touch ID.")
         item.update(
             header=f"\u2699 computer: {len(steps)} steps in {app[:60]}",
             preview="\n".join(f"    {row}" for row in lines),
@@ -19364,7 +19371,7 @@ class ChatSession:
         *,
         acting: bool,
         timeout: float = 30,
-        failed_is_no: bool = False,
+        refusal_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
         devices = self._devices()
@@ -19380,7 +19387,7 @@ class ChatSession:
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:
-            unclear = acting and e.unclear and not (failed_is_no and e.code == "failed")
+            unclear = acting and e.unclear and not (refusal_is_no and e.answered)
             msg = f"Error: {e}"
             if unclear:
                 msg += ". It may or may not have happened: look before trying again"
@@ -19443,11 +19450,11 @@ class ChatSession:
 
         The console finds each target in the window that the step before led to.
         """
-        self._check_cancelled()
         call_id, device, steps = item["call_id"], item["device"], item["steps"]
         view: dict[str, Any] | None = None
         done, error, before = 0, None, None
         try:
+            self._check_cancelled()
             for step in steps:
                 devices = self._devices()
                 if devices is None:
@@ -19461,7 +19468,7 @@ class ChatSession:
                     item["device_id"],
                     step.action,
                     {"step": step.params},
-                    timeout=120 if item["touch"] else 30,
+                    timeout=120,  # the Mac may ask for a touch
                     call_id=call_id,
                     cancelled=self._cancel_event,
                 )
@@ -19486,7 +19493,8 @@ class ChatSession:
             output = f"All {done} steps done."
         else:
             output = (
-                f"Stopped: {done} of {len(steps)} steps done. Not done: {rows[done]}\nWhy: {error}."
+                f"Stopped: {done} of {len(steps)} steps done."
+                f" {'Unclear' if error.unclear else 'Not done'}: {rows[done]}\nWhy: {error}."
             )
             status = EffectStatus.PARTIAL if done else None
             if error.unclear:
@@ -19529,8 +19537,8 @@ class ChatSession:
                 self._report_tool_result(call_id, item["func_name"], output, is_error=True)
                 return call_id, output
         else:
-            # A calendar app says "failed" before it changes anything.
-            data = self._ask_device(item, plan.action, acting=plan.changes, failed_is_no=True)
+            # A calendar app refuses only before it changes anything.
+            data = self._ask_device(item, plan.action, acting=plan.changes, refusal_is_no=True)
             if isinstance(data, str):
                 return call_id, data
             output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)

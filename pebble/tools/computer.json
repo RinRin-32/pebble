@@ -71,7 +71,7 @@
       },
       "steps": {
         "type": "array",
-        "description": "For steps: 2 to 20, run in order. All refs are from the last result; each is found again by its role and name, so it needs a name that only one element has. x and y do not work here, and type needs a ref. It stops at the first step that does not fit any more (another window, a dialog, a missing element) and says how far it got. Leave out what sends, buys, deletes or confirms, and return, unless the user has Touch ID on their Mac.",
+        "description": "For steps: 2 to 30, run in order. All refs are from the last result; each is found again by its role and name, so it needs a name that only one element has. x and y do not work here, and type needs a ref. It stops at the first step that does not fit any more (another window, a dialog, a missing element) and says how far it got. Clicks work on buttons, links, menu items, checkboxes, tabs and text fields, type only into text fields. The Mac may ask for Touch ID for single steps, such as send or delete. It needs a Mac app that can do that; if it cannot, you are told to do the steps one by one.",
         "items": {
           "type": "object",
           "properties": {

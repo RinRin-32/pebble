@@ -7,6 +7,7 @@ import json
 import threading
 import time
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import httpx
 import jwt
@@ -540,7 +541,7 @@ def _approved(server: _Console, *names: str) -> list[dict[str, Any]]:
     view = _calculator({"id": "x"})["data"]
     _calculator.count = 1  # type: ignore[attr-defined]
     raw = [{"action": "click", "ref": f"r2-{name}"} for name in names]
-    steps = [{"step": s.params} for s in plan_steps(raw, view, touch=False, vision=False)]
+    steps = [{"step": s.params} for s in plan_steps(raw, view, vision=False)]
     for step in steps:
         server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "click", step))] = "ann"
     return steps
@@ -551,7 +552,7 @@ def _do(step: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -> None:
-    mac = _Mac(server, _calculator)
+    mac = _Mac(server, _calculator, approves=True)
     for step in _approved(server, "1", "1", "2"):
         _do(step)
     clicks = [r["params"] for r in mac.requests()[1:]]
@@ -564,8 +565,53 @@ def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -
     assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot"}
 
 
+def test_steps_need_a_mac_that_judges_them(server: _Console) -> None:
+    mac = _Mac(server, _calculator)
+    step = _approved(server, "1", "1")[0]
+    with pytest.raises(DeviceError, match="does not judge"):
+        _do(step)
+    assert len(mac.requests()) == 1
+
+
+def test_only_steps_go_the_way_of_steps(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    step = _approved(server, "1", "1")[0]
+    for action in ("open", "observe", "calendar_delete", "end"):
+        server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), action, step))] = "ann"
+        with pytest.raises(DeviceError, match="not a step"):
+            DeviceClient("ws-ann", "ann").request(_device_id(), action, step, call_id="c1")
+    assert len(mac.requests()) == 1
+
+
+def test_a_window_is_good_for_one_step(server: _Console) -> None:
+    mac = _Mac(server, _calculator, approves=True)
+    steps = _approved(server, "1", "1", "2")
+    mac.answer = lambda r: refused(r, "failed")
+    with pytest.raises(DeviceError):
+        _do(steps[0])
+    with pytest.raises(DeviceError, match="not known"):
+        _do(steps[1])
+    assert len(mac.requests()) == 2
+
+
+def test_the_console_remembers_only_so_many_windows() -> None:
+    device = console.Device(MagicMock(), "ann", HELLO)
+    for n in range(console.MAX_VIEWS + 5):
+        device.keep_view(f"ws-{n}", {**VIEW, "capture_id": str(n)})
+    assert device.view("ws-4") is None and len(device._views) == console.MAX_VIEWS
+    kept = device.view("ws-5")
+    assert kept and kept["capture_id"] == "5" and "screenshot" not in kept
+
+
+def test_touch_id_is_asked_about_for_the_right_device(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = DeviceClient("ws-ann", "ann")
+    rows = [{"device_id": "a", "approves": True}, {"device_id": "b", "approves": False}]
+    monkeypatch.setattr(client, "list", lambda fresh=False: rows)
+    assert client.approves("a") and not client.approves("b") and not client.approves("c")
+
+
 def test_the_log_names_the_app_and_the_step(server: _Console) -> None:
-    _Mac(server, _calculator)
+    _Mac(server, _calculator, approves=True)
     for step in _approved(server, "1", "2"):
         _do(step)
     rows = [d for _, what, d in server.storage.audit if what == "device.act"]
@@ -580,7 +626,7 @@ def test_the_log_names_the_app_and_the_step(server: _Console) -> None:
 
 
 def test_an_approved_step_is_good_for_nothing_else(server: _Console) -> None:
-    mac = _Mac(server, _calculator)
+    mac = _Mac(server, _calculator, approves=True)
     step = _approved(server, "1", "1")[0]
     other = {"step": {**step["step"], "name": "2"}}
     for wrong in (other, {"step": {**step["step"], "n": 3}}):
@@ -593,7 +639,7 @@ def test_an_approved_step_is_good_for_nothing_else(server: _Console) -> None:
 
 
 def test_a_step_that_fits_nowhere_is_not_sent(server: _Console) -> None:
-    mac = _Mac(server, _calculator)
+    mac = _Mac(server, _calculator, approves=True)
     steps = _approved(server, "1", "2")
     mac.answer = lambda r: ok(r, {**VIEW, "window": "Save?", "capture_id": "x"})
     _do(steps[0])
@@ -608,7 +654,7 @@ def test_a_step_that_fits_nowhere_is_not_sent(server: _Console) -> None:
 
 def test_a_step_needs_the_window_of_its_own_chat(server: _Console) -> None:
     server.storage.chats["ws-2"] = {"user_id": "ann"}
-    _Mac(server, _calculator)
+    _Mac(server, _calculator, approves=True)
     step = _approved(server, "1", "1")[0]
     with pytest.raises(DeviceError, match="not known"):
         DeviceClient("ws-2", "ann").request(_device_id(), "click", step, call_id="c1")
