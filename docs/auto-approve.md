@@ -5,8 +5,8 @@ Every tool call a model makes passes one gate,
 [`session_ui_base.py`](../pebble/core/session_ui_base.py). The gate either
 approves the call without asking anyone, or it shows an approval card and
 waits for a person. This page covers every way a call can be approved without
-a person, and the newest of them: **full access**, which an operator arms on a
-running session.
+a person. Two of them are chosen per chat, at the message box: **Auto** and
+**full access**.
 
 When a call is approved without a person, it is tagged with an
 `auto_approve_reason`. The console shows that reason as a pill next to the
@@ -30,12 +30,123 @@ reason.
 | `auto_approve_tools` | The tool is in `auto_approve_tools`, but no source was recorded for it (legacy writers, CLI `/always`). | Varies | Memory |
 | `blanket` | The workstream-level `auto_approve` flag is on. | Creation only: the `--skip-permissions` server flag, `tools.skip_permissions`, a skill with `auto_approve`, the create request's `auto_approve`, or watch restore | Memory (`ui.auto_approve`), never persisted |
 | `full_access` | An operator **armed** this workstream. | At runtime, by a person holding the `full_access` capability | Database (`workstream_config`), read on every batch |
-| `smart_approval` | Smart Approvals is on and the LLM judge recommended `approve` with confidence at or above `judge.confidence_threshold`. | Settings (`judge.smart_approvals`) | Settings, pushed on each turn |
+| `auto_mode` | The chat is on **Auto**, and the judge found the whole batch harmless. | At runtime, by the owner | Database (`workstream_config`), read on every batch |
+| `smart_approval` | The chat has no choice of its own, Smart Approvals is on and the LLM judge recommended `approve` with confidence at or above `judge.confidence_threshold`. | Settings (`judge.smart_approvals`) | Settings, pushed on each turn |
 
 `policy`, `skill`, `always` and `auto_approve_tools` clear individual tools.
 `blanket` and `full_access` clear **whatever is still pending**, whatever the
-tool is. `smart_approval` is the last automatic step before a person is asked.
-It is skipped when `blanket` or `full_access` has already decided.
+tool is. `auto_mode` and `smart_approval` are the last automatic step before a
+person is asked. They are skipped when `blanket` or `full_access` has already
+decided.
+
+---
+
+## The choice at the message box: Ask, Auto, Full access
+
+| Choice | What happens |
+|---|---|
+| **Ask** | Every call that needs approval asks you, also when Smart Approvals is on for the server. |
+| **Auto** | Calls the judge finds harmless run. Everything else asks you. |
+| **Full access** | Nothing asks, see below. Offered only to holders of the capability. |
+
+A chat nobody chose for follows the server's setting: Smart Approvals if it is
+on, else Ask. You set what your own new chats start with in the console under
+**Approvals** (Ask or Auto, never full access). It applies to chats you create
+yourself, not to those a coordinator or a service creates for you.
+
+You can switch at any time. If you switch to Auto while a card waits, the judge
+looks at the call again, by the rules below, and the card closes if it is
+harmless. Turning full access off never leads back to Auto by itself. An earlier
+Ask stays.
+
+### When a call runs in Auto
+
+All of this has to be true for every call of the batch:
+
+- The judge recommends `approve`, with at least `judge.confidence_threshold`, and
+  the risk is not high.
+- The fixed rules (the heuristic tier) do not see a high risk either.
+- The judge saw the whole call. If something was cut off, or the arguments
+  cannot be read, you are asked.
+- The tool does not insist on a person, see "routine" below.
+- It is not one of the calls that always ask, see the next section.
+
+A judge that is off, fails, or takes too long means you are asked. `deny`
+policies still refuse, and the budget question always asks.
+
+### What always asks in Auto
+
+Whatever the judge says, you are asked about the usual spelling of these commands:
+
+- reading or sending key and login files: `~/.ssh`, `.env`, tokens, keychains,
+  browser profiles
+- sending files or data out: `curl -F`, `-d` or `-T`, `scp`, `rsync` to another
+  computer, `nc` and the like, and `gh` commands that change something
+- `git push` and `publish_work`
+- writing into `.git/hooks`, and git settings that run a command (`alias`,
+  `core.sshCommand` and similar)
+- anything on pebble's own database, settings or files
+- a call with more than 10,000 characters
+
+Scripts a command starts directly (`bash x.sh`, `./x.sh`) are shown to the judge
+whole, and the rules above apply to what is in them. If pebble notices that it
+cannot show one, or that it changed since, it asks.
+
+**This is a floor, not a promise.** It reads the text of a call. Not covered:
+
+- other ways to write the same command, with quotes or variables
+- code inside `python -c` and the like
+- what a program loads by itself: git hooks that are there already, `make`,
+  `npm run`, `pytest` and other launchers
+- tools that never ask, such as `read_file`
+
+For those there is only the judge, or for the last, nobody. In doubt it asks, so
+some harmless commands will ask too. The rules are in
+[`auto_floor.py`](../pebble/core/auto_floor.py).
+
+### What the judge sees
+
+Text from a web page or a file could try to talk the judge into a yes. So in
+Auto it does not see any: only what you typed, the earlier calls (names and
+arguments), and the call itself with the scripts it runs. It gets no tool results, no attachments, no
+messages pebble wrote itself, and nothing the model said. It cannot read files
+either. For a sub-agent it sees what you said in the chat, not the task the
+model wrote.
+
+"You" is the owner, writing in person. Messages from a coordinator, a schedule,
+another person in a shared chat, or Discord and Slack do not count, and neither do
+messages from before this version. The same goes for text sent along with an
+approval, and for a retry of a message you did not write. In a chat where you have
+not written anything, Auto asks. It also asks while your newest message has
+something the judge cannot see: a recording, a picture or another file, or text
+sent together with somebody else's.
+
+**Limits.** The arguments of a call are written by a model that may have read a
+hostile page, and the judge has to see those. It is told to treat them as data,
+and the fixed rules do not depend on it, but this is not proof against every
+trick. Smart Approvals (the server's setting) works as before: that judge
+does see tool results.
+
+### Who may switch
+
+| To | Who |
+|---|---|
+| Ask | The owner, or a holder of `full_access` |
+| Auto | The owner in person. No capability needed |
+| Full access | The owner in person, with the `full_access` capability |
+
+"In person" excludes tokens minted for a coordinator and service logins, so no
+model can switch its own chat. Each change is in the audit log as
+`workstream.approval_mode.set`, the personal default as
+`user.approval_mode_default.set`. If the choice cannot be read, the chat asks.
+
+### For tools: "routine, may run in Auto"
+
+A tool that always asks a person (`human_only` or `every_time` on its item) keeps
+asking in Auto. If one of its calls is routine, its `_prepare_…` method can say
+so with `"routine": True` on the item. The judge still decides. The rule is in
+one place, `may_run_in_auto` in
+[`approval_mode.py`](../pebble/core/approval_mode.py). No tool uses it yet.
 
 ---
 
@@ -159,9 +270,9 @@ Why it is gated this way:
 
 ## How to see it
 
-- **The armed banner.** The interactive pane, in both the console and the
-  standalone UI, shows a danger-styled bar at the top when the session is
-  armed. It names who armed it and when, and has a **Disarm** button. The pane
+- **The armed banner.** Every chat page, the coordinator included, shows a
+  danger-styled bar at the top when the session is armed. It names who armed it
+  and when, and has a **Turn off** button. The page
   re-reads the state from the node every time its event stream connects, so a
   page reload shows the stored state instead of losing it. It also polls every
   15 seconds, because the session can be armed from another tab, the console
@@ -184,7 +295,7 @@ Why it is gated this way:
 
 ## How to revoke it
 
-- **One session:** click **Disarm** in the pane, or
+- **One session:** click **Turn off** in the banner, choose Ask or Auto, or
   `POST .../full-access {"armed": false}`, or
   `POST /v1/api/edge/sessions/disarm-full-access`. The console route works even
   when the owning node is down, because it writes the shared row directly.
@@ -201,7 +312,7 @@ Why it is gated this way:
 |---------|--------------|
 | Database unreachable while the gate decides | Not armed. The batch prompts. |
 | Database unreachable while a card waits | The poll reads "not armed" and the card keeps waiting for a person or the timeout. |
-| Disarm write fails | `503`, `"... was NOT recorded ... may still be armed; retry the disarm."` It is not audited as a disarm. The pane shows **Disarm FAILED** and re-reads the state. |
+| Disarm write fails | `503`, `"... was NOT recorded ... may still be armed; retry the disarm."` It is not audited as a disarm. The page says **NOT changed** and re-reads the state. |
 | Arm write fails | `503`, `"... NOT recorded ... Nothing changed."` |
 | Write commits but the confirming read fails | `503`, `"... was recorded, but the new state could not be re-read"`. A guessed success is never reported. |
 | Capability table unreadable | Arming is refused (`403`, `missing_capability`). The gate treats the session as not armed. |
@@ -217,7 +328,3 @@ Why it is gated this way:
 - **Not a sandbox.** Full access removes the person from the loop. It does not
   make the tools any safer. Use it when you would have approved everything the
   session is about to do.
-- **Not visible on the coordinator page yet.** Coordinator workstreams can be
-  armed through the console and edge APIs, and the coordinator tree shows the
-  `full_access` pill on calls. The arm/disarm bar is only in the interactive
-  pane.

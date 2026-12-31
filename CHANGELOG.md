@@ -72,6 +72,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
   to close it. The page follows your finger. Wide code and tables, text fields and the live
   view keep their own swipes. In Safari the outermost edge still goes back.
+- **Choose how each chat asks for approval.** At the message box: Ask, Auto, or
+  Full access for those who may use it. In Auto, calls the judge finds harmless
+  run by themselves and everything else asks you. You can switch at any time,
+  also while a card waits, and set what your new chats start with under
+  Approvals. In Auto the judge does not see web pages or files, so their text
+  cannot talk it into a yes. Only what the owner wrote in person counts, not
+  messages from a coordinator or another person. The usual commands for key
+  files, sending data out, `git push` and pebble's own data always ask. Migration 087. See `docs/auto-approve.md`.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked

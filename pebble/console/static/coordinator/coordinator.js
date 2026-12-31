@@ -45,6 +45,7 @@ import {
 } from "/shared/conversation.js";
 import { redactCredentials } from "/shared/redact_credentials.js";
 import { ProcessController, TodoDock } from "/shared/process_view.js";
+import { ApprovalMode } from "/shared/approval_mode.js";
 import {
   createQueueController,
   parsePriority,
@@ -270,6 +271,14 @@ function createCoordinatorPane(root, wsId, opts) {
     touchEnterSends: true,
     dragDrop: { targetEl: coordMain, dropClass: "coord-drop-target" },
   });
+  const approval = new ApprovalMode(
+    () =>
+      "/v1/api/route/workstreams/" +
+      encodeURIComponent(wsId) +
+      "/approval-mode",
+  );
+  approval.mount(composer);
+  coordMain.insertBefore(approval.bar, coordMain.firstChild);
   const stopBtn = composer.stopBtn;
   const attachments = createAttachmentController({
     chipsEl: composer.chipsEl,
@@ -594,6 +603,7 @@ function createCoordinatorPane(root, wsId, opts) {
     "auto_approve_tools",
     "smart_approval",
     "full_access",
+    "auto_mode",
   ]);
   const UNKNOWN_AUTO_APPROVE_REASON = "unknown";
 
@@ -2976,6 +2986,7 @@ function createCoordinatorPane(root, wsId, opts) {
         coordModel = ev.model || "";
         coordModelAlias = ev.model_alias || ev.model || "";
         paintCoordModelChip();
+        approval.start();
         coordProjectName = ev.project_name || "";
         paintCoordProjectChip();
         break;
@@ -5398,6 +5409,7 @@ function createCoordinatorPane(root, wsId, opts) {
   function destroy() {
     // Stream + both retry timers (reconnect backoff, degraded catch-up).
     closeStreamTransport();
+    approval.stop();
     [
       cancelTimeoutId,
       forceTimeoutId,

@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import httpx
 
-from pebble.core import agenda, approval_text, computer, fence
+from pebble.core import agenda, approval_text, auto_floor, computer, fence
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.attachments import (
     IMAGE_SIZE_CAP as _ATTACH_IMAGE_SIZE_CAP,
@@ -1531,6 +1531,16 @@ _GH_NOTE = (
 )
 
 
+#: ``typed_by`` of a turn that holds the words of more than one writer.
+_SEVERAL = "?"
+
+
+def _user_meta_json(sender: Any, typed_by: Any) -> str | None:
+    """What a stored user turn keeps about its writer."""
+    meta = {k: v for k, v in (("sender", sender), ("typed_by", typed_by)) if v}
+    return json.dumps(meta) if meta else None
+
+
 class ChatSession:
     # Open voice-mode connections (server.py), and whether the system prompt was
     # built for voice; ``send`` rebuilds it when the two disagree.
@@ -1873,6 +1883,7 @@ class ChatSession:
         # Queued user turns never carry attachments — see
         # ``AttachmentsNotQueueableError`` for the role-ordering reason —
         # so the entry tuple is just ``(cleaned, priority)``.
+        self._queued_typed_by: dict[str, str] = {}
         self._queued_messages: collections.OrderedDict[str, tuple[str, str]] = (
             collections.OrderedDict()
         )
@@ -3929,12 +3940,11 @@ class ChatSession:
                 content = msg.get("content", "")
                 if isinstance(content, list):  # the column holds text
                     content = "\n".join(p.get("text", "[file, not copied]") for p in content)
+                meta_json: str | None
                 if isinstance(sm, dict) and sm:
                     meta_json = json.dumps(sm)
-                elif isinstance(sender, str) and sender:
-                    meta_json = json.dumps({"sender": sender})
                 else:
-                    meta_json = None
+                    meta_json = _user_meta_json(sender, msg.get("_typed_by"))
                 bulk_rows.append(
                     {
                         "ws_id": self._ws_id,
@@ -5893,8 +5903,12 @@ class ChatSession:
         *,
         from_wake: bool = False,
         source: str | None = None,
+        typed_by: str = "",
     ) -> int:
         """Append a user turn (plain or multipart) and persist it.
+
+        ``typed_by`` is the user who wrote all of it in person.  Leave it out
+        when unsure: in Auto, only what the owner wrote can allow something.
 
         When ``attachments`` is non-empty the in-memory message carries
         list content (text + image_url + document parts); the DB
@@ -5974,6 +5988,9 @@ class ChatSession:
         sender = "" if (from_wake or source) else (self._mcp_effective_user_id or "").strip()
         if sender:
             user_msg["_sender"] = sender
+        typed_by = "" if (from_wake or source) else typed_by
+        if typed_by:
+            user_msg["_typed_by"] = typed_by
         if attachments:
             # Sibling metadata so live history replay has the same shape
             # as reloaded-from-DB (filenames are not recoverable from an
@@ -6013,7 +6030,7 @@ class ChatSession:
         # column already carries opaque per-row metadata). ``reconstruct_turns``
         # restores it to ``Turn.meta.extra["sender"]`` so a worker rehydrating a
         # shared workstream re-attributes each user turn.
-        meta_json = json.dumps({"sender": sender}) if sender else None
+        meta_json = _user_meta_json(sender, typed_by)
         message_id = save_message(
             self._ws_id,
             "user",
@@ -6336,7 +6353,13 @@ class ChatSession:
         if nudge:
             self._queue_user_advisory(*nudge)
 
-        self._append_user_turn(user_input, attachments or (), send_id=send_id, from_wake=from_wake)
+        self._append_user_turn(
+            user_input,
+            attachments or (),
+            send_id=send_id,
+            from_wake=from_wake,
+            typed_by=self.person_writing,
+        )
         # Context-identity: if a new (non-owner) participant just spoke, flip the
         # workstream to shared framing (banner recompose) and drop a one-time
         # "has joined" note so the model learns a second human exists — it can't
@@ -7125,6 +7148,9 @@ class ChatSession:
         # retry only supports plain text.
         if not isinstance(content, str) or not content:
             return None
+        # Sending somebody else's words again does not make them one's own.
+        if self.messages[last_user_idx].meta.extra.get("typed_by") != self.person_writing:
+            self.person_writing = ""
         # Drop everything from (and including) the user message onward;
         # send() will re-append the user message.
         removed_count = len(self.messages) - last_user_idx
@@ -8870,6 +8896,26 @@ class ChatSession:
         except Exception:
             return False
 
+    def _messages_for_auto(self) -> list[dict[str, Any]]:
+        """The chat for the judge in Auto, the owner's own words marked.
+
+        Only what the owner wrote in person: not a coordinator, a service or
+        another person in the chat, and not old messages without the mark.
+        """
+        owner = self._user_id
+        out = []
+        for msg in dicts_from_turns(self.messages):
+            if msg.get("_source") == "user_interjection":  # typed while a turn ran
+                said = msg.get("_source_meta") or {}
+                msg = {"role": "user", "content": said.get("message")}
+                writer = said.get("typed_by")
+            else:
+                writer = msg.get("_typed_by") if msg.get("role") == "user" else None
+                if owner and writer == _SEVERAL:
+                    writer, msg = owner, {**msg, "content": [{"type": _SEVERAL}]}
+            out.append({**msg, "_by_owner": bool(owner) and writer == owner})
+        return out
+
     def _evaluate_intent(
         self,
         items: list[dict[str, Any]],
@@ -9159,6 +9205,17 @@ class ChatSession:
                 }
             elif it.get("mcp_args"):
                 it["func_args"] = it["mcp_args"]
+            elif "func_args" not in it:
+                # No view of its own: the call as the model wrote it.  Left
+                # out when it cannot be read, and Auto then asks a person.
+                raw = it.get("_call_args")
+                with contextlib.suppress(TypeError, ValueError):
+                    parsed = json.loads(raw) if isinstance(raw, str) and raw else raw or {}
+                    if isinstance(parsed, dict):
+                        it["func_args"] = {
+                            k: honest_truncate(v, arg_budget) if isinstance(v, str) else v
+                            for k, v in parsed.items()
+                        }
 
         # Publish this judge generation as the session's current cancel event
         # BEFORE spawning the daemon, so the callback can detect when a later
@@ -9243,14 +9300,59 @@ class ChatSession:
         convo = conversation if conversation is not None else self.messages
         cfg = self._judge_cfg
         llm = not self._batch_auto_approved() or bool(cfg and cfg.llm_when_auto_approved)
-        heuristic_verdicts = judge.evaluate(
-            pending,
-            dicts_from_turns(convo),  # snapshot — daemon thread must not see mutations
-            callback=_on_verdict,
-            cancel_event=cancel_event,
-            done_callback=_on_done,
-            llm=llm,
-        )
+
+        # Auto mode: judged against what the person said in the chat itself,
+        # also inside a sub-agent, whose task the model wrote.
+        def _judge_for_auto(
+            callback: Callable[[Any], None], cancel: threading.Event, done: Callable[[], None]
+        ) -> list[Any]:
+            cwd = self._workspace_cwd() or os.getcwd()
+            for it in pending:
+                files = auto_floor.files_it_runs(it, cwd, arg_budget)
+                # Calls of one batch run side by side: another one could
+                # change the script after the judge read it.
+                it["_files_it_runs"] = files if not files or len(items) == 1 else None
+            return judge.evaluate(
+                pending,
+                self._messages_for_auto(),
+                callback=callback,
+                cancel_event=cancel,
+                done_callback=done,
+                for_auto=True,
+            )
+
+        def _judge_again() -> dict[str, dict[str, Any]]:
+            """For a card that is waiting when its chat is switched to Auto.
+
+            Returns the verdicts by call id; they arrive while the card waits.
+            """
+            again = threading.Event()
+            verdicts: dict[str, dict[str, Any]] = {}
+            with self._judge_events_lock:
+                self._judge_cancel_events.add(again)
+
+            def _retire() -> None:
+                with self._judge_events_lock:
+                    self._judge_cancel_events.discard(again)
+
+            _judge_for_auto(lambda v: verdicts.update({v.call_id: v.to_dict()}), again, _retire)
+            return verdicts
+
+        for_auto = llm and ui_takes_event and self.ui.auto_mode()  # type: ignore[attr-defined]
+        for it in pending:
+            it["_judged_for_auto"] = for_auto
+            it["_judge_again"] = _judge_again
+        if for_auto:
+            heuristic_verdicts = _judge_for_auto(_on_verdict, cancel_event, _on_done)
+        else:
+            heuristic_verdicts = judge.evaluate(
+                pending,
+                dicts_from_turns(convo),  # snapshot — daemon thread must not see mutations
+                callback=_on_verdict,
+                cancel_event=cancel_event,
+                done_callback=_on_done,
+                llm=llm,
+            )
 
         # Attach heuristic verdicts to items for the approval UI
         for item, verdict in zip(pending, heuristic_verdicts, strict=True):
@@ -9600,6 +9702,7 @@ class ChatSession:
         attachment_ids: list[str] | tuple[str, ...] | None = None,
         queue_msg_id: str | None = None,
         interjector_user_id: str = "",
+        typed_by: str = "",
     ) -> tuple[str, str, str]:
         """Queue a user message for injection at the next tool-result seam.
 
@@ -9622,6 +9725,8 @@ class ChatSession:
         participant's queued text would borrow the initiator's MCP
         credentials and be misattributed to them.  The interjector must
         wait and send a fresh turn under their own identity.
+
+        ``typed_by`` is the user who wrote it in person, if anybody did.
 
         ``queue_msg_id`` lets the caller supply the id (so it matches the
         ``send_id`` tracking token threaded through the send) — when
@@ -9660,12 +9765,14 @@ class ChatSession:
             if len(self._queued_messages) >= self._QUEUE_MAX:
                 raise queue.Full()
             self._queued_messages[msg_id] = (cleaned, priority)
+            self._queued_typed_by[msg_id] = typed_by
         return cleaned, priority, msg_id
 
     def dequeue_message(self, msg_id: str) -> bool:
         """Remove a queued message by ID.  Returns True if removed."""
         with self._queued_lock:
             popped = self._queued_messages.pop(msg_id, None)
+            self._queued_typed_by.pop(msg_id, None)
         return popped is not None
 
     def flush_queued_messages(self) -> bool:
@@ -9755,8 +9862,7 @@ class ChatSession:
         from pebble.core.tool_advisory import PRIORITY_IMPORTANT
 
         with self._queued_lock:
-            items = list(self._queued_messages.values())
-            self._queued_messages.clear()
+            items, typed_by = self._take_queued()
         queued_text = "\n\n".join(
             f"[IMPORTANT] {msg}" if pri == PRIORITY_IMPORTANT else msg for msg, pri in items
         )
@@ -9769,8 +9875,22 @@ class ChatSession:
             content = prefix
         else:
             content = queued_text
-        self._append_user_turn(content, ())
+        # One turn, so one writer: a text with somebody else's part in it, or
+        # with the note from an approval card, is nobody's.  Auto then asks
+        # until the owner writes again: the judge must not miss their words.
+        writers = {*typed_by, ""} if prefix else set(typed_by)
+        writer = writers.pop() if len(writers) == 1 else _SEVERAL
+        self._append_user_turn(content, (), typed_by=writer)
         return True
+
+    def _take_queued(self) -> tuple[list[tuple[str, str]], list[str]]:
+        """Empty the queue: the messages and who typed each.  Needs the lock."""
+        ids = list(self._queued_messages)
+        items = [self._queued_messages[i] for i in ids]
+        typed_by = [self._queued_typed_by.get(i, "") for i in ids]
+        self._queued_messages.clear()
+        self._queued_typed_by.clear()
+        return items, typed_by
 
     def _collect_advisories(
         self,
@@ -9824,9 +9944,8 @@ class ChatSession:
         # parallel fan-out doesn't paint the same advisory N times.
         if is_last_in_batch:
             with self._queued_lock:
-                queued_items = list(self._queued_messages.values())
-                self._queued_messages.clear()
-            for text, priority in queued_items:
+                queued_items, writers = self._take_queued()
+            for (text, priority), writer in zip(queued_items, writers, strict=True):
                 # Drop empty/whitespace interjections (e.g. a bare "!!!" whose
                 # priority prefix ``parse_priority`` strips to "") — an empty
                 # operator turn would fold to an empty fence / paint a blank
@@ -9842,7 +9961,10 @@ class ChatSession:
                 # reads the message, not the model-directed preamble) with
                 # priority emphasis.  Both derive from ``(text, priority)``.
                 framed = render_user_interjection(text, priority)
-                specs.append(("user_interjection", framed, {"priority": priority, "message": text}))
+                said: dict[str, Any] = {"priority": priority, "message": text}
+                if writer:
+                    said["typed_by"] = writer
+                specs.append(("user_interjection", framed, said))
 
             # Metacognitive tool-channel drain.  Queued by
             # ``_queue_tool_advisory`` from the tool_error / repeat
@@ -10135,7 +10257,10 @@ class ChatSession:
         from pebble.core.memory import sanitize_error_text
 
         try:
-            return self._prepare_tool(tc)
+            item = self._prepare_tool(tc)
+            # For tools without a view of their own in ``_evaluate_intent``.
+            item["_call_args"] = tc.get("function", {}).get("arguments")
+            return item
         except (KeyboardInterrupt, GenerationCancelled):
             raise
         except Exception as exc:

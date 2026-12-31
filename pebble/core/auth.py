@@ -1018,7 +1018,7 @@ def required_scope(method: str, path: str) -> str:
     # Write endpoints
     if method == "POST" and normalized in WRITE_PATHS:
         return "write"
-    if method == "PUT" and normalized == "/api/voice/settings":
+    if method == "PUT" and normalized in ("/api/voice/settings", "/api/approval-default"):
         return "write"
     if method == "POST" and normalized.startswith("/api/devices/"):
         return "write"

@@ -318,6 +318,8 @@ def turn_from_dict(msg: dict[str, Any]) -> Turn:
     sndr = msg.get("_sender")
     if sndr:
         meta.extra["sender"] = sndr
+    if msg.get("_typed_by"):
+        meta.extra["typed_by"] = msg["_typed_by"]
 
     return Turn(
         role=role,
@@ -370,6 +372,8 @@ def turn_to_dict(turn: Turn) -> dict[str, Any]:
     sndr = turn.meta.extra.get("sender")
     if sndr:
         msg["_sender"] = sndr
+    if turn.meta.extra.get("typed_by"):
+        msg["_typed_by"] = turn.meta.extra["typed_by"]
     return msg
 
 
