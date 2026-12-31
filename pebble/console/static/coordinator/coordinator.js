@@ -594,6 +594,7 @@ function createCoordinatorPane(root, wsId, opts) {
     "auto_approve_tools",
     "smart_approval",
     "full_access",
+    "on_device",
   ]);
   const UNKNOWN_AUTO_APPROVE_REASON = "unknown";
 

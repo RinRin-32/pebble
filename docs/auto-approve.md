@@ -30,6 +30,7 @@ reason.
 | `auto_approve_tools` | The tool is in `auto_approve_tools`, but no source was recorded for it (legacy writers, CLI `/always`). | Varies | Memory |
 | `blanket` | The workstream-level `auto_approve` flag is on. | Creation only: the `--skip-permissions` server flag, `tools.skip_permissions`, a skill with `auto_approve`, the create request's `auto_approve`, or watch restore | Memory (`ui.auto_approve`), never persisted |
 | `full_access` | An operator **armed** this workstream. | At runtime, by a person holding the `full_access` capability | Database (`workstream_config`), read on every batch |
+| `on_device` | Nothing here: the owner's Mac asks with Touch ID before it acts. See [devices](devices.md). | The Mac app or pebble calls the step sensitive | The call itself |
 | `smart_approval` | Smart Approvals is on and the LLM judge recommended `approve` with confidence at or above `judge.confidence_threshold`. | Settings (`judge.smart_approvals`) | Settings, pushed on each turn |
 
 `policy`, `skill`, `always` and `auto_approve_tools` clear individual tools.

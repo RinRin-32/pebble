@@ -353,7 +353,7 @@ class AutoApproveReason:
     ``.value`` dance at every emit site, and no surprise behaviour
     if a consumer compares against the literal).
 
-    The six reasons reflect the disjoint set of paths that bypass
+    The reasons reflect the disjoint set of paths that bypass
     the operator approval gate:
 
     - :attr:`SKILL` — workstream's skill template populated
@@ -387,6 +387,8 @@ class AutoApproveReason:
       revocable arm by a named person.  Like blanket it never clears
       ``__budget_override__``.  Also applied to a batch already parked
       on an approval card when the session is armed mid-wait.
+    - :attr:`ON_DEVICE` — not approved here at all: the owner's Mac asks with
+      Touch ID before it acts.
     """
 
     SKILL = "skill"
@@ -396,9 +398,10 @@ class AutoApproveReason:
     AUTO_APPROVE_TOOLS = "auto_approve_tools"
     SMART_APPROVAL = "smart_approval"
     FULL_ACCESS = "full_access"
+    ON_DEVICE = "on_device"
 
     ALL: frozenset[str] = frozenset(
-        {SKILL, ALWAYS, POLICY, BLANKET, AUTO_APPROVE_TOOLS, SMART_APPROVAL, FULL_ACCESS}
+        {SKILL, ALWAYS, POLICY, BLANKET, AUTO_APPROVE_TOOLS, SMART_APPROVAL, FULL_ACCESS, ON_DEVICE}
     )
 
 
@@ -1668,6 +1671,15 @@ class SessionUIBase:
                 log.debug("Tool policy evaluation failed", exc_info=True)
         # -- End tool policy evaluation -------------------------------------------
 
+        # ``on_device``: the owner is asked on their own Mac, with Touch ID, before
+        # it does anything.  Asking here as well would be asking twice.
+        on_device = [it for it in pending if it.get("on_device")]
+        if on_device:
+            for it in on_device:
+                it["needs_approval"] = False
+            self._tag_auto_approved(on_device, AutoApproveReason.ON_DEVICE)
+            pending = [it for it in pending if not it.get("on_device")]
+
         # Per-tool auto-approve check (from workstream template or interactive "Always").
         # Suppressed when a budget-override item is present so the carve-out
         # at the next gate stays effective even if ``__budget_override__`` ever
@@ -1728,7 +1740,10 @@ class SessionUIBase:
             and self.smart_approvals_enabled
             and not blanket_active
             and not full_access_active
-            and not must_ask
+            and not has_budget_override
+            # The judge may answer for a step in an app that its owner lets work on
+            # its own, and only the judge.
+            and not any(it.get("every_time") and not it.get("on_its_own") for it in pending)
         ):
             pending = self._apply_smart_approvals(pending)
 

@@ -28,7 +28,7 @@ CAPABILITIES = ("computer", "calendar", "reminders")
 
 # These change nothing.  Any other action needs a grant, also one added later.
 LOOK_ACTIONS = (
-    *("list_apps", "observe", "scroll", "end"),
+    *("list_apps", "observe", "scroll", "end", "check"),
     *("calendar_list", "calendar_events", "reminder_lists", "reminder_items"),
 )
 GRANT_SECONDS = 600
@@ -40,7 +40,7 @@ _REASONS = {
     "locked": "the screen of the device is locked",
     "permission": "the app on the device is missing a system permission, which the person has to grant",
     "blocked": "this app can never be used",
-    "denied": "the person did not allow this on the device",
+    "denied": "the person did not allow this on the device. Ask them before you try again",
     "stale": "it changed in the meantime and nothing was done. Look again",
     "timeout": "the device did not answer in time",
     "busy": "the device was busy with something else and nothing was done",
@@ -170,6 +170,10 @@ class DeviceClient:
 
     def offers(self, capability: str) -> bool:
         return any(capability in (d.get("capabilities") or []) for d in self.list())
+
+    def approves(self, device_id: str) -> bool:
+        """Whether this device asks its owner itself, with Touch ID."""
+        return any(d.get("device_id") == device_id and d.get("approves") for d in self.list())
 
     def request(
         self,

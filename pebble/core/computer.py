@@ -8,12 +8,32 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 from typing import Any
 
 ACT_ACTIONS = ("open", "click", "type", "key")
 ACTIONS = ("list_apps", "observe", "scroll", "end", *ACT_ACTIONS)
 
 _MAX_ELEMENTS = 400
+
+
+# Buttons that do something for good, or on somebody's behalf.  The Mac knows
+# more and judges too; the stricter of the two counts.
+_SENSITIVE = re.compile(
+    r"\b(send|submit|post|publish|share|buy|pay|order|purchase|subscribe|book|transfer|delete"
+    r"|remove|erase|trash|empty|discard|confirm|agree|accept|allow|authori[sz]e|sign|log ?in"
+    r"|install|unsubscribe|reset|replace|overwrite)\b"
+    r"|送信|投稿|公開|共有|購入|支払|注文|予約|振込|削除|消去|確認|同意|許可|承認|ログイン|サインイン|インストール",
+    re.IGNORECASE,
+)
+
+
+def level(action: str, element: dict[str, Any] | None) -> tuple[str, str]:
+    """``(routine or sensitive, why)`` by pebble's own rules."""
+    name = line((element or {}).get("name"))
+    if action == "click" and _SENSITIVE.search(name):
+        return "sensitive", f'the label "{name}"'
+    return "routine", ""
 
 
 def line(value: Any, limit: int = 80) -> str:

@@ -464,7 +464,72 @@ def test_an_approved_step_runs_once_and_is_written_down(server: _Console) -> Non
         "device_id": _device_id(),
         "action": "click",
         "call_id": "c1",
+        "approved": "chat",
     }
+
+
+def _step(server: _Console, level: str, **extra: Any) -> str:
+    """Send a click without a grant; "" when it ran, else the error code."""
+    params = {**CLICK, "level": level, **extra}
+    body = {"device_id": _device_id(), "action": "click", "params": params, "timeout_ms": 1000}
+    answer = _internal(server, **body, request_id=str(time.monotonic_ns())).json()
+    return "" if answer["ok"] else str(answer["error"]["code"])
+
+
+def _check(level: str = "routine") -> None:
+    params = {"action": "click", "params": CLICK, "level": level}
+    DeviceClient("ws-ann", "ann").request(_device_id(), "check", params)
+
+
+def test_a_sensitive_step_needs_no_grant_where_the_mac_asks(server: _Console) -> None:
+    mac = _Mac(server, approves=True)
+    assert _step(server, "sensitive") == ""
+    assert mac.requests()[0]["params"]["level"] == "sensitive"
+    assert server.storage.audit[0][2]["approved"] == "device"
+    assert _step(server, "routine") == "not_approved"
+    mac.sock.send(json.dumps({**STATUS_OFF, "enabled": True, "capabilities": ["computer"]}))
+    _until(lambda: not DeviceClient("ws-ann", "ann").approves(_device_id()))
+    assert _step(server, "sensitive") == "not_approved"  # it no longer asks
+
+
+def test_on_its_own_is_good_for_the_checked_step_once(server: _Console) -> None:
+    said = {"level": "routine", "label": "7", "on_its_own": True}
+    _Mac(server, lambda r: ok(r, said if r["action"] == "check" else {}), approves=True)
+    assert _step(server, "routine") == "not_approved"
+    _check()
+    assert _step(server, "routine", ref="e3") == "not_approved"
+    assert _step(server, "routine") == ""
+    assert server.storage.audit[-1][2]["approved"] == "on its own"
+    assert _step(server, "routine") == "not_approved"
+
+
+def test_a_yes_in_the_chat_uses_up_what_the_check_allowed(server: _Console) -> None:
+    said = {"level": "routine", "on_its_own": True}
+    _Mac(server, lambda r: ok(r, said if r["action"] == "check" else {}), approves=True)
+    _check()
+    step = step_hash(_device_id(), "click", {**CLICK, "level": "routine"})
+    server.storage.grants[("ws-ann", "", step)] = "ann"
+    assert _step(server, "routine") == ""
+    assert server.storage.audit[-1][2]["approved"] == "chat"
+    assert _step(server, "routine") == "not_approved"
+
+
+@pytest.mark.parametrize(
+    ("asked", "said", "approves"),
+    [
+        ("routine", {"level": "routine", "on_its_own": False}, True),
+        ("routine", {"level": "sensitive", "on_its_own": True}, True),
+        ("sensitive", {"level": "routine", "on_its_own": True}, True),
+        ("routine", {"level": "routine", "on_its_own": True}, False),
+        ("routine", {}, True),
+    ],
+)
+def test_only_the_app_can_let_a_step_through(
+    server: _Console, asked: str, said: dict[str, Any], approves: bool
+) -> None:
+    _Mac(server, lambda r: ok(r, said), approves=approves)
+    _check(asked)
+    assert _step(server, "routine") == "not_approved"
 
 
 @pytest.mark.parametrize(

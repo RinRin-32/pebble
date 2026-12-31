@@ -11342,7 +11342,10 @@ class ChatSession:
                 judge_args={"action": action, "app": item["params"].get("app", ""), "device": name},
             )
             if action == "open":
-                item.update(self._acting(item))
+                try:
+                    self._ask_owner(devices, item, None)
+                except DeviceError as e:
+                    return refuse(str(e))
             return item
 
         if seen is None:
@@ -11367,6 +11370,7 @@ class ChatSession:
         if element:
             params["ref"] = element.get("ref")
         shown = typed = ""
+        under = None
         if action == "click":
             if not element:
                 x, y = args.get("x"), args.get("y")
@@ -11425,19 +11429,48 @@ class ChatSession:
             item["preview"] += "\n" + approval_text.typed(typed)
             item["judge_args"]["text"] = typed
         if acting:
-            item.update(self._acting(item))
+            try:
+                self._ask_owner(devices, item, element or under)
+            except DeviceError as e:
+                return refuse(str(e))
         return item
 
-    @staticmethod
-    def _acting(item: dict[str, Any]) -> dict[str, Any]:
-        """What makes a step one the owner is asked about every time."""
-        return {
-            "approval_label": "computer_act",
-            "human_only": True,
-            "every_time": True,
-            "exact": True,
-            "grant": step_hash(item["device_id"], item["action"], item["params"]),
-        }
+    def _ask_owner(
+        self, devices: DeviceClient, item: dict[str, Any], element: dict[str, Any] | None
+    ) -> None:
+        """Settle who is asked about this step: the chat, every time, or the Mac.
+
+        A Mac with Touch ID judges the step as well, and the stricter side wins.
+        Sensitive: the Mac asks, not the chat.  Routine: the chat asks, unless the
+        owner lets this app work on its own and the judge is sure (Smart Approvals).
+        """
+        item.update(
+            approval_label="computer_act", human_only=True, every_time=True, exact=True, timeout=30
+        )
+        if item["action"] == "open":
+            item["timeout"] = 120  # the Mac may ask whether this app is fine
+        params = item["params"]
+        if devices.approves(item["device_id"]):
+            level, reason = computer.level(item["action"], element)
+            said = {"level": level, **({"reason": reason} if reason else {})}
+            seen = devices.request(
+                item["device_id"],
+                "check",
+                {"action": item["action"], "params": dict(params), **said},
+                cancelled=self._cancel_event,
+            )
+            if label := computer.line(seen.get("label"), 200):
+                item["preview"] += f"\n    the Mac sees: {label}"
+            if seen.get("level") != "routine" and level == "routine":
+                said = {"level": "sensitive", "reason": "the Mac says so"}
+            params.update(said)
+            item["timeout"] = 120  # somebody may have to walk up to the Mac
+            if params["level"] == "sensitive":
+                item["on_device"] = item["device"]
+                item["header"] += f" (Touch ID on {item['device']})"
+            elif seen.get("on_its_own") is True:
+                item.update(human_only=False, on_its_own=True)
+        item["grant"] = step_hash(item["device_id"], item["action"], params)
 
     def _prepare_calendar(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         return self._prepare_agenda("calendar", call_id, args)
@@ -19383,7 +19416,9 @@ class ChatSession:
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
         # The Mac may first ask the person whether this app is fine.
-        timeout = 120 if action in ("observe", "open") else 30
+        timeout = 120 if action == "observe" else item.get("timeout", 30)
+        if item.get("on_device"):
+            self.ui.on_tool_output_chunk(call_id, f"Waiting for Touch ID on {item['device']}\n")
         data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data

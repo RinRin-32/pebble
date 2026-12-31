@@ -75,6 +75,10 @@ class Device:
         self.platform = _clean(hello.get("platform"), 20)
         self.last_active = time.time()
         self.enabled = False
+        self.approves = False
+        # Steps the app itself just called routine in an app that may work on its
+        # own, by chat.  Each stands in for one grant.
+        self.free: deque[tuple[str, str]] = deque(maxlen=20)
         self.capabilities: list[str] = []
         self.status(hello)
         # Requests run one at a time, in order.
@@ -86,6 +90,7 @@ class Device:
     def status(self, message: dict[str, Any]) -> None:
         offered = message.get("capabilities")
         self.enabled = message.get("enabled") is True
+        self.approves = message.get("approves") is True
         self.capabilities = [
             c for c in CAPABILITIES if isinstance(offered, list) and c in offered and self.enabled
         ]
@@ -96,6 +101,7 @@ class Device:
             "name": self.name,
             "platform": self.platform,
             "enabled": self.enabled,
+            "approves": self.approves,
             "capabilities": self.capabilities,
             "last_active": self.last_active,
             "connected": True,
@@ -483,7 +489,14 @@ async def for_node(request: Request) -> Response:
         return _refused(DeviceError("off", ""))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
     if action not in LOOK_ACTIONS and not await asyncio.to_thread(
-        _take_grant, request.app.state.auth_storage, owner, ws_id, call_id, target, action, params
+        _may_run,
+        request.app.state.auth_storage,
+        owner,
+        ws_id,
+        call_id,
+        target,
+        action,
+        params,
     ):
         return _refused(DeviceError("not_approved"))
     if (ws_id, request_id) in devices.given_up:
@@ -498,10 +511,22 @@ async def for_node(request: Request) -> Response:
         )
     except DeviceError as e:
         return _refused(e)
+    if action == "check" and target.approves:
+        _remember_check(target, ws_id, params, data)
     return JSONResponse({"ok": True, "data": data})
 
 
-def _take_grant(
+def _remember_check(
+    device: Device, ws_id: str, params: dict[str, Any], data: dict[str, Any]
+) -> None:
+    step = params.get("params")
+    routine = params.get("level") == "routine" and data.get("level") == "routine"
+    if routine and data.get("on_its_own") is True and isinstance(step, dict):
+        said = {**step, "level": "routine"}
+        device.free.append((ws_id, step_hash(device.id, str(params.get("action")), said)))
+
+
+def _may_run(
     storage: Any,
     owner: str,
     ws_id: str,
@@ -510,18 +535,32 @@ def _take_grant(
     action: str,
     params: dict[str, Any],
 ) -> bool:
-    """Use up the owner's approval of exactly this step, and write it down."""
-    approver = storage.take_device_grant(
-        ws_id, call_id, step_hash(device.id, action, params), GRANT_SECONDS
-    )
-    granted = bool(approver) and approver == owner
+    """Whether this step may go to the device, written down either way."""
+    step = step_hash(device.id, action, params)
+    if device.approves and params.get("level") == "sensitive":
+        how = "device"  # the app never does these without a touch
+    elif storage.take_device_grant(ws_id, call_id, step, GRANT_SECONDS) == owner:
+        how = "chat"
+    elif device.approves and (ws_id, step) in device.free:
+        how = "on its own"
+    else:
+        how = ""
+    if (ws_id, step) in device.free:
+        device.free.remove((ws_id, step))
+    granted = bool(how)
     record_audit(
         storage,
         owner,
         "device.act" if granted else "device.refused",
         "workstream",
         ws_id,
-        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id},
+        {
+            "device": device.name,
+            "device_id": device.id,
+            "action": action,
+            "call_id": call_id,
+            "approved": how,
+        },
     )
     return granted
 

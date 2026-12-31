@@ -28,6 +28,20 @@ device out until you press *Allow again* or the console restarts.
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 
+## Approving on the Mac
+
+A Mac app that can ask with Touch ID judges every step of the `computer` tool
+too, and the stricter side wins:
+
+- **Sensitive** (sending, buying, deleting, signing in, anything that cannot be
+  placed): the Mac asks with Touch ID, every time. The chat does not ask as well,
+  it shows "Waiting for Touch ID". Away from the Mac these steps cannot be done.
+- **Routine**: asked in the chat every time. If you let the app work *on its
+  own*, a step runs without asking when Smart Approvals is on and the judge is
+  sure. Approve all, full access and policies that allow never do this.
+
+All other tools keep the ordinary button.
+
 ## How it works
 
 The app opens a WebSocket to the console, `/v1/api/devices/connect`, with its
