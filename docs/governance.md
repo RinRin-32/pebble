@@ -196,7 +196,8 @@ Full OpenAPI spec at `/openapi.json` and Swagger UI at `/docs`.
 
 Governance-related tabs within the 18-tab admin panel:
 
-- **Roles** — CRUD roles, permission checkbox grid, user role assignment modal
+- **Roles** — in the settings: a page per role with a switch for every right; a
+  person's roles are on their page under Users
 - **Policies** — CRUD tool policies with colored action badges (green/red/amber)
 - **Prompts** — Prompt-policy editor (heuristics for admin guardrails)
 - **Skills** — CRUD skills with wide modal, textarea editor; Discover pill for

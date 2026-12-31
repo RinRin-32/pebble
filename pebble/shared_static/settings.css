@@ -130,10 +130,37 @@
   max-width: 720px;
   margin: 0 auto;
 }
-.set-page > h2 {
+.set-page > .set-back {
+  margin: -12px 0 14px -10px;
+}
+.set-head {
+  display: flex;
+  gap: 16px;
+}
+.set-head h2 {
   color: var(--ink);
   font-size: 24px;
   font-weight: 650;
+}
+.set-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--moss-soft);
+  color: var(--moss);
+  font-size: 13px;
+  font-weight: 600;
+}
+.set-face[hidden] {
+  display: none;
+}
+.set-head .set-face {
+  width: 54px;
+  height: 54px;
+  font-size: 17px;
 }
 .set-lead {
   margin: 4px 0 26px;
@@ -163,6 +190,54 @@
 }
 .set-row + .set-row {
   border-top: 1px solid var(--hair);
+}
+.set-part + *,
+.set-panel {
+  border-top: 1px solid var(--hair);
+}
+.set-panel {
+  padding: 16px 18px;
+  background: var(--moss-soft);
+}
+.set-panel > * + * {
+  margin-top: 14px;
+}
+label.set-row {
+  cursor: pointer;
+}
+.settings .set-link {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.set-link + .set-link {
+  border-top: 1px solid var(--hair) !important;
+}
+.set-link:hover {
+  background: var(--panel-2) !important;
+}
+.set-link::after {
+  content: "›";
+  color: var(--ink-3);
+  font-size: 18px;
+}
+.set-link:focus-visible {
+  outline-offset: -3px !important;
+}
+.set-tools {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.set-field {
+  display: block;
+}
+.set-field > span {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--ink);
+  font-weight: 550;
 }
 .set-text {
   flex: 1;
@@ -440,7 +515,7 @@
     padding: 0 16px 24px;
   }
   /* the bar shows it; screen readers still get the heading */
-  .set-page > h2 {
+  .set-head h2 {
     position: absolute;
     width: 1px;
     height: 1px;

@@ -5802,7 +5802,9 @@ async def admin_list_users(request: Request) -> JSONResponse:
     err = require_permission(request, "admin.users")
     if err:
         return err
-    return JSONResponse({"users": storage.list_users()})
+    roles = storage.role_names_by_user()
+    users = [{**u, "roles": roles.get(u["user_id"], [])} for u in storage.list_users()]
+    return JSONResponse({"users": users})
 
 
 async def admin_create_user(request: Request) -> JSONResponse:
@@ -7220,7 +7222,7 @@ def _check_admin_lockout(
     if storage.users_with_permission("admin.roles", exclude_role_id=role_id):
         return None
     return JSONResponse(
-        {"error": "Refusing change: would leave no user with admin.roles"},
+        {"error": "Then nobody could change roles any more"},
         status_code=409,
     )
 
@@ -7579,24 +7581,20 @@ async def admin_get_user_capabilities(request: Request) -> JSONResponse:
             "available": [
                 {
                     "key": CAPABILITY_CODE_DISPATCH,
-                    "label": "Code dispatch",
-                    "help": "Run coding agents. Spends the operator's agent credentials.",
+                    "label": "Run coding agents",
+                    "help": "Uses the agent accounts of this server.",
                 },
                 {
                     "key": CAPABILITY_CODE_PUSH,
-                    "label": "Push with instance token",
-                    "help": (
-                        "Push and open PRs using the instance git token. Not needed "
-                        "when the user has linked their own GitHub token below."
-                    ),
+                    "label": "Push with the server's GitHub token",
+                    "help": "Not needed when they have linked their own.",
                 },
                 {
                     "key": CAPABILITY_FULL_ACCESS,
-                    "label": "Arm full access",
+                    "label": "Turn on full access",
                     "help": (
-                        "Arm a session they own so every tool call in it runs without "
-                        "approval. Revoking this stops their armed sessions at the next "
-                        "tool call."
+                        "In their own chats, every step then runs without asking. "
+                        "Taking this away stops it at the next step."
                     ),
                 },
             ],
@@ -9996,11 +9994,13 @@ async def _publish_config_change(request: Request) -> None:
     async def _notify(url: str) -> None:
         async with sem:
             try:
-                await client.post(
+                response = await client.post(
                     f"{url.rstrip('/')}/v1/api/_internal/config-reload",
                     headers=headers,
                     timeout=5.0,
                 )
+                if not response.is_success:
+                    log.warning("Config reload: %s answered %s", url, response.status_code)
             except Exception:
                 log.warning("Config reload failed for %s", url, exc_info=True)
 

@@ -1518,6 +1518,10 @@ class StorageBackend(Protocol):
         """Unassign a role from a user. Returns True if existed."""
         ...
 
+    def role_names_by_user(self) -> dict[str, list[str]]:
+        """The display names of everybody's roles, by user id."""
+        ...
+
     def list_user_roles(self, user_id: str) -> list[dict[str, Any]]:
         """List roles assigned to a user (joins user_roles with roles)."""
         ...

@@ -529,7 +529,7 @@ Check that:
    token (case-sensitive)
 2. `PEBBLE_OIDC_ROLE_MAP` maps the correct claim values to valid
    Turnstone role IDs
-3. The roles referenced in the map exist in the database (check the
-   admin panel > Roles tab)
+3. The roles referenced in the map exist in the database (check
+   Settings > Roles)
 4. The identity provider is configured to include the claim in the ID
    token (some providers require explicit scope or claim configuration)
