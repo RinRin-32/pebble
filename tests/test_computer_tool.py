@@ -564,3 +564,14 @@ def test_a_cut_list_and_a_note_reach_the_model(session: Any) -> None:
     session._device_client.answer = {**VIEW, "more": True, "note": "the app was not in\nfront"}
     text = _run(session, action="observe", app=APP)[0]["text"]
     assert "more elements" in text and "Note from the Mac: the app was not in front" in text
+
+
+def test_the_app_list_does_not_say_how_an_app_is_set(session: Any) -> None:
+    session._devices()
+    app = {"name": "Calculator", "bundle_id": APP}
+    session._device_client.answer = {"apps": [app]}
+    text = _run(session, action="list_apps")
+    assert text.endswith(f"\n- Calculator ({APP})")
+    # An older app still sends more.
+    session._device_client.answer = {"apps": [{**app, "running": True, "access": "allowed"}]}
+    assert _run(session, action="list_apps") == text

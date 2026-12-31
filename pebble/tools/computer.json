@@ -7,7 +7,7 @@
       "action": {
         "type": "string",
         "enum": ["list_apps", "observe", "open", "click", "type", "key", "scroll", "end"],
-        "description": "list_apps: apps and whether they may be used. observe: look at the window of app (find filters its elements). open: start app, or show its window. click: click ref, or x and y. type: type text, into ref if given. key: press keys. scroll: scroll in direction, over ref if given. end: finished with the Mac."
+        "description": "list_apps: installed apps, by name and bundle id. The Mac may still ask the user about one, or refuse. observe: look at the window of app (find filters its elements). open: start app, or show its window. click: click ref, or x and y. type: type text, into ref if given. key: press keys. scroll: scroll in direction, over ref if given. end: finished with the Mac."
       },
       "app": {
         "type": "string",
