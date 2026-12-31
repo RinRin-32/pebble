@@ -13,19 +13,27 @@ import asyncio
 import contextlib
 import json
 import time
-import uuid
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
+from pebble.core.audit import record_audit
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
     JWT_AUD_CONSOLE,
     authenticate_websocket,
     cookie_user_id,
 )
-from pebble.core.devices import CAPABILITIES, PROTOCOL, DeviceError
+from pebble.core.devices import (
+    CAPABILITIES,
+    GRANT_SECONDS,
+    LOOK_ACTIONS,
+    PROTOCOL,
+    DeviceError,
+    step_hash,
+)
 from pebble.core.log import get_logger
 from pebble.core.web_helpers import auth_user_id, read_json_or_400
 
@@ -122,19 +130,39 @@ class Device:
                 await self.websocket.close(code)
 
     async def request(
-        self, session: dict[str, str], action: str, params: dict[str, Any], timeout_ms: int
+        self,
+        request_id: str,
+        session: dict[str, str],
+        action: str,
+        params: dict[str, Any],
+        deadline: float,
     ) -> dict[str, Any]:
-        """Send one request and return its data, or raise :class:`DeviceError`."""
+        """Send one request and return its data, or raise :class:`DeviceError`.
+
+        *deadline* is loop time.  A request still waiting for its turn by then is
+        never sent, and the device gets only the time that is left.
+        """
         if self._waiting >= MAX_WAITING:
             raise DeviceError("busy", "too many requests are waiting for this device")
-        request_id = str(uuid.uuid4())
-        answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        if request_id in self._open:
+            raise DeviceError("failed", "this request is already running")
+        loop = asyncio.get_running_loop()
+        answer: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._open[request_id] = (session["id"], answer)
         self._waiting += 1
         try:
-            async with self._turn:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self._turn.acquire()
+            except TimeoutError:
+                self._fail(answer, "busy", "")
+                return self._data(answer.result())
+            try:
                 if not answer.done() and not await asyncio.to_thread(self.login_ok):
                     await self.close(CLOSE_LOGIN)
+                left = deadline - loop.time()
+                if left <= 0:
+                    self._fail(answer, "busy", "")
                 if not answer.done():
                     self.last_active = time.time()
                     try:
@@ -145,20 +173,25 @@ class Device:
                                 "session": session,
                                 "action": action,
                                 "params": params,
-                                "timeout_ms": timeout_ms,
+                                "timeout_ms": max(1, int(left * 1000)),
                             }
                         )
                         # The device answers "timeout" itself; this is for one that cannot.
-                        await asyncio.wait({answer}, timeout=timeout_ms / 1000 + 3)
+                        await asyncio.wait({answer}, timeout=left + 3)
                         if not answer.done():
                             await self.cancel(request_id)
                             raise DeviceError("timeout", "the device did not answer in time")
                     except (TimeoutError, RuntimeError, WebSocketDisconnect):
                         await self.close(1011)
-                result = answer.result()
+                return self._data(answer.result())
+            finally:
+                self._turn.release()
         finally:
             self._waiting -= 1
             self._open.pop(request_id, None)
+
+    @staticmethod
+    def _data(result: dict[str, Any]) -> dict[str, Any]:
         if result.get("ok") is True:
             data = result.get("data")
             return data if isinstance(data, dict) else {}
@@ -172,12 +205,12 @@ class Device:
         with contextlib.suppress(TimeoutError, RuntimeError, WebSocketDisconnect):
             await self.send({"type": "cancel", "id": request_id})
 
-    async def cancel_session(self, ws_id: str) -> None:
-        """The chat was stopped: give up on everything it asked for."""
-        for request_id, (session_id, answer) in list(self._open.items()):
-            if session_id == ws_id and not answer.done():
-                self._fail(answer, "cancelled", "the chat was stopped")
-                await self.cancel(request_id)
+    async def give_up(self, ws_id: str, request_id: str) -> None:
+        """The chat no longer waits for this one."""
+        session_id, answer = self._open.get(request_id, ("", None))
+        if answer is not None and session_id == ws_id and not answer.done():
+            self._fail(answer, "cancelled", "the chat was stopped")
+            await self.cancel(request_id)
 
     def fail_open(self, code: str, message: str, session_id: str | None = None) -> None:
         for owner, answer in self._open.values():
@@ -207,6 +240,8 @@ class DeviceRegistry:
         self._devices: dict[tuple[str, str], Device] = {}
         # Sent away by their owner, by name, until allowed again.
         self._blocked: dict[tuple[str, str], str] = {}
+        # Requests given up, by chat: a cancel can arrive before its request.
+        self.given_up: deque[tuple[str, str]] = deque(maxlen=200)
 
     def of(self, user_id: str) -> list[Device]:
         """The user's devices, the most recently active first."""
@@ -406,7 +441,9 @@ async def for_node(request: Request) -> Response:
     """POST /v1/api/_internal/devices: list, use or cancel, for one chat.
 
     ``user_id`` is who is writing in the chat.  Only its owner gets anywhere.
+    A step that changes something also needs the grant its approval left behind.
     """
+    arrived = asyncio.get_running_loop().time()
     auth = getattr(request.state, "auth_result", None)
     if auth is None or not auth.has_scope("service"):
         return JSONResponse({"error": "service scope required"}, 403)
@@ -421,15 +458,22 @@ async def for_node(request: Request) -> Response:
     devices = registry(request.app)
     if op == "list":
         return JSONResponse({"ok": True, "devices": [d.describe() for d in devices.of(owner)]})
+    request_id, call_id = str(body.get("request_id") or ""), str(body.get("call_id") or "")
     if op == "cancel":
+        devices.given_up.append((ws_id, request_id))
         for device in devices.of(owner):
-            await device.cancel_session(ws_id)
+            await device.give_up(ws_id, request_id)
         return JSONResponse({"ok": True})
 
     target = devices.get(owner, str(body.get("device_id") or ""))
     action, params = body.get("action"), body.get("params")
     timeout_ms = body.get("timeout_ms")
-    if op != "request" or not isinstance(action, str) or not isinstance(params, dict):
+    if (
+        op != "request"
+        or not request_id
+        or not isinstance(action, str)
+        or not isinstance(params, dict)
+    ):
         return JSONResponse({"error": "bad request"}, 400)
     if not isinstance(timeout_ms, int) or not 0 < timeout_ms <= MAX_TIMEOUT_MS:
         return JSONResponse({"error": "bad timeout_ms"}, 400)
@@ -438,11 +482,48 @@ async def for_node(request: Request) -> Response:
     if not target.enabled:
         return _refused(DeviceError("off", ""))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
+    if action not in LOOK_ACTIONS and not await asyncio.to_thread(
+        _take_grant, request.app.state.auth_storage, owner, ws_id, call_id, target, action, params
+    ):
+        return _refused(DeviceError("not_approved"))
+    if (ws_id, request_id) in devices.given_up:
+        return _refused(DeviceError("cancelled", "the chat was stopped"))
     try:
-        data = await target.request({"id": ws_id, "title": title}, action, params, timeout_ms)
+        data = await target.request(
+            request_id,
+            {"id": ws_id, "title": title},
+            action,
+            params,
+            arrived + timeout_ms / 1000,
+        )
     except DeviceError as e:
         return _refused(e)
     return JSONResponse({"ok": True, "data": data})
+
+
+def _take_grant(
+    storage: Any,
+    owner: str,
+    ws_id: str,
+    call_id: str,
+    device: Device,
+    action: str,
+    params: dict[str, Any],
+) -> bool:
+    """Use up the owner's approval of exactly this step, and write it down."""
+    approver = storage.take_device_grant(
+        ws_id, call_id, step_hash(device.id, action, params), GRANT_SECONDS
+    )
+    granted = bool(approver) and approver == owner
+    record_audit(
+        storage,
+        owner,
+        "device.act" if granted else "device.refused",
+        "workstream",
+        ws_id,
+        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id},
+    )
+    return granted
 
 
 def _refused(error: DeviceError) -> JSONResponse:

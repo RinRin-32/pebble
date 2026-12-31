@@ -6,9 +6,12 @@ the chat and who is writing in it; the console answers only for the chat's owner
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import threading
 import time
+import uuid
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -23,6 +26,10 @@ log = get_logger(__name__)
 PROTOCOL = 1
 CAPABILITIES = ("computer", "calendar", "reminders")
 
+# These change nothing.  Any other action needs a grant, also one added later.
+LOOK_ACTIONS = ("list_apps", "observe", "scroll", "end")
+GRANT_SECONDS = 600
+
 _LIST_SECONDS = 15.0
 _REASONS = {
     "off": "it is switched off in the app on the device",
@@ -33,6 +40,8 @@ _REASONS = {
     "denied": "the person did not allow this on the device",
     "stale": "it changed in the meantime and nothing was done. Look again",
     "timeout": "the device did not answer in time",
+    "busy": "the device was busy with something else and nothing was done",
+    "not_approved": "nobody approved this step, so nothing was done",
     "unsupported": "the app on the device cannot do this",
     "failed": "the device could not do it",
 }
@@ -46,6 +55,27 @@ class DeviceError(Exception):
         super().__init__(f"{reason} ({detail})" if reason and detail else reason or detail or code)
         self.code = code
         self.detail = detail
+
+
+def step_hash(device_id: str, action: str, params: dict[str, Any]) -> str:
+    """Names one step exactly: another click, text or window is another step."""
+    step = json.dumps([device_id, action, params], sort_keys=True)
+    return hashlib.sha256(step.encode()).hexdigest()
+
+
+def grant_steps(ws_id: str, items: list[dict[str, Any]], approver: str) -> None:
+    """Note that *approver* said yes to these steps, for the console to look up."""
+    from pebble.core.storage._registry import get_storage
+
+    for item in items:
+        get_storage().add_device_grant(ws_id, item["call_id"], item["grant"], approver)
+
+
+def drop_grants(ws_id: str, items: list[dict[str, Any]]) -> None:
+    from pebble.core.storage._registry import get_storage
+
+    for item in items:
+        get_storage().take_device_grant(ws_id, item["call_id"], item["grant"], GRANT_SECONDS)
 
 
 _token_manager: ServiceTokenManager | None = None
@@ -143,17 +173,29 @@ class DeviceClient:
         params: dict[str, Any],
         *,
         timeout: float = 30,
+        call_id: str = "",
         cancelled: threading.Event | None = None,
     ) -> dict[str, Any]:
-        """Run one action.  Returns early when the chat is stopped meanwhile."""
+        """Run one action, within *timeout* seconds including any wait for its turn.
+
+        Whenever this gives up, the console is told, so nothing happens later.
+        """
+        request_id = str(uuid.uuid4())
         outcome: dict[str, Any] = {}
+
+        def _give_up() -> None:
+            try:
+                self._post("cancel", 5, request_id=request_id)
+            except DeviceError as e:
+                log.warning("devices.cancel_failed", error=str(e))
 
         def _run() -> None:
             try:
-                # Other chats' requests may be ahead of this one.
                 outcome["data"] = self._post(
                     "request",
-                    timeout + 60,
+                    timeout + 10,  # the console answers in time itself
+                    request_id=request_id,
+                    call_id=call_id,
                     device_id=device_id,
                     action=action,
                     params=params,
@@ -169,12 +211,11 @@ class DeviceClient:
         while thread.is_alive():
             thread.join(0.1)
             if cancelled is not None and cancelled.is_set() and thread.is_alive():
-                try:
-                    self._post("cancel", 5)
-                except DeviceError as e:
-                    log.warning("devices.cancel_failed", error=str(e))
+                _give_up()
                 raise DeviceError("cancelled", "the chat was stopped")
         if "error" in outcome:
+            if outcome["error"].code in ("disconnected", "failed"):
+                _give_up()  # the console may not have heard of it yet
             raise outcome["error"]
         data = outcome.get("data")
         return data if isinstance(data, dict) else {}

@@ -2695,6 +2695,7 @@ async def _interactive_create_post_install(
         from pebble.core.attachments import (
             resolve_staged_attachments as _resolve_staged,
         )
+        from pebble.core.web_helpers import person_id
 
         session = ws.session
         send_id = uuid.uuid4().hex
@@ -2707,9 +2708,16 @@ async def _interactive_create_post_install(
             # stay staged (see ``_enqueue_init``).
             resolved_atts, staged_ord, _drop = _resolve_staged(attachment_ids, ws.id, uid)
 
+        # Not on a schedule or for a coordinator: then nobody is writing.
+        person = person_id(request)
+
         def _run_initial() -> None:
             me = threading.current_thread()
             try:
+                bind = getattr(session, "bind_acting_user", None)
+                if person and callable(bind):
+                    bind(person)
+                    session.person_writing = person
                 session.send(
                     initial_message,
                     attachments=resolved_atts or None,
