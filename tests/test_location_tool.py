@@ -498,3 +498,134 @@ def test_a_compacted_chat_still_knows(session: Any, monkeypatch: pytest.MonkeyPa
     assert session._compact_messages()
     assert "Position:" not in str(session.messages)
     assert session._known_positions() == [(35.68124, 139.76712)]
+
+
+# -- a coordinator and its chats, the knowledge base ---------------------------
+
+
+@pytest.fixture
+def coordinator(tmp_db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
+    """A coordinator with the real client and one chat, which was told the position."""
+    from pebble.console.coordinator_client import CoordinatorClient
+    from pebble.core.child_event_bus import ChildEventBus
+    from pebble.core.storage._registry import get_storage
+
+    monkeypatch.setenv("PEBBLE_WORKSPACE", str(tmp_path))
+    storage = get_storage()
+    storage.register_workstream("co", kind="coordinator", user_id="ann")
+    storage.register_workstream(
+        "child", user_id="ann", parent_ws_id="co", name="at 35.6812, 139.7671"
+    )
+    storage.save_message("child", "user", "where am I?")
+    storage.save_message("child", "assistant", "You are at 35.68124, 139.76712.")
+    storage.update_workstream_state("child", "idle")
+    client = CoordinatorClient(
+        console_base_url="http://console",
+        storage=storage,
+        token_factory=lambda: "t",
+        coord_ws_id="co",
+        user_id="ann",
+        child_event_bus=ChildEventBus(),
+    )
+    s = make_session(user_id="ann", ws_id="co", kind="coordinator", coord_client=client)
+    s.sent = {"message": "35.68, 139.77", **TO}
+    return s
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("inspect_workstream", {"ws_id": "child"}),
+        ("wait_for_workstream", {"ws_ids": ["child"], "timeout": 1}),
+        ("list_workstreams", {}),
+    ],
+)
+def test_a_coordinator_is_as_careful_as_its_chat(
+    coordinator: Any, tool: str, args: dict[str, Any]
+) -> None:
+    note = {"action": "write", "title": "Home", "content": "35.6812, 139.7671"}
+    assert not _prepare(coordinator, "notify", **coordinator.sent)["needs_approval"]
+    assert not _prepare(coordinator, "kb", **note)["needs_approval"]
+    item = _prepare(coordinator, tool, **args)
+    assert "139.767" in item["execute"](item)[1]
+    for name, call in (("notify", coordinator.sent), ("kb", note)):
+        item = _prepare(coordinator, name, **call)
+        assert item["needs_approval"] and item["every_time"] and item["approver"] == "ann"
+
+
+def test_tasks_of_a_coordinator_tell_it_again(coordinator: Any) -> None:
+    item = _prepare(coordinator, "tasks", action="add", title="go to 35.6812, 139.7671")
+    item["execute"](item)
+    coordinator._positions = []
+    item = _prepare(coordinator, "tasks", action="list")
+    item["execute"](item)
+    assert _prepare(coordinator, "notify", **coordinator.sent)["needs_approval"]
+
+
+def test_a_note_in_the_knowledge_base_shows_what_it_holds(
+    session: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any, tmp_db: Any
+) -> None:
+    monkeypatch.setenv("PEBBLE_WORKSPACE", str(tmp_path))
+    note = {
+        "action": "write",
+        "title": "Home",
+        "content": "first line\nat 35.6812, 139.7671",
+        "summary": "where they live",
+        "tags": ["home", "map"],
+    }
+    item = _prepare(session, "kb", **note)
+    assert not item["needs_approval"]
+    item["execute"](item)
+    session._positions = []
+    _run(session, **WHERE)
+    for action in ("write", "append"):
+        item = _prepare(session, "kb", **{**note, "action": action})
+        assert item["needs_approval"] and item["every_time"]
+        rows = [row.lstrip(" │") for row in item["preview"].split("\n")]
+        assert rows == [
+            "contains a position from this chat",
+            "saves for everybody on this pebble:",
+            "title: Home",
+            "kind: note",
+            "summary: where they live",
+            "tags: home, map",
+            "content: first line",
+            "at 35.6812, 139.7671",
+        ]
+    run = {"action": "experiment", "title": "T", "hypothesis": "near", "command": "x 35.68 139.77"}
+    preview = _prepare(session, "kb", **run)["preview"]
+    assert "hypothesis: near" in preview and "command: x 35.68 139.77" in preview
+    find = {"action": "search", "query": "35.6812, 139.7671"}
+    assert not _prepare(session, "kb", **find)["needs_approval"]
+    # Another chat that reads it.
+    other = make_session(user_id="ann", ws_id="ws-2")
+    send = {"message": "35.68, 139.77", **TO}
+    assert not _prepare(other, "notify", **send)["needs_approval"]
+    item = _prepare(other, "kb", action="read", title="Home")
+    item["execute"](item)
+    assert _prepare(other, "notify", **send)["needs_approval"]
+
+
+def test_a_position_in_the_description_of_a_memory_is_shown(session: Any, tmp_db: Any) -> None:
+    _run(session, **WHERE)
+    save = {"action": "save", "name": "home", "content": "home", "scope": "user"}
+    preview = _prepare(session, "memory", **save, description="35.6812, 139.7671")["preview"]
+    assert "name: home" in preview and "description: 35.6812, 139.7671" in preview
+
+
+def test_every_tool_is_known_to_hand_on_chats_or_not() -> None:
+    """A new tool belongs in ``places.TELL`` if it hands on text of another chat."""
+    from pebble.core.tools import TOOLS
+
+    not_from_chats = {
+        # The outside world, files and the owner's devices.
+        *("bash", "bash_output", "kill_shell", "read_file", "search", "diff_file"),
+        *("write_file", "edit_file", "web_fetch", "web_search", "open_preview", "browser"),
+        *("read_resource", "use_prompt", "computer", "calendar", "reminders"),
+        *("bind_repo", "setup_env", "dispatch_agent", "publish_work"),
+        # Only what this chat gave them, or ids and states.
+        *("notify", "tts", "watch", "spawn_workstream", "spawn_batch", "send_to_workstream"),
+        *("close_workstream", "close_all_children", "delete_workstream", "list_nodes"),
+    }
+    names = {t["function"]["name"] for t in TOOLS}
+    assert names == not_from_chats | places.TELL and not not_from_chats & places.TELL

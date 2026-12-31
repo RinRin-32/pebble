@@ -174,8 +174,15 @@ _ANSWERED = re.compile(r"^Position: (-?\d+\.\d+), (-?\d+\.\d+) \(", re.MULTILINE
 _FINE = r"\d{1,3}\.\d{3,}"
 _PAIR = re.compile(rf"(?<![\d.])({_FINE})(?=\D{{1,20}}({_FINE}))")
 _DECIMAL = re.compile(r"(?<![\d.])\d{1,3}\.\d+")
-# Tools whose answers may hold a position, also one that another chat was told.
-TELL = ("location", "recall", "memory")
+# Tools whose answers may hold a position, also one that another chat was told:
+# all that hand on what pebble keeps of chats.
+TELL = frozenset(
+    [
+        *("location", "recall", "memory", "kb", "skills", "tasks", "task_agent"),
+        *("inspect_workstream", "wait_for_workstream", "list_workstreams"),
+        "cancel_workstream",
+    ]
+)
 
 
 def positions_in(messages: Iterable[dict[str, Any]]) -> list[Position]:

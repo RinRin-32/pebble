@@ -830,6 +830,19 @@ _MEMORY_READERS = {
     "coordinator": "all your coordinators",
 }
 
+
+def _note_fields(item: dict[str, Any]) -> str:
+    """All that a memory or a note of the knowledge base will hold."""
+    rows = []
+    for key in (
+        *("name", "title", "kind", "description", "summary", "tags", "links"),
+        *("hypothesis", "command", "content"),
+    ):
+        if value := item.get(key):
+            rows.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
+    return "\n".join(rows)
+
+
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
 # Single source of truth — every action validator imports this rather
 # than literal-listing the values, so adding a scope is a one-site
@@ -3482,9 +3495,6 @@ class ChatSession:
         waiting for the fold."""
         if is_error:
             self._tool_error_flags[call_id] = True
-        elif name in places.TELL:
-            known = self._known_positions()
-            known.extend(set(places.positions_told(name, output)).difference(known))
         if status is not None:
             self._tool_status[call_id] = status
         timing = self._pop_tool_timing(call_id)
@@ -11892,23 +11902,42 @@ class ChatSession:
             "judge_args": {"action": plan.action, "what": "\n".join(lines)},
         }
 
+    def _run_and_note(
+        self, tool: str, run: Callable[[dict[str, Any]], tuple[str, Any]], item: dict[str, Any]
+    ) -> tuple[str, Any]:
+        """Run a call and note the positions in what the model gets, not in a summary."""
+        call_id, output = run(item)
+        if isinstance(output, str):
+            known = self._known_positions()
+            known.extend(set(places.positions_told(tool, output)).difference(known))
+        return call_id, output
+
     def _known_positions(self) -> list[places.Position]:
         if self._positions is None:
             self._positions = places.positions_in(dicts_from_turns(self.messages))
         return self._positions
 
     def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
-        """Ask the owner before a call takes the position they gave out of the chat."""
+        """Ask the owner before a call takes the position they gave out of the chat.
+
+        Also has the call note the positions in what it answers.
+        """
+        if "execute" not in item:
+            return item
         arguments = (call.get("function") or {}).get("arguments") or ""
         tool, shown = str(item.get("func_name")), str(item.get("preview") or "")
-        if tool == "memory":
-            scope = item.get("scope")
-            if item.get("action") != "save" or scope == "workstream":
+        if tool in places.TELL:
+            item["execute"] = functools.partial(self._run_and_note, tool, item["execute"])
+        if tool in ("memory", "kb"):
+            scope = "global" if tool == "kb" else str(item.get("scope"))
+            if item.get("action") not in ("save", "write", "append", "experiment") or (
+                scope == "workstream"
+            ):
                 return item  # reads, or stays with this chat
-            shown = f"    saves for {_MEMORY_READERS.get(str(scope), 'others')}:\n" + (
-                approval_text.typed(str(item.get("content")))
+            shown = f"    saves for {_MEMORY_READERS.get(scope, 'others')}:\n" + (
+                approval_text.typed(_note_fields(item))
             )
-        if "execute" in item and places.carries(tool, arguments, self._known_positions()):
+        if places.carries(tool, arguments, self._known_positions()):
             item.update(
                 carries_position=True,
                 needs_approval=True,

@@ -55,16 +55,19 @@ device out until you press *Allow again* or the console restarts.
 - Once a chat knows the position, a call to another tool with those coordinates in it
   (an address, a search, a message, a command) asks the owner each time, in Auto too.
   Rounded numbers count, to about 10 km. With full access it runs.
-- Saving it as a memory asks as well, unless the memory is for this chat only. A chat
-  that finds the position with `recall` or in a memory is as careful with it.
+- Saving it as a memory or in the knowledge base asks as well, unless the memory is for
+  this chat only. The card shows the text and who can read it.
+- Another chat that finds the position is as careful with it: with `recall`, in a
+  memory, the knowledge base, a skill, a list of tasks or the answer of a sub-agent, and
+  a coordinator that reads a chat of its own.
 - The audit log says that a chat looked, on which device and why it could, never where.
 
 What this does not cover: the name of a town, or names and addresses of places near
 you; numbers that were encoded, taken apart or written to a file first; numbers with a
 decimal comma, or degrees with minutes; and a position the chat did not get from a tool,
 as in the summary of a compacted chat after it was loaded again, or a memory that pebble
-put into the chat by itself. In what `recall` or a memory says, only two numbers next to
-each other with at least three decimals count. What the
+put into the chat by itself, or a message from a coordinator. In what these tools say,
+only two numbers next to each other with at least three decimals count. What the
 agent sends to a website with your yes is in that call's own records, like any address.
 
 ## Approving on the Mac
