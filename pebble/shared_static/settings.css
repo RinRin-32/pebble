@@ -326,7 +326,20 @@
   flex: none;
   width: 20px;
   height: 20px;
-  accent-color: var(--moss);
+  margin: 1px 0 0;
+  /* Drawn here: some browsers fill an empty one white in the dark. */
+  appearance: none;
+  border: 2px solid var(--edge);
+  border-radius: 50%;
+}
+.set-pick input:checked {
+  border-color: var(--moss);
+  background: radial-gradient(circle, var(--moss) 45%, transparent 50%);
+}
+@media (forced-colors: active) {
+  .set-pick input {
+    appearance: auto;
+  }
 }
 
 /* ----- the person's icon in the phone's bottom row ----- */
