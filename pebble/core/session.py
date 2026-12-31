@@ -16914,6 +16914,32 @@ class ChatSession:
         if fn is not None:
             fn(call_id, self._project_agent_steps(agent_turns))
 
+    def _agent_call_asks(self, item: dict[str, Any]) -> bool:
+        """Whether a sub-agent's call goes to the gate although its tool runs unasked.
+
+        For what always asks a person in Auto, if the chat itself would ask at all.
+        The gate refuses it when nobody is there, instead of waiting.
+        """
+        if not item.get("needs_approval"):
+            return False
+        call = {k: v for k, v in item.items() if k not in ("header", "preview")}
+        asks = bool(item.get("carries_position")) or auto_floor.needs_person(
+            {**item, "func_args": call}
+        )
+        item["nobody_there"] = asks and not self._somebody_there()
+        return asks
+
+    def _somebody_there(self) -> bool:
+        """Whether a person started this turn and can answer.
+
+        Not a watch, a schedule or a coordinator.  Discord, Slack and the terminal do
+        not say who writes, but only people do.
+        """
+        if self.person_writing:
+            return True
+        people = self._client_type in (ClientType.CHAT, ClientType.CLI)
+        return people and not self._wake_source_tag
+
     def _run_agent(
         self,
         agent_turns: list[Turn],
@@ -17203,7 +17229,7 @@ class ChatSession:
                         output = prepared["error"]
                         is_tool_error = True
                     # Auto-execute tools in the auto_tools set.
-                    elif tool_name in auto_tools and not prepared.get("carries_position"):
+                    elif tool_name in auto_tools and not self._agent_call_asks(prepared):
                         # Paint the step pending under the task card before it
                         # runs (web) / print the leg (CLI) — the typed successor
                         # to the old on_info turn-leg.  Approval-gated tools

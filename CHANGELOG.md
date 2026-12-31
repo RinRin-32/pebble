@@ -18,6 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **What always asks in Auto asks for a sub-agent too.** Its web searches and `web_fetch`
+  ran without a question, whatever the address. Ordinary links and searches still do. If
+  nobody is there to answer, the call is refused.
 - **A node's admin routes ask for the admin right.** Its settings and the routes that reload
   or show settings, MCP servers and models were open to everybody who may approve, some to
   everybody signed in, also through the console's `/node/{id}/`. Scripts that call them need
