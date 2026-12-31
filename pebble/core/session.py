@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import httpx
 
-from pebble.core import approval_text, computer, fence
+from pebble.core import agenda, approval_text, computer, fence
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.attachments import (
     IMAGE_SIZE_CAP as _ATTACH_IMAGE_SIZE_CAP,
@@ -69,7 +69,7 @@ from pebble.core.browser import (
     format_page,
 )
 from pebble.core.config import get_browser_url, get_searxng_engines, get_searxng_url
-from pebble.core.devices import DeviceClient, DeviceError, step_hash
+from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -1675,6 +1675,7 @@ class ChatSession:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
+        self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
         # than one human is in the room. ``_shared_workstream`` flips True once
@@ -2233,6 +2234,7 @@ class ChatSession:
         if self._device_client is None or self._device_client.ws_id != self._ws_id:
             self._device_client = DeviceClient(self._ws_id, owner)
             self._computer_seen = None
+            self._agenda_seen = agenda.Seen()
         return self._device_client
 
     def _resolve_rerank_client(self) -> RerankClient | None:
@@ -5391,10 +5393,10 @@ class ChatSession:
             tools = _without_tool(tools, "web_search")
         if not self._browser_url():
             tools = _without_tool(tools, "browser")
-        if any(t.get("function", {}).get("name") == "computer" for t in tools):
+        for name in {t.get("function", {}).get("name") for t in tools} & set(CAPABILITIES):
             devices = self._devices()
-            if devices is None or not devices.offers("computer"):
-                tools = _without_tool(tools, "computer")
+            if devices is None or not devices.offers(name):
+                tools = _without_tool(tools, name)
 
         # Gate MCP tools: only include when relevant MCP servers are
         # connected. Per-user variants (scope decision 0.2) keep the
@@ -8947,7 +8949,7 @@ class ChatSession:
                 it["func_args"] = {"path": it.get("path", "")}
             elif name == "web_fetch":
                 it["func_args"] = {"url": it.get("url", ""), "question": it.get("question", "")}
-            elif name in ("browser", "computer"):
+            elif name in ("browser", *CAPABILITIES):
                 it["func_args"] = it.get("judge_args", {})
             elif name == "web_search":
                 it["func_args"] = {"query": it.get("query", ""), "category": it.get("category", "")}
@@ -10272,6 +10274,8 @@ class ChatSession:
             "open_preview": self._prepare_open_preview,
             "browser": self._prepare_browser,
             "computer": self._prepare_computer,
+            "calendar": self._prepare_calendar,
+            "reminders": self._prepare_reminders,
             "tool_search": self._prepare_tool_search,
             "task_agent": self._prepare_task,
             "memory": self._prepare_memory,
@@ -11425,6 +11429,65 @@ class ChatSession:
                 every_time=True,
                 exact=True,
                 grant=step_hash(item["device_id"], action, params),
+            )
+        return item
+
+    def _prepare_calendar(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        return self._prepare_agenda("calendar", call_id, args)
+
+    def _prepare_reminders(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        return self._prepare_agenda("reminders", call_id, args)
+
+    def _prepare_agenda(self, tool: str, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a call on the owner's calendar or reminders.
+
+        Looking can be allowed once; a change needs the owner, every time.
+        """
+
+        def refuse(why: str) -> dict[str, Any]:
+            return {
+                "call_id": call_id,
+                "func_name": tool,
+                "header": f"\u2717 {tool}: {why[:80]}",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {why}",
+            }
+
+        devices = self._devices()
+        if devices is None:
+            return refuse(f"only the owner of this chat can use their {tool}")
+        try:
+            plan = agenda.plan(tool, args, self._agenda_seen)
+        except ValueError as e:
+            return refuse(str(e))
+        device = devices.find(tool, plan.device_id)
+        if device is None:
+            return refuse(f"no device with {tool} switched on is connected")
+        name = computer.line(device.get("name"))
+        lines = [f"on {name}", plan.title, *plan.lines]
+        item: dict[str, Any] = {
+            "call_id": call_id,
+            "func_name": tool,
+            "header": f"\u2699 {tool}: {computer.line(plan.title, 200)}",
+            "preview": "\n".join(f"    {row}" for row in lines),
+            "needs_approval": True,
+            "approval_label": tool,
+            "approver": self._user_id,
+            "execute": self._exec_agenda,
+            "plan": plan,
+            "params": plan.params,
+            "device_id": str(device.get("device_id")),
+            "device": name,
+            "judge_args": {"action": plan.action, "what": "\n".join(lines)[:2000]},
+        }
+        if plan.changes:
+            item.update(
+                approval_label=f"{tool}_change",
+                human_only=True,
+                every_time=True,
+                exact=True,
+                grant=step_hash(item["device_id"], plan.action, plan.params),
             )
         return item
 
@@ -19343,6 +19406,19 @@ class ChatSession:
                     {"type": "image_url", "image_url": {"url": image}},
                 ]
         self._report_tool_result(call_id, "computer", output)
+        return call_id, output
+
+    def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Run one call on the owner's calendar or reminders."""
+        self._check_cancelled()
+        call_id, plan = item["call_id"], item["plan"]
+        data = self._ask_device(item, plan.action, acting=plan.changes)
+        if isinstance(data, str):
+            return call_id, data
+        output = self._truncate_output(
+            agenda.answer(plan, data, item["device_id"], item["device"], self._agenda_seen)
+        )
+        self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output
 
     def _exec_web_search(self, item: dict[str, Any]) -> tuple[str, str]:

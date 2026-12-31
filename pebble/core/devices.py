@@ -27,7 +27,10 @@ PROTOCOL = 1
 CAPABILITIES = ("computer", "calendar", "reminders")
 
 # These change nothing.  Any other action needs a grant, also one added later.
-LOOK_ACTIONS = ("list_apps", "observe", "scroll", "end")
+LOOK_ACTIONS = (
+    *("list_apps", "observe", "scroll", "end"),
+    *("calendar_list", "calendar_events", "reminder_lists", "reminder_items"),
+)
 GRANT_SECONDS = 600
 
 _LIST_SECONDS = 15.0
@@ -155,11 +158,13 @@ class DeviceClient:
             self._listed_at = time.monotonic()
         return self._listed
 
-    def find(self, capability: str) -> dict[str, Any] | None:
-        """The device to use for *capability*, or None."""
+    def find(self, capability: str, device_id: str = "") -> dict[str, Any] | None:
+        """The device to use for *capability*, or None.  *device_id*: that one only."""
         for fresh in (False, True):
             for device in self.list(fresh=fresh):
-                if capability in (device.get("capabilities") or []):
+                if capability in (device.get("capabilities") or []) and (
+                    not device_id or device.get("device_id") == device_id
+                ):
                     return device
         return None
 

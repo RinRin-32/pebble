@@ -32,6 +32,9 @@ Use a page that needs JavaScript, clicking or a form → browser (if available):
 Use an app on the user's own Mac → computer (if available), one action at a time:
    computer(action='observe', app='com.apple.Calculator') → computer(action='click', ref='e12')
 
+See or change the user's own calendar or reminders → calendar, reminders (if available):
+   calendar(action='events', start='2027-01-31T00:00:00+09:00', end='2027-02-01T00:00:00+09:00')
+
 Show the user content visually (rendered page, PDF, image, data table) → open_preview:
    open_preview(target='https://example.com/pricing')
    open_preview(target='chart.png')

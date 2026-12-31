@@ -9,7 +9,9 @@ chats can use it. The device decides what is possible; see the safety rules of
 1. Install the app, enter your pebble address and log in.
 2. Switch computer use on in the app.
 3. Ask for something in a chat. The agent gets the [`computer`](tools.md#computer)
-   tool while the device is connected and switched on.
+   tool while the device is connected and switched on. A device that shares its
+   calendar or reminders brings the [`calendar`](tools.md#calendar) and
+   [`reminders`](tools.md#reminders) tools.
 
 **Settings → Devices** in the console lists your devices. *Disconnect* keeps a
 device out until you press *Allow again* or the console restarts.
