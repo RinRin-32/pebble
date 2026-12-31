@@ -450,8 +450,8 @@ Not for sub-agents.
 | `query`   | string | no       | For `events`: only those with this text. |
 
 Long notes are cut in lists, and `read` shows one event in full. The agent can only
-replace a location or notes it has read to the end, and the approval shows the old
-text too.
+replace a location or notes it has read to the end in the last five minutes, and
+the approval shows the old text too. The device refuses if it has changed since.
 
 Only events listed in the same chat can be changed. The approval shows title and
 time; if the event is a different one by then, nothing happens. Of a repeating

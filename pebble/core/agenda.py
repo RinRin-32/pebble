@@ -8,6 +8,7 @@ chat can be changed.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -24,6 +25,9 @@ _MAX_NOTES = 5_000
 _MAX_SEEN = 2_000
 _MAX_ALERT = 4 * 7 * 24 * 60
 _MAX_SHOWN = 500  # of one field, in a list of entries
+# How long text that was read may be replaced.  The device compares it as well,
+# but older apps ignore that, and somebody may write on the device meanwhile.
+READ_SECONDS = 300
 _LONG = ("location", "notes")
 
 LOOKS = {
@@ -51,6 +55,7 @@ class Plan:
     changes: bool = False
     device_id: str = ""  # where the entry lives; empty: any device that can
     entry: tuple[str, str] | None = None  # shown from memory, nothing is sent
+    until: float = float("inf")  # monotonic time after which it is not sent
 
 
 class Seen:
@@ -58,8 +63,10 @@ class Seen:
 
     def __init__(self) -> None:
         self._rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
-        # Entries whose location and notes the model has read to the end.
-        self._read: set[tuple[str, str]] = set()
+        # When the model got the whole location and notes of an entry.
+        self._read: dict[tuple[str, str], float] = {}
+        # call id -> the text that shows entries in full, and which these are
+        self._sent: dict[str, tuple[str, list[tuple[str, dict[str, Any]]]]] = {}
 
     def add(self, kind: str, device_id: str, row: Any) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
@@ -67,14 +74,25 @@ class Seen:
         if len(self._rows) >= _MAX_SEEN:
             self.forget(*next(iter(self._rows)))
         self._rows[(kind, row["id"])] = (device_id, row)
-        self._read.discard((kind, row["id"]))
+        self._read.pop((kind, row["id"]), None)
 
-    def mark_read(self, kind: str, row: dict[str, Any]) -> None:
-        if (kind, row.get("id")) in self._rows:
-            self._read.add((kind, row["id"]))
+    def sent(self, call_id: str, text: str, kind: str, rows: list[dict[str, Any]]) -> None:
+        """*text* is on its way to the model and shows *rows* in full."""
+        if len(self._sent) >= 50:
+            self._sent.pop(next(iter(self._sent)))
+        self._sent[call_id] = (text, [(kind, row) for row in rows])
 
-    def was_read(self, kind: str, row_id: str) -> bool:
-        return (kind, row_id) in self._read
+    def delivered(self, call_id: str, text: str) -> None:
+        """What the model really got: it may have been cut or redacted on the way."""
+        sent, rows = self._sent.pop(call_id, ("", []))
+        for kind, row in rows if sent == text else []:
+            known = self._rows.get((kind, str(row.get("id"))))
+            if known and known[1] is row:
+                self._read[(kind, row["id"])] = time.monotonic()
+
+    def read_until(self, kind: str, row_id: str) -> float:
+        """Until when the text of this entry may be replaced; monotonic time."""
+        return self._read.get((kind, row_id), float("-inf")) + READ_SECONDS
 
     def get(self, kind: str, row_id: str) -> tuple[str, dict[str, Any]]:
         try:
@@ -84,7 +102,7 @@ class Seen:
 
     def forget(self, kind: str, row_id: str) -> None:
         self._rows.pop((kind, row_id), None)
-        self._read.discard((kind, row_id))
+        self._read.pop((kind, row_id), None)
 
     def _place(self, kind: str, row_id: Any) -> dict[str, Any]:
         row = self._rows.get((kind, row_id)) if isinstance(row_id, str) else None
@@ -253,13 +271,14 @@ def _texts(args: dict[str, Any]) -> dict[str, str]:
 def _replace(key: str, value: str, event: dict[str, Any], seen: Seen) -> list[str]:
     """What the person reads when *value* takes the place of all that is there."""
     old = _words(event, key)
+    if time.monotonic() > seen.read_until("event", event["id"]):
+        raise ValueError(
+            f"this replaces all of the {key}, and you have not seen all of this event in the"
+            f" last {READ_SECONDS // 60} minutes. List the events again, use action=read if"
+            " its text is cut, then give the complete new text"
+        )
     if not old:
         return [f"{key}: {_visible(value)}"]
-    if not seen.was_read("event", event["id"]):
-        raise ValueError(
-            f"only part of this event was shown, and this replaces all of its {key}."
-            " Use action=read with its id first, then give the complete new text"
-        )
     if approval_text.too_long(old):
         raise ValueError(
             f"the current {key} is too long for the user to check. Ask them to change it themselves"
@@ -316,6 +335,10 @@ def _changeable(kind: str, row: dict[str, Any], place: str, seen: Seen) -> None:
     """Say no before the person is asked, where the device would say no after."""
     if not isinstance(row.get("title"), str):
         raise ValueError(f"the device sent no title for this {kind}, so it cannot be changed")
+    if row.get("others") is True:
+        raise ValueError(
+            f"there are other people in this {kind}. Tell the user to change it themselves"
+        )
     if seen.read_only(place, row.get(f"{place}_id")):
         raise ValueError(f"this {kind} is in a {place} that cannot be changed")
 
@@ -348,7 +371,7 @@ def _update_event(args: dict[str, Any], seen: Seen) -> Plan:
             "the alert of an existing event cannot be changed. Tell the user to do it themselves"
         )
     lines = _about(event, seen)
-    before = len(params)
+    before, until = len(params), float("inf")
     if (title := _text(args, "title")) is not None:
         if not title:
             raise ValueError("title cannot be empty")
@@ -374,9 +397,19 @@ def _update_event(args: dict[str, Any], seen: Seen) -> Plan:
     for key, text in _texts(args).items():
         params[key] = text
         lines += _replace(key, text, event, seen)
+        params["expect"][key] = _words(event, key)
+        until = seen.read_until("event", event["id"])
     if len(params) == before:
         raise ValueError("nothing to change was given")
-    return Plan("calendar_update", params, f'change event "{_name(event)}"', lines, True, device_id)
+    return Plan(
+        "calendar_update",
+        params,
+        f'change event "{_name(event)}"',
+        lines,
+        True,
+        device_id,
+        until=until,
+    )
 
 
 def _delete_event(args: dict[str, Any], seen: Seen) -> Plan:
@@ -476,18 +509,16 @@ def _place_row(row: dict[str, Any], _seen: Seen) -> str:
     return f"- {line(row.get('name'))}{fixed}; id {line(row.get('id'), 300)}"
 
 
-def read(made: Plan, seen: Seen, fit: Callable[[str], str]) -> str:
-    """One entry in full.  *fit* cuts what is too much for the model."""
+def read(made: Plan, seen: Seen, call_id: str) -> str:
+    """One entry in full."""
     assert made.entry is not None
     kind, entry_id = made.entry
     _, row = seen.get(kind, entry_id)
     texts = {key: _words(row, key) for key in _LONG}
     head = (_event_row if kind == "event" else _item_row)({**row, **dict.fromkeys(_LONG)}, seen)
     text = "\n".join([head, *(f"{k}: {_visible(v)}" for k, v in texts.items() if v)])
-    shown = fit(text)
-    if shown == text:
-        seen.mark_read(kind, row)
-    return shown
+    seen.sent(call_id, text, kind, [row])
+    return text
 
 
 def answer(
@@ -496,7 +527,7 @@ def answer(
     device_id: str,
     device: str,
     seen: Seen,
-    fit: Callable[[str], str] = str,
+    call_id: str = "",
 ) -> str:
     """Remember what the device sent, and write it out for the model."""
     on = f"on {line(device)}"
@@ -524,8 +555,5 @@ def answer(
         if data.get("more") is True:
             text += "\n(there are more; ask for a shorter time or one list)"
         text = f"{key.capitalize()} {on}:\n{text or '(none)'}"
-    shown = fit(text)
-    if shown == text:
-        for entry in filter(_is_short, rows):
-            seen.mark_read(kind, entry)
-    return shown
+    seen.sent(call_id, text, kind, list(filter(_is_short, rows)))
+    return text
