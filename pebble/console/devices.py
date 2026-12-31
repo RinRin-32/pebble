@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
+from pebble.core import computer
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -45,6 +46,9 @@ log = get_logger(__name__)
 
 MAX_DEVICES = 5  # per user
 MAX_WAITING = 8  # requests queued for one device
+MAX_VIEWS = 50
+# Actions that are answered with a window.
+_WINDOWS = ("observe", "open", *computer.STEP_ACTIONS)
 # Looks that show what is the owner's own.  Written to the audit log.
 _READS = ("observe", "calendar_list", "calendar_events", "reminder_lists", "reminder_items")
 MAX_FRAME = 8 * 1024 * 1024  # a screenshot with its elements
@@ -77,6 +81,10 @@ class Device:
         self.platform = _clean(hello.get("platform"), 20)
         self.last_active = time.time()
         self.enabled = False
+        self.approves = False
+        self.permissions: dict[str, bool] = {}
+        # chat -> the window as last sent to it, for steps that name their target
+        self._views: dict[str, dict[str, Any]] = {}
         self.capabilities: list[str] = []
         self.status(hello)
         # Requests run one at a time, in order.
@@ -88,6 +96,13 @@ class Device:
     def status(self, message: dict[str, Any]) -> None:
         offered = message.get("capabilities")
         self.enabled = message.get("enabled") is True
+        self.approves = message.get("approves") is True
+        given = message.get("permissions")
+        self.permissions = {
+            _clean(k, 30): v
+            for k, v in list(given.items() if isinstance(given, dict) else [])[:10]
+            if isinstance(v, bool)
+        }
         self.capabilities = [
             c for c in CAPABILITIES if isinstance(offered, list) and c in offered and self.enabled
         ]
@@ -99,6 +114,8 @@ class Device:
             "platform": self.platform,
             "enabled": self.enabled,
             "capabilities": self.capabilities,
+            "approves": self.approves,
+            "permissions": self.permissions,
             "last_active": self.last_active,
             "connected": True,
         }
@@ -207,6 +224,17 @@ class Device:
         raise DeviceError(
             _clean(error.get("code"), 30) or "failed", _clean(error.get("message"), 300)
         )
+
+    def view(self, ws_id: str) -> dict[str, Any] | None:
+        return self._views.get(ws_id)
+
+    def keep_view(self, ws_id: str, data: dict[str, Any] | None) -> None:
+        """Remember a window for the next step, or forget the one before."""
+        self._views.pop(ws_id, None)
+        if data and data.get("capture_id"):
+            if len(self._views) >= MAX_VIEWS:
+                self._views.pop(next(iter(self._views)))
+            self._views[ws_id] = {k: v for k, v in data.items() if k != "screenshot"}
 
     async def cancel(self, request_id: str) -> None:
         with contextlib.suppress(TimeoutError, RuntimeError, WebSocketDisconnect):
@@ -488,6 +516,18 @@ async def for_node(request: Request) -> Response:
         return _refused(DeviceError("disconnected", "the device is not connected", undone=True))
     if not target.enabled:
         return _refused(DeviceError("off", ""))
+    send = params
+    if "step" in params:
+        # One of several approved together.  Its target is found here, in what the
+        # device itself sent last, so an approval cannot be used for anything else.
+        try:
+            if action not in computer.STEP_ACTIONS or not isinstance(params["step"], dict):
+                raise ValueError("this is not a step")
+            if not target.approves:
+                raise ValueError("this Mac does not judge steps itself")
+            send = computer.resolve(action, params["step"], target.view(ws_id))
+        except ValueError as e:
+            return _refused(DeviceError("stale", str(e), undone=True))
     title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
     if action not in LOOK_ACTIONS and not await asyncio.to_thread(
         _take_grant, request.app.state.auth_storage, owner, ws_id, call_id, target, action, params
@@ -506,17 +546,30 @@ async def for_node(request: Request) -> Response:
             {"device": target.name, "device_id": target.id, "action": action}
             | ({"app": _clean(params.get("app"))} if action == "observe" else {}),
         )
+    if action in _WINDOWS:
+        target.keep_view(ws_id, None)  # good for one action, whatever comes of it
     try:
         data = await target.request(
             request_id,
             {"id": ws_id, "title": title},
             action,
-            params,
+            send,
             arrived + timeout_ms / 1000,
         )
     except DeviceError as e:
         return _refused(e)
+    if action in _WINDOWS:
+        target.keep_view(ws_id, data)
     return JSONResponse({"ok": True, "data": data})
+
+
+def _what(params: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]:
+    """For the audit log: which app, and which step of how many.  Never any text."""
+    step = params.get("step")
+    step = step if isinstance(step, dict) else {}
+    app = _clean(step.get("app") or params.get("app") or (view or {}).get("app"))
+    counts = {k: step[n] for k, n in (("step", "n"), ("steps", "of")) if type(step.get(n)) is int}
+    return ({"app": app} if app else {}) | counts
 
 
 def _take_grant(
@@ -539,7 +592,8 @@ def _take_grant(
         "device.act" if granted else "device.refused",
         "workstream",
         ws_id,
-        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id},
+        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id}
+        | _what(params, device.view(ws_id)),
     )
     return granted
 

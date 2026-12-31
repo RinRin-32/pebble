@@ -29,8 +29,8 @@ Retrieve a URL → web_fetch:
 Use a page that needs JavaScript, clicking or a form → browser (if available):
    browser(action='open', url='https://example.com') → browser(action='click', ref='e12')
 
-Use an app on the user's own Mac → computer (if available), one action at a time:
-   computer(action='observe', app='com.apple.Calculator') → computer(action='click', ref='e12')
+Use an app on the user's own Mac → computer (if available). Several clicks you know in advance → one action="steps":
+   computer(action='observe', app='com.apple.Calculator') → computer(action='steps', steps=[{action:'click', ref:'e12'}, {action:'type', ref:'e7', text:'hello'}])
 
 See or change the user's own calendar or reminders → calendar, reminders (if available):
    calendar(action='events', start='2027-01-31T00:00:00+09:00', end='2027-02-01T00:00:00+09:00')
