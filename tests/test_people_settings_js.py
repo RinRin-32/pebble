@@ -454,6 +454,7 @@ def test_a_new_token_is_shown_once() -> None:
     again = "TS_SETTINGS.find('tokens-ben').render(root); await wait();"
     out = _run("tokens-ben", _MAKE + see + again + see + done + see, tokens=_ONCE)
     assert out["said"] == [True, True, True, True, False, False]
+    assert "Make a token" in _run("tokens-ben", _MAKE, tokens=_ONCE)["text"]  # not the form
     assert "No tokens yet" in out["text"] and "ts_once" not in out["text"]
 
 
