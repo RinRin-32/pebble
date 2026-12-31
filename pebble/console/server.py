@@ -40,7 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 
 from pebble.api.console_spec import build_console_spec
 from pebble.api.docs import make_docs_handler, make_openapi_handler
-from pebble.console import voice_settings
+from pebble.console import devices, voice_settings
 from pebble.console.collector import ClusterCollector
 from pebble.console.coordinator_alias import resolve_coordinator_alias
 from pebble.console.coordinator_client import load_task_envelope
@@ -1862,6 +1862,7 @@ async def auth_logout(request: Request) -> Response:
     """POST /v1/api/auth/logout — clear auth cookie."""
     from pebble.core.auth import handle_auth_logout
 
+    await devices.logged_out(request)
     return await handle_auth_logout(request, cookie_name=AUTH_COOKIE_CONSOLE)
 
 
@@ -3241,7 +3242,21 @@ _PROXY_PASS_HEADERS = (
 
 
 async def proxy_voice(websocket: WebSocket) -> None:
-    """Relay a voice-mode WebSocket to the node that owns the session.
+    """Relay a voice-mode WebSocket to the node that owns the session."""
+    from pebble.core.voice import MAX_UTTERANCE_BYTES
+
+    await _proxy_websocket(websocket, "voice", MAX_UTTERANCE_BYTES)
+
+
+async def proxy_browser_view(websocket: WebSocket) -> None:
+    """Relay the live view of a session's browser from the node that owns it."""
+    from pebble.core.browser_view import MAX_FRAME_BYTES
+
+    await _proxy_websocket(websocket, "browser", MAX_FRAME_BYTES)
+
+
+async def _proxy_websocket(websocket: WebSocket, name: str, max_size: int) -> None:
+    """Relay the session socket *name* to the node that owns the session.
 
     The browser's login is checked here and re-minted for the node, which
     applies the per-session access rules.
@@ -3251,7 +3266,6 @@ async def proxy_voice(websocket: WebSocket) -> None:
     from websockets.exceptions import ConnectionClosed, WebSocketException
 
     from pebble.core.auth import authenticate_websocket
-    from pebble.core.voice import MAX_UTTERANCE_BYTES
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE
@@ -3263,7 +3277,7 @@ async def proxy_voice(websocket: WebSocket) -> None:
         await websocket.close(1008)
         return
     ws_id = urllib.parse.quote(websocket.path_params["ws_id"], safe="")
-    target = "ws" + server_url.removeprefix("http") + f"/v1/api/workstreams/{ws_id}/voice"
+    target = "ws" + server_url.removeprefix("http") + f"/v1/api/workstreams/{ws_id}/{name}"
     tls: dict[str, Any] = {}
     tls_mgr = getattr(websocket.app.state, "tls_manager", None)
     if server_url.startswith("https") and tls_mgr is not None and tls_mgr.ca_initialized:
@@ -3273,13 +3287,13 @@ async def proxy_voice(websocket: WebSocket) -> None:
         upstream = await connect(
             target,
             additional_headers=_proxy_auth_headers(websocket),  # type: ignore[arg-type]
-            max_size=MAX_UTTERANCE_BYTES,
+            max_size=max_size,
             open_timeout=10,
             proxy=None,
             **tls,
         )
     except (OSError, TimeoutError, WebSocketException):
-        log.warning("console.voice_proxy_failed", exc_info=True)
+        log.warning("console.%s_proxy_failed", name, exc_info=True)
         await websocket.close(1011)
         return
 
@@ -3308,7 +3322,7 @@ async def proxy_voice(websocket: WebSocket) -> None:
             if isinstance(outcome, Exception) and not isinstance(
                 outcome, (ConnectionClosed, WebSocketDisconnect, RuntimeError)
             ):
-                log.warning("console.voice_proxy_error: %s", outcome)
+                log.warning("console.%s_proxy_error: %s", name, outcome)
     finally:
         await upstream.close()
         with contextlib.suppress(RuntimeError):
@@ -15284,6 +15298,15 @@ def create_app(
                         mcp_oauth_clear_pending,
                         methods=["DELETE"],
                     ),
+                    Route("/api/devices", devices.list_mine),
+                    WebSocketRoute("/api/devices/connect", devices.connect),
+                    Route(
+                        "/api/devices/{device_id}/disconnect",
+                        devices.disconnect,
+                        methods=["POST"],
+                    ),
+                    Route("/api/devices/{device_id}/allow", devices.allow, methods=["POST"]),
+                    Route("/api/_internal/devices", devices.for_node, methods=["POST"]),
                     Route("/api/admin/users", admin_list_users),
                     Route("/api/admin/users", admin_create_user, methods=["POST"]),
                     Route("/api/admin/users/{user_id}", admin_delete_user, methods=["DELETE"]),
@@ -15809,6 +15832,9 @@ def create_app(
             Route("/node/{node_id}/static/{path:path}", proxy_static),
             Route("/node/{node_id}/shared/{path:path}", proxy_shared_static),
             WebSocketRoute("/node/{node_id}/v1/api/workstreams/{ws_id}/voice", proxy_voice),
+            WebSocketRoute(
+                "/node/{node_id}/v1/api/workstreams/{ws_id}/browser", proxy_browser_view
+            ),
             Route(
                 "/node/{node_id}/v1/api/{path:path}",
                 proxy_api,

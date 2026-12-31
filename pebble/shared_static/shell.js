@@ -36,7 +36,8 @@ import { createInteractivePane, getVoiceRoles } from "./interactive.js";
 import { mountHistory } from "./history.js";
 import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
-import { RightPanel, attachRailResize } from "./frame.js";
+import { BrowserPanel } from "./browser_view.js";
+import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -1197,6 +1198,12 @@ async function mountShell() {
     }
   };
 
+  // The live view of a chat's browser, as a tab of the side panel.
+  const browserPanel = new BrowserPanel(rightPanel, {
+    isWide: () => window.innerWidth >= FULLSCREEN_BELOW,
+    nameOf: wsTitle,
+  });
+
   // Tier-1 lifecycle → pane signal.  The console's ws_closed handler calls
   // this so an open pane on a CLOSED session closes outright — tab gone, a
   // split cell collapses onto its sibling.  This is the coordinator-closes-
@@ -1241,6 +1248,8 @@ async function mountShell() {
     setRowBadge,
     inEditable,
     openPreview,
+    openBrowser: (ctx, auto) => browserPanel.open(ctx, auto),
+    followBrowser: (ctx) => browserPanel.follow(ctx),
   };
 
   // Login fan-out: app.js owns the single window.onLoginSuccess (the Tier-1

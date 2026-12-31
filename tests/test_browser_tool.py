@@ -42,7 +42,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
         }
 
     monkeypatch.setattr(browser.BrowserClient, "call", call)
-    monkeypatch.setattr(session_mod, "get_browser_url", lambda: "http://gw:8000")
+    monkeypatch.setattr(browser, "get_browser_url", lambda: "http://gw:8000")
     monkeypatch.setattr(session_mod, "_screen_tool_url", lambda url, allow: (None, False))
     return seen
 
@@ -109,9 +109,9 @@ def test_tool_is_offered_only_with_a_browser(monkeypatch: pytest.MonkeyPatch) ->
     def names() -> set[str]:
         return {t["function"]["name"] for t in make_session()._get_active_tools()}
 
-    monkeypatch.setattr(session_mod, "get_browser_url", lambda: "")
+    monkeypatch.setattr(browser, "get_browser_url", lambda: "")
     assert "browser" not in names()
-    monkeypatch.setattr(session_mod, "get_browser_url", lambda: "http://gw:8000")
+    monkeypatch.setattr(browser, "get_browser_url", lambda: "http://gw:8000")
     assert "browser" in names()
 
 

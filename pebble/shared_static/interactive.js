@@ -59,6 +59,7 @@ import { spanFromEvent } from "./timeline_model.js";
 import { streamingRender, streamingRenderFinalize } from "./renderer.js";
 import { setMarkdown, operatorSourceLabel } from "./utils.js";
 import { openVoiceMode } from "./voice.js";
+import { buildBrowserCard } from "./browser_view.js";
 import {
   OVERFLOW_TRIP_COUNT,
   OVERFLOW_TRIP_WINDOW_MS,
@@ -192,6 +193,8 @@ const INTERACTIVE_DEFAULT_HOST = {
   // the preview pane beside this one; a bare pane keeps the transcript chip
   // as the only affordance.
   onPreview() {},
+  // Open the live view of this chat's browser (the shell's side panel).
+  onBrowser() {},
 };
 
 // The SSE overflow-recovery limiter (storm-guard threshold, cooldown-ladder
@@ -717,11 +720,13 @@ class Pane {
       calls.appendChild(buildToolDiv(item, indexLabel(idx, items.length)));
     });
     const names = alwaysApproveNames(items);
+    const approveBlocked = approveBlockedFor(items);
     const decide = (approved, always) => () =>
       this.resolveApproval(approved, always, "", false, id);
     card.append(
       calls,
       buildConvActions({
+        approveBlocked,
         alwaysLabel: names.length ? "Always approve " + names.join(", ") : "",
         onApprove: decide(true, false),
         onDeny: decide(false, false),
@@ -3412,6 +3417,11 @@ class Pane {
       );
     }
     this._proc.finishHistory();
+    const browsed = this.messagesEl.querySelectorAll(
+      '.conv-row[data-func-name="browser"]',
+    );
+    if (browsed.length)
+      this._browserUsed(browsed[browsed.length - 1].dataset.callId, false);
     this._loadSpans();
     this._attachRetryToLastAssistant();
     this.scrollToBottom();
@@ -3696,6 +3706,7 @@ class Pane {
           ? "Always approve " + alwaysNames.join(", ")
           : "",
         glowRec,
+        approveBlocked: approveBlockedFor(items),
         withFeedback: true,
         onApprove: () =>
           this.resolveApproval(
@@ -3732,6 +3743,7 @@ class Pane {
     // pruned if we registered before appending.
     if (!announced) this._proc.placeTool(block, items);
     else this._proc.noteItems(items);
+    this._browserStarted(items);
     if (!autoApproved) {
       this._registerApprovalCycle(cycleId, [block], items);
       const fb = block.querySelector(".conv-feedback");
@@ -3757,15 +3769,21 @@ class Pane {
     if (!id) return;
     const entry = this.approvalCycles.get(id);
     if (!entry) return; // already resolved (peer tab / server race) — idempotent
+    // Keys and the voice card end up here too, not only the disabled button.
+    if (approved && !skipPost && approveBlockedFor(entry.items)) return;
     this.approvalCycles.delete(id);
 
     // Capture pin before the status badge reflows the block — see
     // announceToolBlock.
     const stick = this.isNearBottom();
 
+    const removed = [];
     entry.blockEls.forEach((el) => {
       const actions = el.querySelector(".conv-actions");
-      if (actions) actions.remove();
+      if (actions) {
+        actions.remove();
+        removed.push([el, actions]);
+      }
     });
     const statusHost = entry.blockEls[0];
     if (statusHost) {
@@ -3775,6 +3793,7 @@ class Pane {
       statusHost.classList.add(
         approved ? "conv-batch--approved" : "conv-batch--denied",
       );
+      if (approved) this._browserStarted(entry.items);
     }
 
     this._syncApprovalState();
@@ -3801,7 +3820,23 @@ class Pane {
             call_id: entry.callIds[0] || null,
           }),
         },
-      ).catch((err) => {
+      ).then((res) => {
+        if (res.status !== 403) return;
+        // Not decided after all: ask again.
+        if (statusHost) {
+          const status = statusHost.querySelector(".conv-status");
+          if (status) status.remove();
+          statusHost.classList.remove(
+            "conv-batch--approved",
+            "conv-batch--denied",
+          );
+        }
+        removed.forEach(([el, actions]) => el.appendChild(actions));
+        this.approvalCycles.set(id, entry);
+        this._syncApprovalState();
+        this._proc.refresh();
+        this.addErrorMessage("You cannot approve this.");
+      }).catch((err) => {
         this.addErrorMessage("Connection error: " + err.message);
       });
     }
@@ -3864,6 +3899,7 @@ class Pane {
         const actions = buildConvActions({
           kbd: { approve: "y", deny: "n" },
           glowRec: verdict && verdict.recommendation,
+          approveBlocked: approveBlockedFor(items),
           withFeedback: true,
           onApprove: () =>
             this.resolveApproval(
@@ -4026,7 +4062,33 @@ class Pane {
     return card.wrap;
   }
 
+  _browserStarted(items) {
+    for (const it of items || [])
+      if (it && it.func_name === "browser" && !it.error)
+        this._browserUsed(it.call_id, true);
+  }
+
+  // The agent is using the browser: keep its card under the latest step and
+  // open the live view, unless this is only history.
+  _browserUsed(callId, live) {
+    const row = this._toolRow(callId);
+    if (!row) return;
+    if (!this._browserCard)
+      this._browserCard = buildBrowserCard(
+        { base: this._base, wsId: this.wsId },
+        () => this._host.onBrowser(false),
+      );
+    const stick = this.isNearBottom();
+    // In the group but outside its body, which folds away when the turn ends.
+    const group = row.closest(".pb-pgroup") || row.closest(".conv-batch");
+    if (group && this._browserCard.parentNode !== group)
+      group.append(this._browserCard);
+    this.scrollToBottom(stick);
+    if (live && this._host.isFocused(this)) this._host.onBrowser(true);
+  }
+
   appendToolOutput(callId, name, output, isError, preview) {
+    if (name === "browser" && !isError) this._browserUsed(callId, true);
     // Capture pin before the streamEl removal + result insertion change
     // scrollHeight — see announceToolBlock.  The result block is the other
     // tall one-shot append in the tool flow (up to 10 lines before collapse).
@@ -4819,7 +4881,24 @@ function _convApprovalHead(kickerText, items) {
   return head;
 }
 
-// The tools "Approve all" would stop asking about.
+// Why this viewer cannot approve, or "".  Some steps reach into one person's own
+// computer: anybody in the chat may deny them, only that person may approve.
+// The server checks it as well.
+function approveBlockedFor(items) {
+  let me = null;
+  try {
+    me = sessionStorage.getItem("ts.user_id");
+  } catch (_e) {
+    return "";
+  }
+  const blocked = (items || []).some(
+    (it) => it.needs_approval && it.approver && me && it.approver !== me,
+  );
+  return blocked ? "Only the owner of this chat can approve this" : "";
+}
+
+// The tools "Approve all" would stop asking about.  A click on the owner's own
+// computer is asked about every time.
 function alwaysApproveNames(items) {
   return items
     .filter(
@@ -4827,6 +4906,7 @@ function alwaysApproveNames(items) {
         it.needs_approval &&
         it.func_name &&
         it.func_name !== "__budget_override__" &&
+        !it.every_time &&
         !it.error,
     )
     .map((it) => it.approval_label || it.func_name);
@@ -5252,6 +5332,15 @@ function createInteractivePane(root, wsId, opts) {
         window.TS_APP.onConsentDetected(server);
       }
     },
+    // The live view of this chat's browser; `auto` when the agent just used it.
+    onBrowser(auto) {
+      if (
+        window.TS_SHELL &&
+        typeof window.TS_SHELL.openBrowser === "function"
+      ) {
+        window.TS_SHELL.openBrowser({ base: base, wsId: wsId }, auto);
+      }
+    },
     // Preview descriptors open the shell's preview pane beside this one.
     // Bridged through the TS_SHELL seam (mountShell defines it) with THIS
     // pane's transport context attached, so the preview pane fetches blob
@@ -5286,6 +5375,8 @@ function createInteractivePane(root, wsId, opts) {
     // every tab switch.
     connect() {
       active = true;
+      if (window.TS_SHELL && window.TS_SHELL.followBrowser)
+        window.TS_SHELL.followBrowser({ base: base, wsId: wsId });
       if (!connected) {
         connected = true;
         pane.showEmptyState();
@@ -5321,6 +5412,7 @@ function createInteractivePane(root, wsId, opts) {
       pane.disconnectSSE();
       if (pane._voiceMode) pane._voiceMode.close();
       pane._stopFullAccessPoll();
+      if (pane._browserCard) pane._browserCard.release();
       // The document-level visibilitychange listener holds a strong ref
       // to the pane — leaving it registered would both leak the pane and
       // let a show edge reopen a stream for a destroyed controller.
