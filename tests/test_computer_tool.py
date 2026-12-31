@@ -242,13 +242,25 @@ def test_nothing_set_up_before_answers_for_a_click(shortcut: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("user", "approved", "status"), [("bob", True, 403), ("bob", False, 200), ("ann", True, 200)]
+    ("user", "approved", "status", "item"),
+    [
+        ("bob", True, 403, {}),
+        ("bob", False, 200, {}),
+        ("ann", True, 200, {}),
+        # Looking again asks nobody, so it must not hold up its neighbour.
+        ("bob", True, 200, {"needs_approval": False, "every_time": False}),
+    ],
 )
-def test_only_the_owner_can_say_yes(user: str, approved: bool, status: int) -> None:
+def test_only_the_owner_can_say_yes(
+    user: str, approved: bool, status: int, item: dict[str, Any]
+) -> None:
     ui = NullUI()
     ui.ws_id = "ws-1"
     result: list[Any] = []
-    gate = threading.Thread(target=lambda: result.append(ui.approve_tools([_act_item()])))
+    items = [{**_act_item(), **item}]
+    if item:
+        items.append({"call_id": "c2", "func_name": "bash", "needs_approval": True})
+    gate = threading.Thread(target=lambda: result.append(ui.approve_tools(items)))
     gate.start()
     while ui.find_approval_cycle() is None:
         pass
@@ -275,7 +287,7 @@ def test_only_the_owner_can_say_yes(user: str, approved: bool, status: int) -> N
     try:
         response = asyncio.run(make_approve_handler(cfg)(request))
         assert response.status_code == status
-        assert ui.auto_approve_tools == set()
+        assert ui.auto_approve_tools == ({"bash"} if item else set())
     finally:
         ui.resolve_all_approvals(False)
         gate.join(5)

@@ -864,7 +864,9 @@ def make_approve_handler(
         # Some calls reach into one person's own devices: anybody in the chat
         # may say no, only that person may say yes.
         approvers = {
-            it["approver"] for it in (target_card or {}).get("items") or [] if it.get("approver")
+            it["approver"]
+            for it in (target_card or {}).get("items") or []
+            if it.get("approver") and it.get("needs_approval")
         }
         if approved and approvers - {auth_user_id(request)}:
             return JSONResponse(
