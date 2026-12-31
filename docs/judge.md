@@ -118,6 +118,13 @@ last) and returns the first matching rule. Each rule has:
   argument text (command string for bash, path for file tools, JSON for others)
 - **Risk level, confidence, and recommendation**: Pre-assigned per rule
 
+The argument patterns of **your own rules** are searched as you write them, and
+no other chat of the node gets a turn during the search. A pattern with several
+`.*` or nested repeats can take seconds on a long command. The check when you
+save a rule finds only the worst ones, so keep patterns short and use at most
+one `.*`. The built-in patterns do not have this problem. If you change one, it
+is your own pattern.
+
 ### Rule tiers (36 rules)
 
 | Tier     | Confidence | Recommendation | Examples |
