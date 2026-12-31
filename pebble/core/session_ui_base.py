@@ -3422,6 +3422,10 @@ class SessionUIBase:
             )
         self._enqueue(event)
 
+    def on_computer_view(self) -> None:
+        """There is a new picture of the owner's Mac.  Only the owner may fetch it."""
+        self._enqueue({"type": "computer_view"})
+
     def note_tool_timing(self, call_id: str, timing: dict[str, int]) -> None:
         """Stash execution timing for *call_id*'s upcoming ``tool_result``.
 

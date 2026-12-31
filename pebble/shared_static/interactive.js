@@ -60,7 +60,8 @@ import { spanFromEvent } from "./timeline_model.js";
 import { streamingRender, streamingRenderFinalize } from "./renderer.js";
 import { setMarkdown, operatorSourceLabel } from "./utils.js";
 import { openVoiceMode } from "./voice.js";
-import { buildBrowserCard } from "./browser_view.js";
+import { buildBrowserCard, holdsBrowser } from "./browser_view.js";
+import { LiveWindow } from "./live_view.js";
 import {
   OVERFLOW_TRIP_COUNT,
   OVERFLOW_TRIP_WINDOW_MS,
@@ -72,6 +73,13 @@ import {
 } from "./sse_overflow.js";
 
 let _paneCounter = 0;
+
+// How long a new approval card takes no key: nobody reads faster.
+const UNREAD_MS = 500;
+
+const isField = (el) =>
+  !!el &&
+  (/^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName) || el.isContentEditable);
 
 // Voice-role availability comes from /v1/api/models (stt_default_alias /
 // tts_default_alias — present only when an audio-capable model role is
@@ -194,8 +202,10 @@ const INTERACTIVE_DEFAULT_HOST = {
   // the preview pane beside this one; a bare pane keeps the transcript chip
   // as the only affordance.
   onPreview() {},
-  // Open the live view of this chat's browser (the shell's side panel).
-  onBrowser() {},
+  // Show what the agent sees in the shell's side panel, if there is one.
+  onSide() {
+    return "";
+  },
 };
 
 // The SSE overflow-recovery limiter (storm-guard threshold, cooldown-ladder
@@ -693,9 +703,14 @@ class Pane {
     const active = first.done ? null : first.value;
     this.pendingApproval = this.approvalCycles.size > 0;
     this.approvalBlockEl = active ? active.blockEls[0] : null;
-    this.inputEl.disabled = this.pendingApproval;
+    // Disabling it would take the focus from somebody in the middle of a
+    // message.  Sending stays off either way.
+    this.inputEl.disabled =
+      this.pendingApproval &&
+      !(document.activeElement === this.inputEl && this.inputEl.value);
     this._reconcileSendDisabled();
     this._syncVoiceApproval();
+    this._live.approvals();
   }
 
   // Voice mode covers the chat, so it shows the oldest open approval itself.
@@ -744,8 +759,19 @@ class Pane {
 
   _registerApprovalCycle(cycleId, blockEls, items) {
     const callIds = (items || []).map((it) => it && it.call_id).filter(Boolean);
-    this.approvalCycles.set(cycleId, { blockEls, callIds, items });
+    const shownAt = performance.now();
+    this.approvalCycles.set(cycleId, { blockEls, callIds, items, shownAt });
     this._syncApprovalState();
+  }
+
+  // Whether the page may move the focus by itself.  Never away from where
+  // somebody types: the rest of it, perhaps a password, would land elsewhere.
+  _mayMoveFocus() {
+    const at = document.activeElement;
+    if (holdsBrowser() || (at && at.closest && at.closest(".browser-view, .live-window")))
+      return false;
+    if (at && at === this.inputEl) return !at.value;
+    return !isField(at);
   }
 
   // Cycle id for pre-multi-cycle servers that omit it: synthesize a stable
@@ -1079,11 +1105,17 @@ class Pane {
     // pending approval.  Pane-owned (on this.el) so it works for every embedded
     // L-shell pane without a global handler — the old standalone wired this via
     // the app.js global keydown + getFocusedPane, which the fork collapse retired.
-    // The composer is disabled while pending, so the only typing surface is the
-    // feedback field: there Enter approves (with feedback) / Esc denies and other
-    // keys type; elsewhere y|Enter approve, n|Esc deny, a = approve-all.
+    // In the feedback field Enter approves (with feedback) / Esc denies and other
+    // keys type; elsewhere y|Enter approve, n|Esc deny, a = approve-all.  Typing
+    // in another field is no answer, and a button has its own Enter.
     this.el.addEventListener("keydown", (e) => {
       if (!this.pendingApproval || !this.approvalBlockEl) return;
+      // What is typed into the live view is never an answer.
+      if (this._live.root.contains(e.target)) return;
+      if (e.isComposing) return;
+      if (isField(e.target) && !e.target.classList.contains("conv-feedback"))
+        return;
+      if (e.key === "Enter" && e.target.closest("button, a")) return;
       // Keyboard acts on the OLDEST live cycle (the one approvalBlockEl
       // tracks); sibling cards from parallel task agents resolve by
       // their own buttons or become oldest in turn.  When the feedback
@@ -1105,6 +1137,13 @@ class Pane {
       const fb = targetBlock
         ? targetBlock.querySelector(".conv-feedback")
         : null;
+      // Nobody has read a card that just came: the key was meant for something
+      // else, or is still held down from it.
+      const { shownAt } = this.approvalCycles.get(targetId);
+      if (e.repeat || performance.now() - shownAt < UNREAD_MS) {
+        if (e.key === "Enter" || e.key === "Escape") e.preventDefault();
+        return;
+      }
       if (ae && fb && ae === fb) {
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
@@ -1314,6 +1353,18 @@ class Pane {
     this.inputEl = this.composer.inputEl;
     this.sendBtn = this.composer.sendBtn;
     this.stopBtn = this.composer.stopBtn;
+    this._live = new LiveWindow({
+      ctx: { base: this._base, wsId: this.wsId },
+      el: this.el,
+      area: this.messagesEl,
+      before: this.statusBarEl,
+      stopBtn: this.stopBtn,
+      stop: () => this.cancelGeneration(),
+      cards: () =>
+        [...this.approvalCycles.values()].flatMap((entry) => entry.blockEls),
+      hasSide: () => !!(window.TS_SHELL && window.TS_SHELL.hasSide?.()),
+      side: (auto, turn) => this._host.onSide(this, auto, turn),
+    });
     // Lazy wsId read \u2014 a tab swap (Pane re-bound to a new workstream)
     // changes the closure target without re-instantiating the controllers.
     this.attachments = createAttachmentController({
@@ -1961,7 +2012,11 @@ class Pane {
             this._refetchHistory(this.wsId, rsToken);
           }
           // Only steal focus if this is the active pane and no approval pending.
-          if (this._host.isFocused(this) && !this.pendingApproval) {
+          if (
+            this._host.isFocused(this) &&
+            !this.pendingApproval &&
+            this._mayMoveFocus()
+          ) {
             this.inputEl.focus();
           }
         } else if (
@@ -2049,8 +2104,13 @@ class Pane {
         this._proc.noteResult(evt.call_id || "", evt);
         break;
 
+      case "computer_view":
+        this._live.computerMoved();
+        break;
+
       case "turn_start":
         this._proc.onTurnStart(evt.turn_id, evt._ts);
+        this._live.turnStarted(evt.turn_id);
         break;
 
       case "turn_end":
@@ -2656,7 +2716,7 @@ class Pane {
           this.inputEl.dispatchEvent(new Event("input", { bubbles: true }));
         }
         if (got) {
-          if (this.inputEl) this.inputEl.focus();
+          if (this.inputEl && this._mayMoveFocus()) this.inputEl.focus();
           voiceAnnounce("Transcript added to message.");
         } else {
           showToast("No speech detected", "error");
@@ -3265,7 +3325,8 @@ class Pane {
       this._host.isFocused(this) &&
       !this.pendingApproval &&
       this.inputEl &&
-      !this.busy
+      !this.busy &&
+      this._mayMoveFocus()
     ) {
       try {
         this.inputEl.focus({ preventScroll: true });
@@ -3587,7 +3648,7 @@ class Pane {
       // cycle's field must not steal focus mid-word.
       if (this._oldestCycleId() === cycleId) {
         requestAnimationFrame(() => {
-          if (fb) fb.focus();
+          if (fb && this._mayMoveFocus()) fb.focus();
         });
       }
     }
@@ -3633,7 +3694,7 @@ class Pane {
 
     this._syncApprovalState();
     this._proc.refresh();
-    if (!this.pendingApproval) this.inputEl.focus();
+    if (!this.pendingApproval && this._mayMoveFocus()) this.inputEl.focus();
 
     // POST to server (skip when server already resolved, e.g. timeout).
     // cycle_id pins the decision to THIS round server-side; call_id
@@ -3909,17 +3970,18 @@ class Pane {
     const row = this._toolRow(callId);
     if (!row) return;
     if (!this._browserCard)
-      this._browserCard = buildBrowserCard(
-        { base: this._base, wsId: this.wsId },
-        () => this._host.onBrowser(false),
-      );
+      this._browserCard = buildBrowserCard(() => {
+        this._live.used("browser");
+        this._live.open(false);
+      });
     const stick = this.isNearBottom();
     // In the group but outside its body, which folds away when the turn ends.
     const group = row.closest(".pb-pgroup") || row.closest(".conv-batch");
     if (group && this._browserCard.parentNode !== group)
       group.append(this._browserCard);
     this.scrollToBottom(stick);
-    if (live && this._host.isFocused(this)) this._host.onBrowser(true);
+    if (live) this._live.use("browser");
+    else this._live.used("browser");
   }
 
   appendToolOutput(callId, name, output, isError, preview) {
@@ -5167,14 +5229,13 @@ function createInteractivePane(root, wsId, opts) {
         window.TS_APP.onConsentDetected(server);
       }
     },
-    // The live view of this chat's browser; `auto` when the agent just used it.
-    onBrowser(auto) {
-      if (
-        window.TS_SHELL &&
-        typeof window.TS_SHELL.openBrowser === "function"
-      ) {
-        window.TS_SHELL.openBrowser({ base: base, wsId: wsId }, auto);
-      }
+    // What the agent sees, in the side panel; `auto` when it just started.  The
+    // panel follows the focused chat, so another one only offers it.
+    onSide(pane, auto, turn) {
+      if (auto && !this.isFocused(pane)) return "closed";
+      return window.TS_SHELL && window.TS_SHELL.openBrowser
+        ? window.TS_SHELL.openBrowser({ base: base, wsId: wsId }, auto, turn)
+        : "";
     },
     // Preview descriptors open the shell's preview pane beside this one.
     // Bridged through the TS_SHELL seam (mountShell defines it) with THIS
@@ -5225,6 +5286,7 @@ function createInteractivePane(root, wsId, opts) {
     // Re-auth fan-out: reconnect the stream.  A dead controller stays dead —
     // recovery is the shell's revive path (which may need a different node).
     onLogin() {
+      pane._live.forget();
       if (connected && !dead) pane._loadHistoryThenConnect(wsId);
     },
     // Terminal-state surface for the shell: `isDead()` gates revive-vs-connect
@@ -5247,7 +5309,7 @@ function createInteractivePane(root, wsId, opts) {
       pane.disconnectSSE();
       if (pane._voiceMode) pane._voiceMode.close();
       pane._approval.stop();
-      if (pane._browserCard) pane._browserCard.release();
+      pane._live.release();
       // The document-level visibilitychange listener holds a strong ref
       // to the pane — leaving it registered would both leak the pane and
       // let a show edge reopen a stream for a destroyed controller.

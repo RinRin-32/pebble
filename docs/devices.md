@@ -25,7 +25,8 @@ device out until you press *Allow again* or the console restarts.
   when a watch, a schedule or a coordinator session starts the turn. Also in the
   terminal: only the web and the apps can use devices.
 - Only the owner can approve its calls; others can deny them, and do see the
-  results.
+  results: the text the agent gets, with labels and what stands in fields. They
+  do not get the pictures in the [live window](tools.md#live-window).
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 
