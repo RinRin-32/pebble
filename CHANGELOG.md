@@ -416,6 +416,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Models in the settings:** "Try" uses the stored key only for the stored address and asks
+  for the key otherwise. A deleted model that is still on the nodes is called that, and deleting
+  a model says what it is used for.
 - **Chat is highlighted on the home page when it is picked,** in orange, as the other three
   kinds already were in their colours.
 - **Binding a repository no longer deletes unpublished branches of other chats.** The

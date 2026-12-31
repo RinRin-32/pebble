@@ -12179,6 +12179,26 @@ _PROVIDER_DEFAULT_URLS: dict[str, str] = {
 }
 
 
+# Settings that name a model.  Kept in step with the page's own list by a test.
+_MODEL_USE_KEYS: tuple[str, ...] = (
+    "model.default_alias",
+    "coordinator.model_alias",
+    "model.task_alias",
+    "judge.model",
+    "judge.output_guard_model",
+    "channels.default_model_alias",
+    "audio.stt_model_alias",
+    "audio.tts_model_alias",
+    "perception.model_alias",
+    "tools.reranker_alias",
+)
+
+
+def _model_address(provider: str, base_url: str) -> str:
+    """Where requests for a model go: its own address or the provider's usual one."""
+    return (base_url.strip() or _PROVIDER_DEFAULT_URLS.get(provider, "")).rstrip("/")
+
+
 def _mask_model_secrets(model: dict[str, Any]) -> dict[str, Any]:
     """Replace api_key with '***' (unconditional, write-only)."""
     m = dict(model)
@@ -12422,7 +12442,8 @@ async def admin_list_model_definitions(request: Request) -> JSONResponse:
         m["source"] = "db"
         result.append(_mask_model_secrets(m))
 
-    # Merge config-sourced models visible on nodes but not in DB
+    # Merge models visible on nodes but not in DB: from a node's config file,
+    # or deleted here and still on a node until the next reload.
     config_aliases: set[str] = set()
     for node_models in node_statuses.values():
         for alias in node_models:
@@ -12436,6 +12457,9 @@ async def admin_list_model_definitions(request: Request) -> JSONResponse:
         cfg_temperature = None
         cfg_max_tokens = None
         cfg_reasoning_effort = None
+        removed = all(
+            nodes[alias].get("source") == "db" for nodes in node_statuses.values() if alias in nodes
+        )
         for node_models in node_statuses.values():
             nm = node_models.get(alias)
             if nm:
@@ -12456,11 +12480,11 @@ async def admin_list_model_definitions(request: Request) -> JSONResponse:
                 "api_key": "",
                 "context_window": context_window,
                 "capabilities": "{}",
-                "enabled": True,
+                "enabled": not removed,
                 "temperature": cfg_temperature,
                 "max_tokens": cfg_max_tokens,
                 "reasoning_effort": cfg_reasoning_effort,
-                "source": "config",
+                "source": "removed" if removed else "config",
                 "created_by": "",
                 "created": "",
                 "updated": "",
@@ -12646,7 +12670,10 @@ async def admin_get_model_definition(request: Request) -> JSONResponse:
     if model_def is None:
         return JSONResponse({"error": "Model definition not found"}, status_code=404)
 
-    return JSONResponse(_mask_model_secrets(model_def))
+    answer = _mask_model_secrets(model_def)
+    cs = getattr(request.app.state, "config_store", None)
+    answer["used_for"] = [k for k in _MODEL_USE_KEYS if cs and cs.get(k) == model_def["alias"]]
+    return JSONResponse(answer)
 
 
 async def admin_update_model_definition(request: Request) -> JSONResponse:
@@ -12924,9 +12951,16 @@ async def admin_detect_model(request: Request) -> JSONResponse:
     if (not api_key or api_key == "***") and definition_id:
         row = storage.get_model_definition(definition_id)
         if row:
+            stored_url = row.get("base_url", "")
+            base_url = base_url or stored_url
             api_key = row.get("api_key", "")
-            if not base_url:
-                base_url = row.get("base_url", "")
+            # The stored key belongs to the stored address.
+            if api_key and _model_address(provider, base_url) != _model_address(
+                row.get("provider", "openai"), stored_url
+            ):
+                return JSONResponse(
+                    {"error": "Enter the API key to try another address"}, status_code=400
+                )
 
     # Reranker endpoints speak the Cohere/Jina ``POST <url>`` protocol, not
     # ``/v1/models`` — their base_url is the full rerank path, which the OpenAI

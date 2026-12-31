@@ -88,13 +88,14 @@
   ];
   const MEASURED = ["rerank_threshold", "rerank_scale", "rerank_separated"];
 
+  const DEFAULT = "The default model";
   // `none` is what an empty choice means.
   const ROLES = [
     {
       key: "coordinator.model_alias",
       label: "Coordinators",
       note: "Lead other chats and give them their tasks.",
-      none: "The default model",
+      none: DEFAULT,
       effort: {
         key: "coordinator.reasoning_effort",
         label: "How much coordinators think",
@@ -123,7 +124,7 @@
       key: "channels.default_model_alias",
       label: "Chats from Discord and Slack",
       note: "When no model was chosen there.",
-      none: "The default model",
+      none: DEFAULT,
     },
     {
       key: "audio.stt_model_alias",
@@ -155,6 +156,13 @@
       ability: "supports_rerank",
     },
   ];
+  /** What a model is used for, from the settings that name it. */
+  const usesOf = (model) =>
+    (model.used_for || []).map((key) =>
+      key === "model.default_alias"
+        ? DEFAULT
+        : (ROLES.find((r) => r.key === key) || { label: key }).label,
+    );
   // They are chosen here, so the list of all server settings leaves them out.
   window.MODEL_ROLE_KEYS = ROLES.flatMap((r) => [
     r.key,
@@ -198,6 +206,7 @@
 
   /** The words below a model's name. */
   function about(m, isDefault) {
+    if (m.source === "removed") return "Deleted, but still on the nodes until you send";
     const caps = abilitiesOf(m);
     const size = m.context_window;
     const parts = [
@@ -291,7 +300,7 @@
     return speech && role.names.some((part) => name.includes(part));
   }
 
-  async function roleRows(models) {
+  async function roleRows(models, usual) {
     const [{ settings: stored }, { schema }] = await Promise.all([
       ask(SETTINGS),
       ask(SETTINGS + "/schema"),
@@ -309,7 +318,7 @@
       const fit = models.filter((m) => m.enabled && canTake(role, m));
       const rows = [
         chooser(role.key, role.label, role.note, [
-          ["", role.none],
+          ["", role.none === DEFAULT && usual ? DEFAULT + ": " + usual : role.none],
           ...fit.map((m) => [m.alias, full(m)]),
         ]),
       ];
@@ -336,11 +345,12 @@
       root.replaceChildren(note("Could not load the models"));
       return;
     }
+    if (models.some((m) => m.source === "removed")) changed = true;
     const parts = [];
     // Another right than this page's own.
     if (holds("admin.settings"))
       try {
-        parts.push(el("h3", "", "Used for"), card(...(await roleRows(models))));
+        parts.push(el("h3", "", "Used for"), card(...(await roleRows(models, chosen))));
       } catch {
         parts.push(note("Could not load what the models are used for"));
       }
@@ -350,7 +360,7 @@
     );
     const rows = models.map((m) => {
       const text = about(m, m.alias === chosen);
-      return m.source === "config"
+      return !m.definition_id
         ? row(m.alias, text)
         : link(m.alias, text, () => settings().open("model-" + m.definition_id));
     });
@@ -915,8 +925,14 @@
     }
 
     function remove(b) {
-      if (!window.confirm("Delete the model " + model.alias + "? This cannot be undone."))
-        return;
+      const uses = usesOf(model);
+      const question =
+        "Delete the model " +
+        model.alias +
+        "?" +
+        (uses.length ? " It is in use for: " + uses.join(", ") + "." : "") +
+        " This cannot be undone.";
+      if (!window.confirm(question)) return;
       b.disabled = true;
       ask(at(id), "DELETE")
         .then(() => {

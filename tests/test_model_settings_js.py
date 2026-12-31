@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from pebble.console.server import _MODEL_USE_KEYS
 from pebble.core import audio
 from pebble.core.settings_registry import SETTINGS
 from tests.test_settings_js import _DOM, _PAGES, _ROOT, _menu, _node
@@ -83,7 +84,8 @@ def _run(
         globalThis.sessionStorage = {{ getItem: () => {json.dumps(rights)} }};
         const said = [], sent = [], opened = [], ladders = [];
         globalThis.showToast = (t) => said.push(t);
-        globalThis.confirm = () => true;
+        const asked = [];
+        globalThis.confirm = (t) => (asked.push(t), true);
         globalThis._annotateEffortSelect = (_, ladder) => ladders.push(ladder);
         const replies = {json.dumps(replies)}, known = {json.dumps(known or {})};
         const quiet = {json.dumps(_LADDER)};
@@ -133,7 +135,7 @@ def _run(
           await wait();
           {steps}
           const text = visible(root).map((e) => e.own).join("|");
-          console.log(JSON.stringify({{ ...out, sent, said, opened, ladders, text }}));
+          console.log(JSON.stringify({{ ...out, sent, said, opened, ladders, asked, text }}));
           process.exit(0);
         }})();
         """
@@ -457,6 +459,31 @@ def test_deleting_a_model() -> None:
     out = _run("model-big", 'await press("Delete");')
     assert out["sent"] == [["DELETE", f"{_MODELS}/big", None]]
     assert out["opened"] == ["models"]
+    assert out["asked"] == ["Delete the model big? This cannot be undone."]
+
+
+def test_deleting_a_model_says_what_it_is_used_for() -> None:
+    used = _model("big", used_for=["model.default_alias", "audio.stt_model_alias"])
+    (question,) = _run("model-big", 'await press("Delete");', used)["asked"]
+    assert "in use for: The default model, Listening." in question
+
+
+def test_the_page_and_the_server_know_the_same_uses() -> None:
+    run = _run("models", "out.keys = window.MODEL_ROLE_KEYS;")
+    efforts = {"coordinator.reasoning_effort", "model.task_effort"}
+    assert {*run["keys"], "model.default_alias"} - efforts == set(_MODEL_USE_KEYS)
+
+
+def test_a_deleted_model_still_on_the_nodes_is_called_that() -> None:
+    gone = _model("old", definition_id="", source="removed", enabled=False)
+    out = _run("models", 'out.default = options("Default model");', _model("big"), gone)
+    assert "old|Deleted, but still on the nodes until you send" in out["text"]
+    assert "The nodes do not have your changes yet" in out["text"]
+    assert out["default"] == ["big"]
+
+
+def test_an_empty_choice_names_the_default_model() -> None:
+    assert "The default model: big" in _run("models")["text"]
 
 
 def test_trying_fills_in_what_is_empty_only() -> None:
