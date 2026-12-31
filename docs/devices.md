@@ -30,10 +30,13 @@ device out until you press *Allow again* or the console restarts.
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 - For calendar and reminders a chat stays with the device it used before, and the
-  agent is told of the others. An entry is only changed on the device it was listed
-  on. If that one is locked or may not be read, only a look goes to another one. If
-  it is unclear whether a change was saved, adding something on another device asks
-  for the next 10 minutes, in Auto too.
+  agent is told of the others. When it looks on another one by name, the chat stays
+  with that one from then on. An entry is only changed on the device it was listed
+  on. If that one is locked or may not be read, only a look goes to another one.
+- If it is unclear whether a change was saved, adding something asks in Auto too: on
+  the same device until the agent has listed the entries there, on another one for 10
+  minutes. Your other chats ask as well, for 10 minutes. They do not know of it on
+  another node or after a restart.
 
 ## Approving on the Mac
 

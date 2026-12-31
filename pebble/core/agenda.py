@@ -30,6 +30,9 @@ _MAX_SHOWN = 500  # of one field, in a list of entries
 READ_SECONDS = 300
 # How long it may take until one device shows what was added on another.
 DOUBT_SECONDS = 600
+# owner, tool, device id -> name of the device and when a change was perhaps saved.
+# For all chats of an owner on this node.
+_DOUBTS: dict[tuple[str, str, str], tuple[str, float]] = {}
 _LONG = ("location", "notes")
 
 LOOKS = {
@@ -63,7 +66,8 @@ class Plan:
 class Seen:
     """Calendars, lists and entries this chat has been shown, by id."""
 
-    def __init__(self) -> None:
+    def __init__(self, owner: str = "") -> None:
+        self._owner = owner
         self._rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
         # When the model got the whole location and notes of an entry.
         self._read: dict[tuple[str, str], float] = {}
@@ -71,17 +75,40 @@ class Seen:
         self._sent: dict[str, tuple[str, list[tuple[str, dict[str, Any]]]]] = {}
         # tool -> the device this chat uses for it
         self.device: dict[str, str] = {}
-        # tool -> device id and name of a change that may have been saved, and when
-        self._doubt: dict[str, tuple[str, str, float]] = {}
+        # The same as _DOUBTS, for changes of this chat
+        self._doubts: dict[tuple[str, str, str], tuple[str, float]] = {}
+        # tool, device id -> when the last list of entries was asked for
+        self._looked: dict[tuple[str, str], float] = {}
 
     def unclear(self, tool: str, device_id: str, device: str) -> None:
-        self._doubt[tool] = (device_id, device, time.monotonic())
+        now = time.monotonic()
+        for key, (_, when) in list(_DOUBTS.items()):
+            if now - when >= DOUBT_SECONDS:
+                _DOUBTS.pop(key, None)
+        key = (self._owner, tool, device_id)
+        self._doubts[key] = _DOUBTS[key] = (device, now)
+
+    def looked(self, tool: str, device_id: str, when: float) -> None:
+        """This chat got the entries of a device, asked for at *when*."""
+        self._looked[tool, device_id] = when
 
     def doubt(self, tool: str, device_id: str) -> str:
-        """The other device that may have saved a change just now, or ""."""
-        other, name, when = self._doubt.get(tool, ("", "", float("-inf")))
-        recent = time.monotonic() - when < DOUBT_SECONDS
-        return name if recent and other != device_id else ""
+        """The devices that may have saved a change nobody has seen, or "".
+
+        On *device_id* a look settles it.  Another device needs time to show it.
+        """
+        names = []
+        for mine, doubts in ((True, self._doubts), (False, _DOUBTS)):
+            for (owner, of, where), (name, when) in list(doubts.items()):
+                if (owner, of) != (self._owner, tool) or name in names:
+                    continue
+                recent = time.monotonic() - when < DOUBT_SECONDS
+                if where == device_id:
+                    seen = self._looked.get((tool, where), float("-inf")) > when
+                    recent = (mine or recent) and not seen
+                if recent:
+                    names.append(name)
+        return " and ".join(names)
 
     def add(self, kind: str, device_id: str, row: Any) -> None:
         if not isinstance(row, dict) or not isinstance(row.get("id"), str):
@@ -546,10 +573,12 @@ def answer(
     seen: Seen,
     call_id: str = "",
     others: list[str] | None = None,
+    moved: str = "",
 ) -> str:
     """Remember what the device sent, and write it out for the model.
 
-    *others*: devices that were not asked and may have different entries.
+    *others*: devices that were not asked and may have different entries.  *moved*:
+    why it is not the device that was asked first.
     """
     on = f"on {line(device)}"
     key, kind, row = {
@@ -579,5 +608,6 @@ def answer(
         if others:
             names = " and ".join(f'"{name}"' for name in others)
             text += f"\n(also connected, perhaps with other entries: {names}; see `device`)"
+        text = f"{moved}\n{text}" if moved else text
     seen.sent(call_id, text, kind, list(filter(_is_short, rows)))
     return text

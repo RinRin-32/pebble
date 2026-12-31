@@ -1711,7 +1711,7 @@ class ChatSession:
         self.computer_view: dict[str, Any] | None = None
         self._app_names: dict[str, dict[str, str]] = {}  # by device
         self._app_names_later: dict[str, float] = {}
-        self._agenda_seen = agenda.Seen()
+        self._agenda_seen = agenda.Seen(user_id or "")
         self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -2270,7 +2270,7 @@ class ChatSession:
             self._device_client = DeviceClient(self._ws_id, owner)
             self._computer_seen = None
             self.computer_view = None
-            self._agenda_seen = agenda.Seen()
+            self._agenda_seen = agenda.Seen(owner)
         return self._device_client
 
     def _resolve_rerank_client(self) -> RerankClient | None:
@@ -11681,10 +11681,14 @@ class ChatSession:
         except ValueError as e:
             return refuse(str(e))
         name = computer.line(device.get("name"))
-        lines = [f"on {name}", plan.title, *plan.lines]
+        device_id = str(device.get("device_id"))
+        any_device = not (plan.changes or plan.device_id or wanted)
+        others = any_device and self._other_devices(tool, device_id)
+        where = f"on {name}" + (", or another device of yours" if others else "")
+        lines = [where, plan.title, *plan.lines]
         doubt = ""
         if plan.action in AUTO_ACTIONS:
-            doubt = self._agenda_seen.doubt(tool, str(device.get("device_id")))
+            doubt = self._agenda_seen.doubt(tool, device_id)
         if doubt:
             lines.append(f"may be there already: it is unclear whether {doubt} saved a change")
         item: dict[str, Any] = {
@@ -11698,9 +11702,9 @@ class ChatSession:
             "execute": self._exec_agenda,
             "plan": plan,
             "params": plan.params,
-            "device_id": str(device.get("device_id")),
+            "device_id": device_id,
             "device": name,
-            "any_device": not (plan.changes or plan.device_id or wanted),
+            "any_device": any_device,
             "judge_args": {"action": plan.action, "what": "\n".join(lines)[:2000]},
         }
         if plan.changes:
@@ -11729,12 +11733,16 @@ class ChatSession:
                 for d in devices.having(tool, fresh=True)
                 if wanted in (computer.line(d.get("name")), d.get("device_id"))
             ]
-            if len(fitting) != 1:
+            if not fitting:
+                names = ", ".join(f'"{computer.line(d.get("name"))}"' for d in devices.having(tool))
+                raise ValueError(
+                    f"no device with this name and {tool} switched on is connected."
+                    f" Connected: {names or 'none'}"
+                )
+            if len(fitting) > 1:
                 ids = ", ".join(str(d.get("device_id")) for d in fitting)
                 raise ValueError(
                     f"several devices have this name, give one of these as device: {ids}"
-                    if fitting
-                    else f"no device with this name and {tool} switched on is connected"
                 )
             device = fitting[0]
             if device_id and device.get("device_id") != device_id:
@@ -11754,11 +11762,11 @@ class ChatSession:
             raise ValueError(f"no device with {tool} switched on is connected")
         return device
 
-    def _other_devices(self, item: dict[str, Any]) -> Devices:
-        """Those that could have been asked instead, for a look that named none."""
-        devices = self._devices() if item["any_device"] else None
-        having = devices.having(item["func_name"]) if devices else []
-        return [d for d in having if d.get("device_id") != item["device_id"]]
+    def _other_devices(self, tool: str, device_id: str) -> Devices:
+        """Those that could be asked instead."""
+        devices = self._devices()
+        having = devices.having(tool) if devices else []
+        return [d for d in having if d.get("device_id") != device_id]
 
     def _prepare_tool_search(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         """Prepare a tool search query (client-side BM25 fallback)."""
@@ -19954,12 +19962,13 @@ class ChatSession:
             return self._send_to_device(item, plan.action, 30)
         except DeviceError as e:
             error = e
-        if error.code in ("locked", "off", "permission"):
-            for other in self._other_devices(item):
+        if item["any_device"] and error.code in ("locked", "off", "permission"):
+            for other in self._other_devices(item["func_name"], item["device_id"]):
                 there = {
                     **item,
                     "device_id": str(other.get("device_id")),
                     "device": computer.line(other.get("name")),
+                    "moved": f"{item['device']} could not be read: {computer.line(str(error), 300)}",
                 }
                 try:
                     data = self._send_to_device(there, plan.action, 30)
@@ -19996,20 +20005,35 @@ class ChatSession:
                     " have changed. Nothing was done. List the events again and ask once more"
                 )
             tool = item["func_name"]
-            if item.get("routine") and (other := seen.doubt(tool, item["device_id"])):
+            if item.get("routine") and (where := seen.doubt(tool, item["device_id"])):
                 # Since this was prepared, so the card did not say it.
                 drop_grants(self._ws_id, [item])
                 return failed(
-                    f"it is unclear whether {other} just saved a change, so this may be there"
+                    f"it is unclear whether {where} just saved a change, so this may be there"
                     " already. Nothing was done. Look first, then ask once more"
                 )
+            asked = time.monotonic()
             data = self._ask_agenda(item)
             if isinstance(data, str):
                 return call_id, data
             seen.device[tool] = item["device_id"]
-            others = [computer.line(d.get("name")) for d in self._other_devices(item)]
+            if plan.action in ("calendar_events", "reminder_items"):
+                seen.looked(tool, item["device_id"], asked)
+            others = [
+                computer.line(d.get("name"))
+                for d in (
+                    self._other_devices(tool, item["device_id"]) if item["any_device"] else ()
+                )
+            ]
             output = agenda.answer(
-                plan, data, item["device_id"], item["device"], seen, call_id, others
+                plan,
+                data,
+                item["device_id"],
+                item["device"],
+                seen,
+                call_id,
+                others,
+                item.get("moved", ""),
             )
         output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)
