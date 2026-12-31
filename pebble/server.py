@@ -3414,7 +3414,7 @@ async def project_resources_endpoint(request: Request) -> JSONResponse:
 
     Workstreams, referenced attachments (metadata + a ws_id to build the
     ws-scoped download URL against), and the project-scoped memory count —
-    the aggregate view behind the manage → governance → Projects shelf.
+    the aggregate view behind a project's page in the settings.
     Same access gate as ``get_project_endpoint``: ``project.read`` plus the
     per-project ACL.
     """

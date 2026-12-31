@@ -119,6 +119,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Projects and personas in the settings.** A page for each project with its people and what
+  is in it, and one for each persona with its text and what it may use; the old pages are gone.
+  Members with the right to change projects can rename one now. Before, the page also sent who
+  sees it, which only the owner may change, so the server refused.
 - **Skills in the settings**, under "Skills and MCP servers": the list, a page for each skill
   with its text, how it runs, its files and its safety check, and finding one in the public
   list or on GitHub. Of an installed skill only how it runs is sent when you save. The old

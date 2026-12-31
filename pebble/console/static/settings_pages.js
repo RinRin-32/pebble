@@ -471,6 +471,7 @@
         "coding-jobs": "Coding jobs",
         knowledge: "Knowledge",
       },
+      loads: { projects: "loadProjects", personas: "loadPersonas" },
     },
     {
       id: "tools",
@@ -700,7 +701,7 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model|skill|mcp)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|model|skill|mcp|project|persona)-([\w-]+)$/.exec(id);
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
@@ -708,6 +709,8 @@
           model: ["models", window.modelPage],
           skill: ["skills", window.skillPage],
           mcp: ["mcp", window.mcpPage],
+          project: ["projects", window.projectPage],
+          persona: ["personas", window.personaPage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;
       }
