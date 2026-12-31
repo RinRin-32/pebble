@@ -50,6 +50,9 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.responses import Response
 
+# Starts real servers: one after the other, in one process.
+pytestmark = pytest.mark.xdist_group("mcp-servers")
+
 # Quiet noisy logs during tests.
 logging.getLogger("uvicorn.error").setLevel(logging.WARNING)
 logging.getLogger("uvicorn.access").setLevel(logging.WARNING)

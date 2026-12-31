@@ -39,12 +39,8 @@ jobs:
     # Cap a hung run instead of riding GitHub's 6-hour default (a flaky-hang
     # run otherwise streams -v output for hours).
     #
-    # 30, not 20: the suite is ~12.5 min of real work, and at a 20-minute cap
-    # that is only about a third of headroom.  A slow runner spent it — two of
-    # the three matrix jobs were cancelled mid-run at DIFFERENT tests (60% and
-    # 83%) while the third finished everything in 12m37s, which is the
-    # signature of contention rather than a hang.  30 still catches a hang
-    # long before the 6-hour default, and tolerates a runner half as fast.
+    # Runners differ a lot in speed, so this leaves far more room than the
+    # suite needs: at a tight cap, slow runners were cancelled mid-run.
     timeout-minutes: 30
     strategy:
       matrix:
@@ -62,10 +58,10 @@ jobs:
         with:
           node-version: "24"
       - run: pip install -e ".[test]"
-      # -v lists each test id as it starts (pytest prints the nodeid at
-      # logstart), so a hang names the culprit on the last line instead of
-      # riding the job timeout with only a trail of "..." dots.
-      - run: pytest tests/ -m "not live" --cov=pebble --cov-report=term-missing --cov-report=xml -v
+      # One process per core of the runner.  loadgroup keeps tests with the same
+      # xdist_group in one process, one after the other.  A test that hangs
+      # shows its stack after 5 minutes (faulthandler_timeout in pyproject.toml).
+      - run: pytest tests/ -m "not live" -n 4 --dist loadgroup --cov=pebble --cov-report=term-missing --cov-report=xml -v
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always()
         with:
@@ -98,7 +94,7 @@ jobs:
         with:
           node-version: "24"
       - run: pip install -e ".[test]"
-      - run: pytest tests/ -m "not live" --storage-backend=postgresql -v
+      - run: pytest tests/ -m "not live" -n 4 --dist loadgroup --storage-backend=postgresql -v
         env:
           PEBBLE_TEST_PG_URL: postgresql+psycopg://postgres:postgres@localhost:5432/turnstone_test
 
