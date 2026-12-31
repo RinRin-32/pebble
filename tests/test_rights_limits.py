@@ -50,6 +50,7 @@ class _Site:
                 Route(_USERS, server.admin_delete_user, methods=["DELETE"]),
                 Route(_USERS + "/tokens", server.admin_create_token, methods=["POST"]),
                 Route(_USERS + "/channels", server.admin_create_channel, methods=["POST"]),
+                Route(_USERS + "/extra", server.admin_set_user_capabilities, methods=["PUT"]),
                 Route(_USERS + "/roles", server.admin_assign_role, methods=["POST"]),
                 Route(_USERS + "/roles/{role_id}", server.admin_unassign_role, methods=["DELETE"]),
                 Route("/admin/roles", server.admin_create_role, methods=["POST"]),
@@ -188,6 +189,37 @@ def test_the_full_administration_may_give_every_right(site: _Site, who: str) -> 
     assert "model.skills.write" not in site.rights("ann")
     new = {"name": "new", "permissions": "model.skills.write"}
     assert site.do(who, "POST", "roles", new) == 200
+
+
+# ----- extra rights -----
+def test_an_extra_right_is_given_and_taken_by_who_has_it(site: _Site) -> None:
+    def put(who: str, *extra: str) -> int:
+        return site.do(who, "PUT", "users/vic/extra", {"capabilities": list(extra)})
+
+    assert put("people", "full_access") == 403 and "full_access" in site.error
+    assert site.do("people", "PUT", "users/people/extra", {"capabilities": ["code_push"]}) == 403
+    assert site.db.list_user_capabilities("vic") == []
+    assert put("ann", "full_access") == 200
+    assert put("people") == 403
+    site.db.set_user_capabilities("people", ["code_push"])
+    # What they do not have themselves stays, the rest is theirs to change.
+    assert put("people", "full_access", "code_push") == 200
+    assert put("people", "full_access") == 200
+    assert site.db.list_user_capabilities("vic") == ["full_access"]
+    assert put("service") == 200
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [("POST", "/tokens", {}), ("POST", "/channels", _CHAT), ("DELETE", "", None)],
+)
+def test_who_has_an_extra_right_is_not_acted_for(
+    site: _Site, method: str, path: str, body: Any
+) -> None:
+    site.db.set_user_capabilities("vic", ["full_access"])
+    assert site.do("people", method, "users/vic" + path, body) == 403
+    site.db.set_user_capabilities("people", ["full_access"])
+    assert site.do("people", method, "users/vic" + path, body) == 200
 
 
 # ----- the last one -----

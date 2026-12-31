@@ -1023,6 +1023,7 @@ def test_deleting_a_user_deletes_their_logins(monkeypatch: pytest.MonkeyPatch) -
         get_user=lambda _id: {},
         delete_user=lambda _id: there,
         get_user_permissions=lambda _id: set(),
+        list_user_capabilities=lambda _id: [],
         role_ids_by_user=dict,
         list_roles=list,
     )
