@@ -24,7 +24,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   blocked commands.
 - **A long tool result no longer holds up all chats of a node** while it is searched for
   secrets. 3,000 addresses on one line took more than 2 seconds. The same secrets are
-  hidden as before.
+  hidden as before. The page's own search, which could freeze the tab, is as fast now.
 - In a copied chat, Auto asks you when your newest message had a file that was not copied.
 - **A new approval card no longer takes the keys from somebody who types.** A card that
   arrived while you typed into the browser you had taken over took the focus: the rest of
