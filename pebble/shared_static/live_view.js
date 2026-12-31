@@ -16,6 +16,7 @@ const MIN_WIDTH = 260;
 const MIN_HEIGHT = 200;
 const MIN_AREA = 560; // narrower chats get the small one
 const STEP = 20; // arrow keys
+const LOOK_MS = 100; // how often an open card's place is checked
 const DEFAULTS = { form: "float", x: 1, y: 0, w: 400, h: 320 };
 
 function make(tag, className, text) {
@@ -222,7 +223,7 @@ export class LiveWindow {
     this.choice = loadChoice();
     this.turn = null;
     this.closedIn = undefined; // the turn in which the person closed it
-    this.form = "none"; // none, closed, float, small, full
+    this.form = "none"; // none, closed, float, small, half, full
     this.tucked = false; // small until the approval is answered
     this.seenCards = [];
     this.view = new LiveView();
@@ -311,21 +312,11 @@ export class LiveWindow {
     });
     // Escape, in full screen.
     root.addEventListener("close", () => this.leaveFull());
+    this.signedOut = () => this.forget();
+    window.addEventListener("pebble:signed-out", this.signedOut);
     this.resizes = new ResizeObserver(() => this.layout());
     this.resizes.observe(host.el);
     this.resizes.observe(host.area);
-    let frame = 0;
-    host.area.addEventListener(
-      "scroll",
-      () => {
-        if (frame || !this.seenCards.length) return;
-        frame = requestAnimationFrame(() => {
-          frame = 0;
-          this.layout();
-        });
-      },
-      { passive: true },
-    );
     // "Stop", "Cancelling…", "Force Stop": as the chat's own button.
     this.stops = new MutationObserver(() => this.syncStop());
     this.stops.observe(host.stopBtn, {
@@ -373,8 +364,24 @@ export class LiveWindow {
   }
 
   async computerMoved() {
-    const { computer } = this.chat;
+    const { computer, kinds } = this.chat;
     if (await computer.refresh()) this.use("computer");
+    else if (computer.denied && kinds.delete("computer")) {
+      this.chat.show("browser");
+      if (!kinds.size) this.setForm("none");
+    }
+  }
+
+  /** Somebody signed out or in: nothing of what was seen before stays. */
+  forget() {
+    const { chat } = this;
+    chat.computer.forget();
+    this.view.browser.feed.forget();
+    chat.kinds.clear();
+    chat.show("browser");
+    this.choice = loadChoice();
+    this.closedIn = undefined;
+    this.setForm("none");
   }
 
   /** Approval cards came or went. */
@@ -386,6 +393,9 @@ export class LiveWindow {
     for (const card of cards)
       if (!this.seenCards.includes(card)) this.resizes.observe(card);
     this.seenCards = cards;
+    // A card also moves when something above it changes.
+    clearInterval(this.looks);
+    if (cards.length) this.looks = setInterval(() => this.layout(), LOOK_MS);
     if (!cards.length) this.tucked = false;
     if (fresh && this.form === "full") this.leaveFull();
     else this.layout();
@@ -405,7 +415,7 @@ export class LiveWindow {
     }
     this.setForm("small");
     this.layout();
-    if (!auto && this.form === "small" && !this.fits()) this.enterFull();
+    if (!auto && this.form === "small" && !this.fits()) this.enlarge();
   }
 
   close() {
@@ -431,7 +441,7 @@ export class LiveWindow {
   }
 
   shrink() {
-    if (this.form !== "full") this.choose("small");
+    if (this.form === "float") this.choose("small");
     this.leaveFull();
   }
 
@@ -440,7 +450,16 @@ export class LiveWindow {
       this.tucked = false;
       this.choose("float");
       this.layout();
-    } else this.enterFull();
+    } else this.enlarge();
+  }
+
+  /** Without room for the window.  Full screen would hide an open card. */
+  enlarge() {
+    const [card] = this.seenCards;
+    if (!card) return this.enterFull();
+    this.setForm("half");
+    const buttons = card.querySelector(".conv-actions") || card;
+    buttons.scrollIntoView({ block: "nearest" });
   }
 
   // ---- place ----
@@ -454,7 +473,8 @@ export class LiveWindow {
     const { host, root } = this;
     const pane = host.el.getBoundingClientRect();
     const box = host.area.getBoundingClientRect();
-    const own = this.form === "small" ? root.getBoundingClientRect().height : 0;
+    const inPage = this.form === "small" || this.form === "half";
+    const own = inPage ? root.getBoundingClientRect().height : 0;
     return {
       left: box.left - pane.left,
       top: box.top - pane.top,
@@ -540,7 +560,7 @@ export class LiveWindow {
   }
 
   leaveFull() {
-    if (this.form === "full") this.setForm("small");
+    if (this.form === "full" || this.form === "half") this.setForm("small");
     this.layout();
   }
 
@@ -550,7 +570,7 @@ export class LiveWindow {
     this.form = form;
     this.root.dataset.form = form;
     this.backBtn.hidden = form !== "closed";
-    const shown = form === "float" || form === "small";
+    const shown = ["float", "small", "half"].includes(form);
     // Not show(): that would take the focus from the message box.
     if (shown) this.root.setAttribute("open", "");
     else if (form !== "full") this.root.removeAttribute("open");
@@ -564,6 +584,8 @@ export class LiveWindow {
   }
 
   release() {
+    clearInterval(this.looks);
+    window.removeEventListener("pebble:signed-out", this.signedOut);
     this.resizes.disconnect();
     this.stops.disconnect();
     if (this.chat.window === this) this.chat.window = null;

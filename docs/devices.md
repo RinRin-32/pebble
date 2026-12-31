@@ -9,7 +9,8 @@ chats can use it. The device decides what is possible; see the safety rules of
 1. Install the app, enter your pebble address and log in.
 2. Switch computer use on in the app.
 3. Ask for something in a chat. The agent gets the [`computer`](tools.md#computer)
-   tool while the device is connected and switched on. A device that shares its
+   tool while a Mac is connected. If computer use is off there, or macOS does not
+   allow it, the agent tells you what is missing. A device that shares its
    calendar or reminders brings the [`calendar`](tools.md#calendar) and
    [`reminders`](tools.md#reminders) tools.
 
@@ -42,7 +43,10 @@ Everything but looking, scrolling and listing apps also needs a grant. Approving
 one in the database, for exactly that step in that chat, good for one use within
 10 minutes. The console uses it up before it passes the step on, and writes a row
 to the audit log (`device.act`, or `device.refused` without a grant). Typed text
-is not in the log.
+is not in the log. A list of steps leaves one grant for each step, tied to the
+app, the window and the role and name of its target. The console finds the target
+itself, in the window the device sent last. What is left when the list stops is
+taken back.
 
 What this does not cover: somebody with the JWT secret can log in as any user and
 approve in their name, and somebody who controls a node can do the same. The

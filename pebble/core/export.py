@@ -29,6 +29,7 @@ import zipfile
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.computer import hide_pictures
 from pebble.core.history_decoration import (
     extract_reasoning_text_from_provider_content,
 )
@@ -80,7 +81,7 @@ def _attach_reasoning_content(messages: list[dict[str, Any]]) -> list[dict[str, 
     return out
 
 
-def _build_openai_json(storage: StorageBackend, ws_id: str) -> bytes:
+def _build_openai_json(storage: StorageBackend, ws_id: str, *, mac_pictures: bool = False) -> bytes:
     """Serialize one workstream's history as an OpenAI envelope (JSON bytes).
 
     Export bypasses the session send path, so it lowers the canonical ``Turn``
@@ -105,6 +106,8 @@ def _build_openai_json(storage: StorageBackend, ws_id: str) -> bytes:
     repaired = repair_wire_messages(
         dicts_from_turns(storage.load_message_turns(ws_id, checkpointed=False))
     )
+    if not mac_pictures:
+        repaired = hide_pictures(repaired)
     dicts = materialize_attachments(repaired, _resolve)
     messages = sanitize_messages(_attach_reasoning_content(dicts))
     return json.dumps({"messages": messages}, ensure_ascii=False, indent=2).encode("utf-8")
@@ -119,20 +122,21 @@ def _list_child_ws_ids(storage: StorageBackend, ws_id: str) -> list[str]:
 
 
 def export_workstream(
-    storage: StorageBackend, ws_id: str, *, children: bool = False
+    storage: StorageBackend, ws_id: str, *, children: bool = False, mac_pictures: bool = False
 ) -> ExportResult:
     """Export a workstream as an OpenAI-style conversation envelope.
 
     With ``children=False`` (default) the result is JSON bytes for the
     single workstream.  With ``children=True`` the result is a zip
     bundling the parent and each child workstream (one JSON entry each).
+    *mac_pictures*: with the pictures of the owner's Mac, for the owner only.
 
     Raises :class:`WorkstreamNotFoundError` when ``ws_id`` has no row.
     """
     if storage.get_workstream(ws_id) is None:
         raise WorkstreamNotFoundError(ws_id)
 
-    parent_bytes = _build_openai_json(storage, ws_id)
+    parent_bytes = _build_openai_json(storage, ws_id, mac_pictures=mac_pictures)
     if not children:
         return ExportResult(parent_bytes, "application/json", f"{ws_id}.json")
 
@@ -140,5 +144,6 @@ def export_workstream(
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(f"{ws_id}.json", parent_bytes)
         for child_id in _list_child_ws_ids(storage, ws_id):
-            zf.writestr(f"children/{child_id}.json", _build_openai_json(storage, child_id))
+            child = _build_openai_json(storage, child_id, mac_pictures=mac_pictures)
+            zf.writestr(f"children/{child_id}.json", child)
     return ExportResult(buf.getvalue(), "application/zip", f"{ws_id}.zip")
