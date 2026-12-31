@@ -749,7 +749,7 @@ def make_approve_handler(
     reachable by coord sessions spawning interactive children.
     """
     from pebble.core.auth import require_any_permission
-    from pebble.core.web_helpers import read_json_or_400
+    from pebble.core.web_helpers import auth_user_id, read_json_or_400
 
     async def approve(request: Request) -> Response:
         import asyncio
@@ -861,6 +861,15 @@ def make_approve_handler(
                         {"error": "stale call_id", "current_call_id": primary},
                         status_code=409,
                     )
+        # Some calls reach into one person's own devices: anybody in the chat
+        # may say no, only that person may say yes.
+        approvers = {
+            it["approver"] for it in (target_card or {}).get("items") or [] if it.get("approver")
+        }
+        if approved and approvers - {auth_user_id(request)}:
+            return JSONResponse(
+                {"error": "Only the owner of this chat can approve this"}, status_code=403
+            )
         # Resolve FIRST, then whitelist: the "Approve + Always" names
         # must describe the cycle that actually resolved.  On the cycle
         # path the resolve is pinned to the lookup's cycle_id, so the
@@ -924,7 +933,10 @@ def make_approve_handler(
             tool_names: set[str] = {
                 it.get("approval_label", "") or it.get("func_name", "")
                 for it in target_card.get("items", [])
-                if it.get("needs_approval") and it.get("func_name") and not it.get("error")
+                if it.get("needs_approval")
+                and it.get("func_name")
+                and not it.get("error")
+                and not it.get("every_time")
             }
             tool_names.discard("")
             # Budget-override is an interactive-only pseudo-tool that

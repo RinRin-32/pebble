@@ -1270,6 +1270,16 @@
               </div>
             </div>
 
+            <!-- Devices Tab (every user) -->
+            <div id="admin-devices" class="admin-panel" style="display: none">
+              <div class="admin-toolbar">
+                <span class="section-header" style="margin: 0">MY DEVICES</span>
+              </div>
+              <div id="admin-devices-content" class="voice-settings-section">
+                <div class="dashboard-empty">Loading&hellip;</div>
+              </div>
+            </div>
+
             <!-- TLS Tab -->
             <div id="admin-tls" class="admin-panel" style="display: none">
               <div class="admin-toolbar">
@@ -4394,6 +4404,7 @@
     <script src="/static/admin.js"></script>
     <script src="/static/governance.js"></script>
     <script src="/static/voice_settings.js"></script>
+    <script src="/static/devices.js"></script>
     <script src="/static/app.js"></script>
     <!-- L-shell (ES module) — deferred, so it runs after the classic scripts
          above and drives window.TS_APP.boot().  It imports the coordinator +

@@ -63,8 +63,9 @@ class TestToolsMetadata:
         # Grew with the coding-dispatch tools (bind_repo, setup_env,
         # dispatch_agent), the knowledge base (kb), tts, and publish_work —
         # the step that gets a dispatch's diff out of the worktree and onto a
-        # branch or a pull request.  Then the browser.
-        assert len(TOOLS) == 38
+        # branch or a pull request.  Then the browser, and the
+        # user's own computer.
+        assert len(TOOLS) == 39
 
     def test_task_agent_tools_count(self):
         assert len(TASK_AGENT_TOOLS) == 15
@@ -138,6 +139,7 @@ class TestToolsMetadata:
             "web_search": "query",
             "open_preview": "target",
             "browser": "action",
+            "computer": "action",
             "task_agent": "prompt",
             "bash_output": "id",
             "kill_shell": "id",

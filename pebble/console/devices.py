@@ -1,0 +1,449 @@
+"""Devices: the owner's Mac or iPhone, connected to pebble over a WebSocket.
+
+The app on the device opens the connection (``docs/devices.md``) and logs in
+with its console cookie.  A device belongs to that user.  Nodes reach it through
+the console, naming a chat: the console looks up who owns the chat, so a node
+cannot ask for somebody else's device.  Everything here lives in memory and on
+the event loop; a device that lost its connection simply connects again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+import uuid
+from typing import TYPE_CHECKING, Any
+
+from starlette.responses import JSONResponse, Response
+from starlette.websockets import WebSocketDisconnect
+
+from pebble.core.auth import (
+    AUTH_COOKIE_CONSOLE,
+    JWT_AUD_CONSOLE,
+    authenticate_websocket,
+    cookie_user_id,
+)
+from pebble.core.devices import CAPABILITIES, PROTOCOL, DeviceError
+from pebble.core.log import get_logger
+from pebble.core.web_helpers import auth_user_id, read_json_or_400
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
+    from starlette.websockets import WebSocket
+
+log = get_logger(__name__)
+
+MAX_DEVICES = 5  # per user
+MAX_WAITING = 8  # requests queued for one device
+MAX_FRAME = 8 * 1024 * 1024  # a screenshot with its elements
+MAX_TIMEOUT_MS = 180_000
+HELLO_SECONDS = 10.0
+LOGIN_CHECK_SECONDS = 30.0
+SEND_SECONDS = 10.0
+
+# Close codes the apps act on, see docs/devices.md.
+CLOSE_REPLACED = 4000
+CLOSE_LOGIN = 4001
+CLOSE_DISCONNECTED = 4003
+CLOSE_LIMIT = 4008
+
+
+def _clean(value: Any, limit: int = 100) -> str:
+    """One printable line of *value*; device text ends up in approvals."""
+    text = value if isinstance(value, str) else ""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:limit]
+
+
+class Device:
+    """One live connection."""
+
+    def __init__(self, websocket: WebSocket, user_id: str, hello: dict[str, Any]) -> None:
+        self.websocket = websocket
+        self.user_id = user_id
+        self.id = _clean(hello.get("device_id"))
+        self.name = _clean(hello.get("name")) or "Unnamed device"
+        self.platform = _clean(hello.get("platform"), 20)
+        self.last_active = time.time()
+        self.enabled = False
+        self.capabilities: list[str] = []
+        self.status(hello)
+        # Requests run one at a time, in order.
+        self._turn = asyncio.Lock()
+        self._waiting = 0
+        # request id -> (chat, answer)
+        self._open: dict[str, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
+
+    def status(self, message: dict[str, Any]) -> None:
+        offered = message.get("capabilities")
+        self.enabled = message.get("enabled") is True
+        self.capabilities = [
+            c for c in CAPABILITIES if isinstance(offered, list) and c in offered and self.enabled
+        ]
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "device_id": self.id,
+            "name": self.name,
+            "platform": self.platform,
+            "enabled": self.enabled,
+            "capabilities": self.capabilities,
+            "last_active": self.last_active,
+            "connected": True,
+        }
+
+    def login_ok(self) -> bool:
+        """Whether the login this connection was opened with still holds.
+
+        Blocking (storage).  Any doubt is a no: the app connects again with the
+        cookie it has now.
+        """
+        try:
+            if not authenticate_websocket(
+                self.websocket, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE
+            ):
+                return False
+            storage = self.websocket.app.state.auth_storage
+            # Empty for a deleted user too; a refresh is refused the same way.
+            return bool(storage.get_user_permissions(self.user_id))
+        except Exception:
+            log.warning("devices.login_check_failed", exc_info=True)
+            return False
+
+    async def send(self, message: dict[str, Any]) -> None:
+        async with asyncio.timeout(SEND_SECONDS):
+            await self.websocket.send_text(json.dumps(message))
+
+    async def close(self, code: int) -> None:
+        self.fail_open("disconnected", "the device was disconnected")
+        with contextlib.suppress(Exception):
+            async with asyncio.timeout(SEND_SECONDS):
+                await self.websocket.close(code)
+
+    async def request(
+        self, session: dict[str, str], action: str, params: dict[str, Any], timeout_ms: int
+    ) -> dict[str, Any]:
+        """Send one request and return its data, or raise :class:`DeviceError`."""
+        if self._waiting >= MAX_WAITING:
+            raise DeviceError("busy", "too many requests are waiting for this device")
+        request_id = str(uuid.uuid4())
+        answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._open[request_id] = (session["id"], answer)
+        self._waiting += 1
+        try:
+            async with self._turn:
+                if not answer.done() and not await asyncio.to_thread(self.login_ok):
+                    await self.close(CLOSE_LOGIN)
+                if not answer.done():
+                    self.last_active = time.time()
+                    try:
+                        await self.send(
+                            {
+                                "type": "request",
+                                "id": request_id,
+                                "session": session,
+                                "action": action,
+                                "params": params,
+                                "timeout_ms": timeout_ms,
+                            }
+                        )
+                        # The device answers "timeout" itself; this is for one that cannot.
+                        await asyncio.wait({answer}, timeout=timeout_ms / 1000 + 3)
+                        if not answer.done():
+                            await self.cancel(request_id)
+                            raise DeviceError("timeout", "the device did not answer in time")
+                    except (TimeoutError, RuntimeError, WebSocketDisconnect):
+                        await self.close(1011)
+                result = answer.result()
+        finally:
+            self._waiting -= 1
+            self._open.pop(request_id, None)
+        if result.get("ok") is True:
+            data = result.get("data")
+            return data if isinstance(data, dict) else {}
+        error = result.get("error")
+        error = error if isinstance(error, dict) else {}
+        raise DeviceError(
+            _clean(error.get("code"), 30) or "failed", _clean(error.get("message"), 300)
+        )
+
+    async def cancel(self, request_id: str) -> None:
+        with contextlib.suppress(TimeoutError, RuntimeError, WebSocketDisconnect):
+            await self.send({"type": "cancel", "id": request_id})
+
+    async def cancel_session(self, ws_id: str) -> None:
+        """The chat was stopped: give up on everything it asked for."""
+        for request_id, (session_id, answer) in list(self._open.items()):
+            if session_id == ws_id and not answer.done():
+                self._fail(answer, "cancelled", "the chat was stopped")
+                await self.cancel(request_id)
+
+    def fail_open(self, code: str, message: str, session_id: str | None = None) -> None:
+        for owner, answer in self._open.values():
+            if session_id in (None, owner):
+                self._fail(answer, code, message)
+
+    @staticmethod
+    def _fail(answer: asyncio.Future[dict[str, Any]], code: str, message: str) -> None:
+        if not answer.done():
+            answer.set_result({"ok": False, "error": {"code": code, "message": message}})
+
+    def receive(self, message: dict[str, Any]) -> None:
+        kind = message.get("type")
+        if kind == "status":
+            self.status(message)
+        elif kind == "result":
+            _, answer = self._open.get(str(message.get("id")), ("", None))
+            if answer is not None and not answer.done():
+                self.last_active = time.time()
+                answer.set_result(message)
+        elif kind == "stopped":
+            self.fail_open("stopped", "", str(message.get("session")))
+
+
+class DeviceRegistry:
+    def __init__(self) -> None:
+        self._devices: dict[tuple[str, str], Device] = {}
+        # Sent away by their owner, by name, until allowed again.
+        self._blocked: dict[tuple[str, str], str] = {}
+
+    def of(self, user_id: str) -> list[Device]:
+        """The user's devices, the most recently active first."""
+        mine = [d for d in self._devices.values() if user_id and d.user_id == user_id]
+        return sorted(mine, key=lambda d: d.last_active, reverse=True)
+
+    def get(self, user_id: str, device_id: str) -> Device | None:
+        return self._devices.get((user_id, device_id))
+
+    def overview(self, user_id: str) -> list[dict[str, Any]]:
+        blocked = [
+            {"device_id": device_id, "name": name, "connected": False}
+            for (owner, device_id), name in self._blocked.items()
+            if owner == user_id
+        ]
+        return [d.describe() for d in self.of(user_id)] + blocked
+
+    def refusal(self, device: Device) -> int | None:
+        """The code to close the device with, or None when it may stay."""
+        key = (device.user_id, device.id)
+        if key in self._blocked:
+            return CLOSE_DISCONNECTED
+        if key not in self._devices and len(self.of(device.user_id)) >= MAX_DEVICES:
+            return CLOSE_LIMIT
+        return None
+
+    async def add(self, device: Device) -> int | None:
+        """Take the device in, in place of its older connection."""
+        refused = self.refusal(device)
+        if refused is not None:
+            return refused
+        key = (device.user_id, device.id)
+        old = self._devices.get(key)
+        self._devices[key] = device
+        if old is not None:
+            await old.close(CLOSE_REPLACED)
+        return None
+
+    def remove(self, device: Device) -> None:
+        device.fail_open("disconnected", "the device lost its connection")
+        key = (device.user_id, device.id)
+        if self._devices.get(key) is device:
+            del self._devices[key]
+
+    async def block(self, user_id: str, device_id: str) -> bool:
+        device = self.get(user_id, device_id)
+        if device is None:
+            return False
+        self._blocked[(user_id, device_id)] = device.name
+        self.remove(device)
+        await device.close(CLOSE_DISCONNECTED)
+        return True
+
+    def allow(self, user_id: str, device_id: str) -> bool:
+        return self._blocked.pop((user_id, device_id), None) is not None
+
+    async def logged_out(self, user_id: str) -> None:
+        """A login cannot be revoked one by one, so every device proves its own again."""
+        for device in self.of(user_id):
+            self.remove(device)
+            await device.close(CLOSE_LOGIN)
+
+
+def registry(app: Any) -> DeviceRegistry:
+    devices = getattr(app.state, "devices", None)
+    if devices is None:
+        devices = app.state.devices = DeviceRegistry()
+    return devices
+
+
+# -- the device's side ---------------------------------------------------------
+
+
+async def _read(websocket: WebSocket) -> dict[str, Any]:
+    """The next JSON object; raises ValueError for anything else."""
+    message = await websocket.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code") or 1000)
+    text = message.get("text")
+    if not isinstance(text, str) or len(text) > MAX_FRAME:
+        raise ValueError("not a text frame, or too large")
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    return data
+
+
+async def connect(websocket: WebSocket) -> None:
+    """``/v1/api/devices/connect``: a device for as long as it stays connected."""
+    # Browsers always send Origin and the apps never do.  A web page, also one
+    # of ours, has no business posing as a device.
+    if websocket.headers.get("origin") or not await asyncio.to_thread(
+        authenticate_websocket,
+        websocket,
+        audience=JWT_AUD_CONSOLE,
+        cookie_name=AUTH_COOKIE_CONSOLE,
+    ):
+        await websocket.close(1008)
+        return
+    auth = websocket.state.auth_result
+    if not auth.user_id or auth.has_scope("service"):
+        await websocket.close(1008)
+        return
+    await websocket.accept()
+    try:
+        async with asyncio.timeout(HELLO_SECONDS):
+            hello = await _read(websocket)
+        if hello.get("type") != "hello" or hello.get("protocol") != PROTOCOL:
+            raise ValueError("no hello for this protocol")
+        device = Device(websocket, auth.user_id, hello)
+        if not device.id:
+            raise ValueError("no device_id")
+    except WebSocketDisconnect:
+        return
+    except (ValueError, TimeoutError):
+        await websocket.close(1002)
+        return
+
+    if not await asyncio.to_thread(device.login_ok):
+        await device.close(CLOSE_LOGIN)
+        return
+    devices = registry(websocket.app)
+    refused = devices.refusal(device)
+    if refused is None:
+        # Before add(): from then on a chat may send its first request.
+        with contextlib.suppress(TimeoutError, RuntimeError, WebSocketDisconnect):
+            await device.send({"type": "welcome", "protocol": PROTOCOL})
+        refused = await devices.add(device)
+    if refused is not None:
+        await device.close(refused)
+        return
+    log.info("devices.connected", platform=device.platform)
+
+    async def _listen() -> int:
+        try:
+            while True:
+                device.receive(await _read(websocket))
+        except WebSocketDisconnect:
+            return 0
+        except ValueError:
+            return 1002
+        except RuntimeError:  # closed from our side meanwhile
+            return 0
+
+    async def _watch_login() -> int:
+        while True:
+            await asyncio.sleep(LOGIN_CHECK_SECONDS)
+            if not await asyncio.to_thread(device.login_ok):
+                return CLOSE_LOGIN
+
+    # Dead connections end _listen: uvicorn pings every 20 s and closes them.
+    tasks = [asyncio.create_task(_listen()), asyncio.create_task(_watch_login())]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        code = done.pop().result()
+        devices.remove(device)
+        if code:
+            await device.close(code)
+    finally:
+        for task in tasks:
+            task.cancel()
+        devices.remove(device)
+        log.info("devices.disconnected", platform=device.platform)
+
+
+# -- the owner's side ----------------------------------------------------------
+
+
+async def list_mine(request: Request) -> Response:
+    """GET /v1/api/devices"""
+    return JSONResponse({"devices": registry(request.app).overview(auth_user_id(request))})
+
+
+async def disconnect(request: Request) -> Response:
+    """POST /v1/api/devices/{device_id}/disconnect"""
+    ok = await registry(request.app).block(auth_user_id(request), request.path_params["device_id"])
+    return JSONResponse({"status": "ok"} if ok else {"error": "no such device"}, 200 if ok else 404)
+
+
+async def allow(request: Request) -> Response:
+    """POST /v1/api/devices/{device_id}/allow"""
+    ok = registry(request.app).allow(auth_user_id(request), request.path_params["device_id"])
+    return JSONResponse({"status": "ok"} if ok else {"error": "no such device"}, 200 if ok else 404)
+
+
+async def logged_out(request: Request) -> None:
+    """Called by the logout handler, which has no login checked for it."""
+    user_id = cookie_user_id(request, audience=JWT_AUD_CONSOLE, cookie_name=AUTH_COOKIE_CONSOLE)
+    if user_id:
+        await registry(request.app).logged_out(user_id)
+
+
+# -- the nodes' side -----------------------------------------------------------
+
+
+async def for_node(request: Request) -> Response:
+    """POST /v1/api/_internal/devices: list, use or cancel, for one chat.
+
+    ``user_id`` is who is writing in the chat.  Only its owner gets anywhere.
+    """
+    auth = getattr(request.state, "auth_result", None)
+    if auth is None or not auth.has_scope("service"):
+        return JSONResponse({"error": "service scope required"}, 403)
+    body = await read_json_or_400(request)
+    if isinstance(body, JSONResponse):
+        return body
+    ws_id, writer, op = (str(body.get(k) or "") for k in ("ws_id", "user_id", "op"))
+    workstream = await asyncio.to_thread(request.app.state.auth_storage.get_workstream, ws_id)
+    owner = str((workstream or {}).get("user_id") or "")
+    if not owner or writer != owner:
+        return _refused(DeviceError("not_owner", "only the owner of a chat can use their devices"))
+    devices = registry(request.app)
+    if op == "list":
+        return JSONResponse({"ok": True, "devices": [d.describe() for d in devices.of(owner)]})
+    if op == "cancel":
+        for device in devices.of(owner):
+            await device.cancel_session(ws_id)
+        return JSONResponse({"ok": True})
+
+    target = devices.get(owner, str(body.get("device_id") or ""))
+    action, params = body.get("action"), body.get("params")
+    timeout_ms = body.get("timeout_ms")
+    if op != "request" or not isinstance(action, str) or not isinstance(params, dict):
+        return JSONResponse({"error": "bad request"}, 400)
+    if not isinstance(timeout_ms, int) or not 0 < timeout_ms <= MAX_TIMEOUT_MS:
+        return JSONResponse({"error": "bad timeout_ms"}, 400)
+    if target is None:
+        return _refused(DeviceError("disconnected", "the device is not connected"))
+    if not target.enabled:
+        return _refused(DeviceError("off", ""))
+    title = _clean((workstream or {}).get("title")) or _clean((workstream or {}).get("name"))
+    try:
+        data = await target.request({"id": ws_id, "title": title}, action, params, timeout_ms)
+    except DeviceError as e:
+        return _refused(e)
+    return JSONResponse({"ok": True, "data": data})
+
+
+def _refused(error: DeviceError) -> JSONResponse:
+    return JSONResponse({"ok": False, "error": {"code": error.code, "message": error.detail}})

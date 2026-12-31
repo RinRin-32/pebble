@@ -3801,7 +3801,11 @@ class Pane {
             call_id: entry.callIds[0] || null,
           }),
         },
-      ).catch((err) => {
+      ).then((res) => {
+        // Only the owner's own yes counts for their computer.
+        if (res.status === 403)
+          this.addErrorMessage("You cannot approve this.");
+      }).catch((err) => {
         this.addErrorMessage("Connection error: " + err.message);
       });
     }
@@ -4819,7 +4823,8 @@ function _convApprovalHead(kickerText, items) {
   return head;
 }
 
-// The tools "Approve all" would stop asking about.
+// The tools "Approve all" would stop asking about.  A click on the owner's own
+// computer is asked about every time.
 function alwaysApproveNames(items) {
   return items
     .filter(
@@ -4827,6 +4832,7 @@ function alwaysApproveNames(items) {
         it.needs_approval &&
         it.func_name &&
         it.func_name !== "__budget_override__" &&
+        !it.every_time &&
         !it.error,
     )
     .map((it) => it.approval_label || it.func_name);
