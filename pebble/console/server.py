@@ -8094,7 +8094,13 @@ async def admin_coding_jobs(request: Request) -> JSONResponse:
     err = require_permission(request, "admin.users")
     if err:
         return err
-    jobs = await asyncio.to_thread(storage.coding_jobs, 100)
+
+    def _load() -> list[dict[str, Any]]:
+        jobs = storage.coding_jobs(100)
+        names = {r["repo_id"]: r["name"] for r in storage.list_repos(enabled_only=False)}
+        return [{**j, "repo_name": names.get(j["repo"], "")} for j in jobs]
+
+    jobs = await asyncio.to_thread(_load)
     active = {"running", "thinking", "attention"}
     return JSONResponse(
         {

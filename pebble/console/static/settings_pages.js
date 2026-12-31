@@ -471,7 +471,12 @@
         "coding-jobs": "Coding jobs",
         knowledge: "Knowledge",
       },
-      loads: { projects: "loadProjects", personas: "loadPersonas" },
+      loads: {
+        projects: "loadProjects",
+        personas: "loadPersonas",
+        "coding-jobs": "loadCodingJobs",
+        knowledge: "loadKnowledge",
+      },
     },
     {
       id: "tools",
@@ -479,7 +484,11 @@
       lead: "What agents can do.",
       icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3",
       tabs: { skills: "Skills", "skills-graph": "Map of skills", mcp: "MCP servers" },
-      loads: { skills: "loadSkills", mcp: "loadMcpServers" },
+      loads: {
+        skills: "loadSkills",
+        "skills-graph": "loadSkillsMap",
+        mcp: "loadMcpServers",
+      },
     },
     {
       id: "automation",
@@ -559,10 +568,14 @@
       render: (root) => {
         const nav = el("nav", "set-seg set-tabs");
         nav.setAttribute("aria-label", entry.label);
+        let current;
         for (const [other, label] of openTabs(entry)) {
           const b = el("button", "", label);
           b.type = "button";
-          if (other === tab) b.setAttribute("aria-current", "page");
+          if (other === tab) {
+            b.setAttribute("aria-current", "page");
+            current = b;
+          }
           b.addEventListener("click", () => {
             window.TS_SHELL.settings.open(other);
             document.querySelector(".set-tabs [aria-current]")?.focus();
@@ -571,6 +584,11 @@
         }
         const box = el("div");
         root.append(...(openTabs(entry).length > 1 ? [nav] : []), box);
+        // On a phone the row of tabs can be wider than the screen.
+        // It has no size before the settings are on the screen.
+        queueMicrotask(() => {
+          nav.scrollLeft = current.offsetLeft - nav.offsetLeft - 40;
+        });
         if (entry.loads[tab]) window[entry.loads[tab]](box);
         else renderEntry({ ...entry, tabs: { [tab]: entry.tabs[tab] } }, box);
       },
@@ -701,7 +719,9 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model|skill|mcp|project|persona)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|model|skill|mcp|project|persona|note)-([\w-]+)$/.exec(
+        id,
+      );
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
@@ -711,6 +731,7 @@
           mcp: ["mcp", window.mcpPage],
           project: ["projects", window.projectPage],
           persona: ["personas", window.personaPage],
+          note: ["knowledge", window.notePage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;
       }
