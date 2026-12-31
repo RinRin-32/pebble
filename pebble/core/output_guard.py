@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 from pebble.core import fence
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
 # -- Priority 1: Prompt injection markers (HIGH) ---------------------------
 
@@ -82,11 +82,13 @@ _RE_CAMO_CAPS_ACTION = re.compile(
 
 # -- Priority 2: Credential / secret leakage (HIGH) ------------------------
 
-_RE_PRIVATE_KEY_BLOCK = re.compile(
-    r"-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----"
-    r"[\s\S]*?"
-    r"-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----",
-)
+# Private keys, connection strings and env lines are searched in steps, see
+# ``_private_keys`` and the functions below it: one pattern over the whole of
+# them goes through the rest of a long line again for every possible start, and
+# no chat of the node gets a turn meanwhile.
+_KEY_KIND = r"\s+(?:RSA\s+|EC\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----"
+_RE_PRIVATE_KEY_BEGIN = re.compile("-----BEGIN" + _KEY_KIND)
+_RE_PRIVATE_KEY_END = re.compile("-----END" + _KEY_KIND)
 # Database connection strings AND http(s) URLs that carry RFC-3986
 # userinfo (``user:pass@host``).  Adding http(s) here means a
 # misconfigured ``OPENAI_BASE_URL=https://user:pass@host`` that lands
@@ -100,12 +102,15 @@ _RE_PRIVATE_KEY_BLOCK = re.compile(
 # enumerating drivers is a losing game, the suffix shape isn't.
 # Schemes are case-insensitive per RFC 3986, hence IGNORECASE:
 # ``POSTGRESQL://`` leaks the same password ``postgresql://`` does.
-_RE_CONNECTION_STRING = re.compile(
+_RE_CONNECTION_USER = re.compile(
     r"(?:postgresql|mysql|mongodb|rediss?|amqps?|sqlite|https?)(?:\+[a-z0-9]*)?"
-    r"://[^:@\s]+:[^@\s]+@",
+    r"://[^:@\s]+:",
     re.IGNORECASE,
 )
-_RE_ENV_SECRET_LINE = re.compile(r"[A-Z][A-Z_0-9]+=\S+")
+_RE_PASSWORD_END = re.compile(r"[@\s]")
+# Starts only where such a word starts, and leaves digits and "_" before the
+# first letter out of the name.
+_RE_ENV_SECRET_LINE = re.compile(r"(?<![A-Z_0-9])([0-9_]*)([A-Z][A-Z_0-9]+)=\S+")
 _RE_ENV_SECRET_KEY = re.compile(
     r"(?:^|_)(?:SECRET|TOKEN|PASSWORD|CREDENTIAL|DSN)(?:_|$)"
     r"|(?:^|_)KEY(?:_|$)"
@@ -557,6 +562,46 @@ _BUILTIN_OG_PATTERNS: list[OutputGuardPatternDef] = [
 ]
 
 
+# -- Searches in steps ------------------------------------------------------
+
+
+def _private_keys(text: str) -> Iterator[tuple[int, int]]:
+    """Where private keys are, each from its BEGIN line to the next END line."""
+    at = 0
+    while begin := _RE_PRIVATE_KEY_BEGIN.search(text, at):
+        end = _RE_PRIVATE_KEY_END.search(text, begin.end())
+        if end is None:
+            return
+        yield begin.start(), end.end()
+        at = end.end()
+
+
+def _connection_passwords(text: str) -> Iterator[tuple[int, int]]:
+    """Where the passwords in ``scheme://user:password@host`` are."""
+    at = 0
+    end = -1
+    while user := _RE_CONNECTION_USER.search(text, at):
+        at = user.end()
+        if end < at:
+            stop = _RE_PASSWORD_END.search(text, at)
+            if stop is None:
+                return
+            end = stop.start()
+        if text[end] == "@" and end > at:
+            yield at, end
+            at = end + 1
+
+
+def _cut(text: str, places: Iterator[tuple[int, int]], label: str) -> str:
+    """Put *label* in the place of each of *places*."""
+    kept = []
+    at = 0
+    for start, end in places:
+        kept += [text[at:start], label]
+        at = end
+    return "".join([*kept, text[at:]])
+
+
 # -- Check functions (one per priority tier) --------------------------------
 
 
@@ -604,22 +649,21 @@ def _check_credentials(
             risk = "high"
             break  # one hit is enough to flag + trigger redaction
 
-    if _RE_PRIVATE_KEY_BLOCK.search(text):
+    if any(_private_keys(text)):
         _add_flag(flags, "credential_leak")
         flags.append("private_key_leak")
         ann.append("Output contains a PEM-encoded private key block.")
         found = True
         risk = "high"
 
-    if _RE_CONNECTION_STRING.search(text):
+    if any(_connection_passwords(text)):
         _add_flag(flags, "credential_leak")
         flags.append("connection_string_leak")
         ann.append("Output contains a connection string with embedded credentials.")
         found = True
         risk = "high"
 
-    env_lines = _RE_ENV_SECRET_LINE.findall(text)
-    if any(_RE_ENV_SECRET_KEY.search(ln.split("=", 1)[0]) for ln in env_lines):
+    if any(_RE_ENV_SECRET_KEY.search(m[2]) for m in _RE_ENV_SECRET_LINE.finditer(text)):
         _add_flag(flags, "credential_leak")
         flags.append("env_file_leak")
         ann.append("Output contains .env-style assignments with secret-bearing keys.")
@@ -651,18 +695,13 @@ def redact_credentials(text: str) -> str:
 
 def _redact_credentials(text: str) -> str:
     """Replace detected credentials with redaction markers."""
-    result = _RE_PRIVATE_KEY_BLOCK.sub("[REDACTED:private_key]", text)
-
-    def _redact_conn(m: re.Match[str]) -> str:
-        return re.sub(r"://([^:@\s]+):([^@\s]+)@", r"://\1:[REDACTED:password]@", m.group())
-
-    result = _RE_CONNECTION_STRING.sub(_redact_conn, result)
+    result = _cut(text, _private_keys(text), "[REDACTED:private_key]")
+    result = _cut(result, _connection_passwords(result), "[REDACTED:password]")
     for pattern, redact_type in _CREDENTIAL_PATTERNS:
         result = pattern.sub(f"[REDACTED:{redact_type}]", result)
 
     def _redact_env(m: re.Match[str]) -> str:
-        key = m.group().split("=", 1)[0]
-        return key + "=[REDACTED:secret]" if _RE_ENV_SECRET_KEY.search(key) else m.group()
+        return m[1] + m[2] + "=[REDACTED:secret]" if _RE_ENV_SECRET_KEY.search(m[2]) else m[0]
 
     result = _RE_ENV_SECRET_LINE.sub(_redact_env, result)
 
@@ -847,22 +886,21 @@ def _check_credentials_complex(
     risk = "none"
     found = False
 
-    if _RE_PRIVATE_KEY_BLOCK.search(text):
+    if any(_private_keys(text)):
         _add_flag(flags, "credential_leak")
         _add_flag(flags, "private_key_leak")
         ann.append("Output contains a PEM-encoded private key block.")
         found = True
         risk = "high"
 
-    if _RE_CONNECTION_STRING.search(text):
+    if any(_connection_passwords(text)):
         _add_flag(flags, "credential_leak")
         _add_flag(flags, "connection_string_leak")
         ann.append("Output contains a connection string with embedded credentials.")
         found = True
         risk = "high"
 
-    env_lines = _RE_ENV_SECRET_LINE.findall(text)
-    if any(_RE_ENV_SECRET_KEY.search(ln.split("=", 1)[0]) for ln in env_lines):
+    if any(_RE_ENV_SECRET_KEY.search(m[2]) for m in _RE_ENV_SECRET_LINE.finditer(text)):
         _add_flag(flags, "credential_leak")
         _add_flag(flags, "env_file_leak")
         ann.append("Output contains .env-style assignments with secret-bearing keys.")
@@ -888,16 +926,11 @@ def _redact_credentials_complex(text: str) -> str:
     Uses targeted sub-replacement to preserve context (protocol, username)
     in connection strings and PEM block boundaries.
     """
-    result = _RE_PRIVATE_KEY_BLOCK.sub("[REDACTED:private_key]", text)
-
-    def _redact_conn(m: re.Match[str]) -> str:
-        return re.sub(r"://([^:@\s]+):([^@\s]+)@", r"://\1:[REDACTED:password]@", m.group())
-
-    result = _RE_CONNECTION_STRING.sub(_redact_conn, result)
+    result = _cut(text, _private_keys(text), "[REDACTED:private_key]")
+    result = _cut(result, _connection_passwords(result), "[REDACTED:password]")
 
     def _redact_env(m: re.Match[str]) -> str:
-        key = m.group().split("=", 1)[0]
-        return key + "=[REDACTED:secret]" if _RE_ENV_SECRET_KEY.search(key) else m.group()
+        return m[1] + m[2] + "=[REDACTED:secret]" if _RE_ENV_SECRET_KEY.search(m[2]) else m[0]
 
     result = _RE_ENV_SECRET_LINE.sub(_redact_env, result)
 
