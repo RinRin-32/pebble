@@ -371,8 +371,10 @@ async def _run_gateway(
 def main() -> None:
     """Parse arguments, initialize storage, and run adapters."""
     from pebble.channels._http import create_channel_app
+    from pebble.core.protect import protect_process
     from pebble.core.storage._registry import get_storage, init_storage
 
+    protect_process()
     parser = _build_parser()
     args = parser.parse_args()
 

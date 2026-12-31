@@ -105,7 +105,9 @@ An mTLS listener rejects plain-HTTP probes at the socket, so
 `docker/healthcheck.py` falls back to HTTPS when the plain probe fails:
 it presents the node's own cert as the client cert and pins the cluster
 CA, using the PEM files the server writes at boot under
-`$PEBBLE_TLS_PEM_DIR` (default `<tmpdir>/turnstone-tls`). The probe
+`$PEBBLE_TLS_PEM_DIR` (default `<tmpdir>/turnstone-tls`). It runs without
+the container's environment, so `docker/entrypoint.sh` notes that folder in
+`/run/pebble/tls-pem-dir` for it. The probe
 dials `localhost` for the TLS attempt — the internal CA issues DNS SANs
 only, so a literal-IP URL would fail verification. Cert renewal rewrites
 the PEM dir alongside the live listener swap, so the probe's client cert

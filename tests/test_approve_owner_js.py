@@ -33,7 +33,7 @@ function pane(items) {{
   const p = Object.create(Pane.prototype);
   Object.assign(p, {{
     approvalCycles: new Map(), wsId: "ws", _base: "", errors: [],
-    inputEl: {{ focus() {{}} }}, _proc: {{ refresh() {{}} }},
+    inputEl: {{ focus() {{}} }}, _proc: {{ refresh() {{}} }}, _live: {{ approvals() {{}} }},
     isNearBottom: () => true, scrollToBottom() {{}}, _reconcileSendDisabled() {{}},
     addErrorMessage(m) {{ this.errors.push(m); }},
   }});

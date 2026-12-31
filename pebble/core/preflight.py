@@ -11,7 +11,7 @@ to diagnose during development.
 So this reports them as a checklist with the fix attached, rather than leaving
 the operator to rediscover each symptom.  Run it inside a node::
 
-    docker compose exec node-1 /app/.venv/bin/python -m pebble.core.preflight
+    docker compose exec node-1 /app/.venv/bin/python -P -m pebble.core.preflight
 
 Checks are advisory: dispatch degrades sensibly when a capability is missing
 (no Nix means the base image's runtimes, no codegraph means more grepping), so
@@ -149,10 +149,40 @@ def _check_claude_auth() -> Check:
         "claude auth",
         False,
         "no API key and no mounted login",
-        "Set ANTHROPIC_API_KEY in .env, or bind-mount ~/.claude "
+        "Set ANTHROPIC_API_KEY in .env, or log in with a folder for the agents "
         "(see compose.override.yaml.example)",
         severity=SEVERITY_OPTIONAL,
     )
+
+
+def _check_login_mounts() -> Check:
+    from pebble.core import compose_check
+
+    try:
+        found = compose_check.in_mountinfo(Path("/proc/self/mountinfo").read_text())
+    except OSError:  # not Linux
+        found = []
+    if found:
+        return Check(
+            "login mounts",
+            False,
+            f"{', '.join(found)}: your own folder from the host, writable. "
+            "A command here can add a hook that runs on the host as you",
+            compose_check.FIX,
+        )
+    return Check("login mounts", True, "no CLI folder of the host is writable here")
+
+
+def _check_exposed_secrets() -> Check:
+    from pebble.core import protect
+
+    found = protect.exposed_secrets()
+    if found:
+        fixes = [protect.FIX] if any(not f.tool for f in found) else []
+        fixes += [protect.TOOL_FIX] if any(f.tool for f in found) else []
+        detail = "; ".join(f.what for f in found)
+        return Check("secrets", False, detail, " ".join(fixes), SEVERITY_OPTIONAL)
+    return Check("secrets", True, "no process shows them to commands")
 
 
 def _check_opencode_auth() -> Check:
@@ -295,6 +325,8 @@ def run_all() -> list[Check]:
         _check_agents(),
         _check_claude_auth(),
         _check_opencode_auth(),
+        _check_login_mounts(),
+        _check_exposed_secrets(),
         _check_nix(),
         _check_codegraph(),
         _check_path(),
@@ -318,7 +350,7 @@ def format_report(checks: list[Check]) -> str:
         lines.append(f"{len(failed)} required check(s) failing — dispatch will not work.")
     elif degraded:
         lines.append(
-            f"Ready, with {len(degraded)} optional capability disabled "
+            f"Ready, with {len(degraded)} optional check(s) failing "
             "(dispatch degrades rather than breaking)."
         )
     else:
@@ -327,6 +359,9 @@ def format_report(checks: list[Check]) -> str:
 
 
 def main() -> int:
+    from pebble.core.protect import protect_process
+
+    protect_process()
     checks = run_all()
     print(format_report(checks))
     return 1 if any(not c.ok and c.severity == SEVERITY_REQUIRED for c in checks) else 0

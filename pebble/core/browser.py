@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 
 from pebble.core import secret_cipher
-from pebble.core.config import get_browser_url
+from pebble.core.config import get_browser_headers, get_browser_url
 
 VIEW_ACTIONS = ("open", "look", "read", "scroll", "back", "close")
 ACT_ACTIONS = ("click", "fill", "select", "press")
@@ -38,7 +38,7 @@ class BrowserUnavailableError(Exception):
 
 def _post(url: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
     try:
-        resp = httpx.post(url, json=body, timeout=timeout)
+        resp = httpx.post(url, json=body, headers=get_browser_headers(), timeout=timeout)
         data = resp.json()
     except (httpx.HTTPError, ValueError) as e:
         raise BrowserUnavailableError(f"the browser is not reachable ({type(e).__name__})") from e

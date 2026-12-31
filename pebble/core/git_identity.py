@@ -8,29 +8,21 @@ a person did.  Without this, work an agent produced is indistinguishable from
 the operator's own commits, which is exactly the attribution you want when
 something needs explaining later.
 
-**Credentials** — what may be pushed, and where.  A token arrives by
-environment and is handed to git through an askpass helper.  The helper is
-scoped to a single host: git passes the prompt text (which carries the host)
-as ``argv[1]``, so a remote pointing anywhere else gets nothing.  That matters
-because the thing running these commands is a coding agent working from a
-model's plan — if it adds a remote to some other server, the operator's token
-must not follow it there.
-
-The token is never written to disk, never embedded in a remote URL (where it
-would land in ``.git/config`` and in any diff of it), and never logged.  The
-askpass script itself holds no secret: it reads the token from the environment
-at call time.
+**Credentials** — what may be pushed, and where.  Which token a user's push
+spends is decided here (:func:`resolve_for_user`).  Git itself never gets it:
+the thing running these commands is a coding agent working from a model's plan,
+so :mod:`pebble.core.git_proxy` adds the token on the way to the host, for one
+repository.  The token is never written to disk, never put in a remote URL and
+never logged.
 """
 
 from __future__ import annotations
 
 import os
-import stat
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+from pebble.core.env import scrubbed_env
 from pebble.core.log import get_logger
 
 log = get_logger(__name__)
@@ -46,53 +38,6 @@ DEFAULT_AUTHOR_EMAIL = "pebble@users.noreply.github.com"
 #: GitHub accepts any username when the password is a token; this is the
 #: conventional placeholder and is what the token's own identity overrides.
 DEFAULT_USER = "x-access-token"
-
-_ASKPASS_SCRIPT = """#!/bin/sh
-# Hands the git token to exactly one host.
-#
-# git calls this with the prompt text as $1 -- "Username for 'https://host'" or
-# "Password for 'https://user@host'" -- so the host is checkable before any
-# secret is echoed.  A remote pointing somewhere else gets a non-zero exit and
-# no output, which git reports as an auth failure rather than leaking the
-# operator's credentials to an unexpected server.
-#
-# The comparison is EXACT, not a substring: matching "github.com" anywhere in
-# the prompt would also match "github.com.evil.net", which is a lookalike
-# domain away from handing the token to an attacker.  So the authority is
-# parsed out and compared whole.
-#
-# The scheme is checked BEFORE the host, and only https passes.  The host
-# parse below starts by discarding the scheme, so without this the right host
-# over plaintext -- http://github.com, or git:// -- was answered with the
-# token, putting a PAT on the wire in the clear.  A remote URL is attacker-
-# reachable input: bind_repo takes one.
-#
-# The scheme is cut from the FIRST "://", the same one the host parse uses,
-# so the two cannot disagree.  A substring test for "https://" anywhere in
-# the prompt would pass for http://host/x?y=https:// while the host parse
-# read the http authority -- checking a different URL from the one being
-# answered is how this class of bug survives review.
-host="${PEBBLE_GIT_HOST}"
-[ -n "$host" ] || exit 1
-
-scheme="${1%%://*}"      # everything before the first "://"
-scheme="${scheme##*\\'}"  # drop the prompt text up to the opening quote
-[ "$scheme" = "https" ] || exit 1
-
-url="${1#*://}"      # drop scheme and everything before it
-url="${url%%\\'*}"    # drop the closing quote and trailing prompt text
-url="${url##*@}"     # drop any userinfo
-url="${url%%/*}"     # drop any path
-url="${url%%:*}"     # drop any port
-[ "$url" = "$host" ] || exit 1
-
-case "$1" in
-  Username*) printf '%s\\n' "${PEBBLE_GIT_USER:-x-access-token}" ;;
-  *) printf '%s\\n' "${PEBBLE_GIT_TOKEN}" ;;
-esac
-"""
-
-_askpass_cache: str | None = None
 
 
 def git_token() -> str:
@@ -124,79 +69,6 @@ def author_identity() -> tuple[str, str]:
     return name or DEFAULT_AUTHOR_NAME, email or DEFAULT_AUTHOR_EMAIL
 
 
-def _askpass_path() -> str | None:
-    """Materialise the askpass helper, returning its path (or None).
-
-    Written at runtime rather than shipped as package data: git executes this
-    path directly, so it has to carry the exec bit, and package installers do
-    not reliably preserve one.  The file holds no secret — it reads the token
-    from the environment when git calls it — so a 0700 file in the temp dir is
-    the whole of it.
-    """
-    global _askpass_cache
-    if _askpass_cache and Path(_askpass_cache).is_file():
-        return _askpass_cache
-    try:
-        d = Path(tempfile.gettempdir()) / "pebble-git"
-        d.mkdir(parents=True, exist_ok=True)
-        p = d / "askpass.sh"
-        p.write_text(_ASKPASS_SCRIPT, encoding="utf-8")
-        p.chmod(stat.S_IRWXU)  # 0700 — owner only
-        _askpass_cache = str(p)
-        return _askpass_cache
-    except OSError:
-        log.warning("git.askpass_unavailable", exc_info=True)
-        return None
-
-
-def git_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Environment for git subprocesses: bot identity, and credentials if any.
-
-    ``GIT_TERMINAL_PROMPT=0`` stays set either way — with a token the askpass
-    helper answers, and without one git must fail fast instead of hanging a
-    tool call on a prompt nobody can see.
-    """
-    env = dict(base if base is not None else os.environ)
-    name, email = author_identity()
-    env.update(
-        {
-            "GIT_AUTHOR_NAME": name,
-            "GIT_AUTHOR_EMAIL": email,
-            "GIT_COMMITTER_NAME": name,
-            "GIT_COMMITTER_EMAIL": email,
-            "GIT_TERMINAL_PROMPT": "0",
-        }
-    )
-    token = git_token()
-    if not token:
-        return env
-    askpass = _askpass_path()
-    if askpass:
-        env["GIT_ASKPASS"] = askpass
-        env["PEBBLE_GIT_TOKEN"] = token
-        env["PEBBLE_GIT_HOST"] = git_host()
-        env["PEBBLE_GIT_USER"] = (
-            os.environ.get("PEBBLE_GIT_USER") or DEFAULT_USER
-        ).strip() or DEFAULT_USER
-    return env
-
-
-def agent_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """Git env plus ``GH_TOKEN``, for a dispatched coding agent.
-
-    The agent CLIs reach for ``gh`` on their own when asked to open a pull
-    request — it is the interface they already know — and ``gh`` authenticates
-    straight from ``GH_TOKEN`` with no login step and no config file.  So the
-    one token serves both paths: git push via askpass, ``gh`` via the
-    environment.
-    """
-    env = git_env(base)
-    token = git_token()
-    if token:
-        env.setdefault("GH_TOKEN", token)
-    return env
-
-
 @dataclass(frozen=True)
 class ResolvedCredential:
     """Which token a push will use, and where it came from.
@@ -221,6 +93,20 @@ class ResolvedCredential:
     @property
     def ok(self) -> bool:
         return bool(self.token)
+
+
+def instance_credential() -> ResolvedCredential:
+    """The instance's token, for work no user asked for."""
+    token = git_token()
+    return ResolvedCredential(
+        token=token, host=git_host(), login="", source="instance" if token else "none"
+    )
+
+
+def git_user(cred: ResolvedCredential) -> str:
+    """Username that goes with the token.  GitHub takes any."""
+    configured = "" if cred.source == "user" else os.environ.get("PEBBLE_GIT_USER", "").strip()
+    return cred.login or configured or DEFAULT_USER
 
 
 def resolve_for_user(
@@ -268,9 +154,9 @@ def resolve_for_user(
                     source="user",
                 )
     if may_use_instance:
-        token = git_token()
-        if token:
-            return ResolvedCredential(token=token, host=git_host(), login="", source="instance")
+        instance = instance_credential()
+        if instance.ok:
+            return instance
     return ResolvedCredential(token="", host=git_host(), login="", source="none", error=fault)
 
 
@@ -283,9 +169,8 @@ def url_has_userinfo(url: str) -> bool:
     legitimate URLs.  Only the authority — between ``://`` and the first
     ``/``, ``?`` or ``#`` — can hold userinfo.
 
-    Matters because git consumes in-URL credentials directly and never calls
-    the askpass helper, so a URL like this bypasses every control the helper
-    enforces.
+    Matters because git consumes in-URL credentials directly, so a URL like
+    this bypasses every control in :mod:`pebble.core.git_proxy`.
     """
     text = (url or "").strip()
     if "://" not in text:
@@ -296,11 +181,7 @@ def url_has_userinfo(url: str) -> bool:
     return "@" in authority
 
 
-#: Every env var that can hand git or gh a credential.  Listed in one place
-#: because :func:`env_for_credential` has to be able to take them AWAY: an
-#: env inherited from the process carries the instance token on any node
-#: configured with one, and a caller who resolved no credential must not
-#: silently push as the operator.
+#: Every env var that can hand git or gh a credential.
 CREDENTIAL_VARS = (
     "GIT_ASKPASS",
     "SSH_ASKPASS",
@@ -315,23 +196,16 @@ CREDENTIAL_VARS = (
 )
 
 
-def env_for_credential(
-    cred: ResolvedCredential, base: dict[str, str] | None = None
-) -> dict[str, str]:
-    """Git/gh environment for a specific resolved credential.
+def identity_env(cred: ResolvedCredential, base: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for git: who commits, and no credential at all.
 
-    A credential that did NOT resolve produces an env with every credential
-    variable stripped, not merely one where none were added.  The base is the
-    process environment, which on a node holding ``PEBBLE_GIT_TOKEN`` would
-    otherwise let git authenticate as the instance for a user who has linked
-    nothing — the push succeeds, the audit trail names the bot, and the
-    console says the user dispatched it.  Failing to add a credential and
-    removing the ambient one are different acts, and only the second is safe.
+    Use :func:`pebble.core.git_proxy.git_access` for what needs the remote.
+    Prompting is off, so git fails fast instead of hanging a tool call on a
+    question nobody can see.
     """
-    env = dict(base if base is not None else os.environ)
-    if not cred.ok:
-        for var in CREDENTIAL_VARS:
-            env.pop(var, None)
+    env = dict(base) if base is not None else scrubbed_env()
+    for var in CREDENTIAL_VARS:
+        env.pop(var, None)
     name, email = author_identity()
     if cred.source == "user" and cred.login:
         # Attribute to the user's own GitHub identity when we know it, so the
@@ -347,16 +221,6 @@ def env_for_credential(
             "GIT_TERMINAL_PROMPT": "0",
         }
     )
-    if not cred.ok:
-        return env
-    askpass = _askpass_path()
-    if askpass:
-        env["GIT_ASKPASS"] = askpass
-        env["PEBBLE_GIT_TOKEN"] = cred.token
-        env["PEBBLE_GIT_HOST"] = cred.host
-        env["PEBBLE_GIT_USER"] = cred.login or DEFAULT_USER
-    env["GH_TOKEN"] = cred.token
-    env["GH_HOST"] = cred.host
     return env
 
 

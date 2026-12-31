@@ -128,10 +128,13 @@ Each item's `execute` callable is invoked:
 - `browser` -- opening a page, like `web_fetch`. `click`, `fill`, `select` and
   `press` have their own approval (`browser_act`), which Smart Approvals never
   gives by itself; looking around on an open page does not ask
-- `computer` -- looking and scrolling (`computer`), and separately `click`, `type`
+- `computer` -- looking and scrolling (`computer`), and separately `open`, `click`, `type`
   and `key` (`computer_act`). Those ask every time: "Always", tool policies that
   allow, `auto_approve`, full access and Smart Approvals do not answer them. Only
   the owner of the chat can approve either kind
+- `calendar` and `reminders` -- looking (`calendar`, `reminders`), and separately
+  every change (`calendar_change`, `reminders_change`), which asks every time like
+  `computer_act`
 - `open_preview` -- **URL targets only** (network access, gated like `web_fetch`);
   file-path and `attachment:` targets are local reads and run unprompted like
   `read_file`
@@ -170,6 +173,8 @@ Every tool defines a `primary_key`. The mapping is:
 | `open_preview` | `target`  |
 | `browser` | `action`  |
 | `computer` | `action`  |
+| `calendar` | `action`  |
+| `reminders` | `action`  |
 | `task_agent` | `prompt`    |
 | `memory`     | `name`      |
 | `recall`     | `query`     |
@@ -191,7 +196,7 @@ Execute a bash command and return stdout + stderr.
 | `timeout` | integer | no      | Timeout in seconds (1-600). Omit to use the global `tools.timeout` setting (typically 120s). |
 | `stop_on_error` | boolean | no | Enable `set -e` so the script exits on the first command failure. Default false. |
 
-- **What it does**: Runs the command in a subprocess with a configurable timeout. Commands are sanitized and checked against a blocklist (e.g. `rm -rf /`). Environment variables containing secrets are scrubbed (`*_KEY`, `*_SECRET`, `*_TOKEN`, etc.).
+- **What it does**: Runs the command in a subprocess with a configurable timeout. Commands are sanitized and checked against a blocklist (e.g. `rm -rf /`). Environment variables containing secrets are scrubbed (`*_KEY`, `*_SECRET`, `*_TOKEN`, URLs with a password in them, etc.).
 - **Output format**: Stdout is returned directly. Stderr lines are prefixed with `[stderr]` so the model can distinguish them. When the command itself redirects stderr to stdout (`2>&1`), no prefix is added. Output exceeding 256KB is truncated (head + tail preserved, middle replaced with a truncation notice).
 - **Auto-approve**: No -- requires user confirmation.
 - **Agent availability**: `task_agent` only.
@@ -375,10 +380,8 @@ Each chat has its own session. The approval names the
 element and page. If either has changed by the time you answer, nothing is
 clicked and the agent has to look again.
 
-You can watch: a **Browser** tab opens in the side panel when the agent starts,
-with the address, the title and a ring where it clicks. Close it any time and
-reopen it with **Show browser** in the chat. On a phone the chat has a small
-live picture; tap it for full screen.
+You can watch in the [live window](#live-window), with the address, the title
+and a ring where the agent clicks.
 
 In a chat you own, **Take over** lets you use the page yourself, for example to
 log in, and the agent waits until you press **Hand back**. On a phone, tap and
@@ -393,6 +396,25 @@ asked before every click and all typing, whatever is set to approve by itself.
 
 ---
 
+### Live window
+
+Opens over the chat when the agent starts using the browser or an app on your
+Mac, and shows what it sees. For an app that is one picture per step, the same
+one the model gets, with a ring where it clicked and the step ("4 of 9") when
+several were approved together.
+
+- Drag it by its title, resize it at the corner. Both also work with the arrow
+  keys. It stays inside the messages and moves out of the way of approvals.
+- **–** makes it small, above the message box. On phones it is always small; tap
+  it for full screen, which ends when an approval comes.
+- **Side** docks it to the side panel.
+- **×** closes it for this turn; **Show live view** brings it back.
+- **Stop** stops the agent, like the button at the message box.
+
+Place, size and form are remembered per person in each browser. Everyone who can
+read a chat can watch its browser. Pictures of your Mac go to you alone, and the
+window keeps only the newest one, in memory.
+
 ### computer
 
 Use an app on the chat owner's own Mac. Offered when their Mac is connected with
@@ -400,20 +422,61 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 
 | Parameter | Type   | Required | Description |
 |-----------|--------|----------|-------------|
-| `action`  | string | yes      | `list_apps`, `observe`, `click`, `type`, `key`, `scroll` or `end`. |
-| `app`     | string | no       | For `observe`: bundle id. |
+| `action`  | string | yes      | `list_apps`, `observe`, `open`, `click`, `type`, `key`, `scroll` or `end`. |
+| `app`     | string | no       | For `observe` and `open`: bundle id. |
 | `ref`     | string | no       | Element from the last result, such as `e12`. |
 | `x`, `y`  | number | no       | For `click` without a `ref`: pixels in the last screenshot. |
 | `button`, `count` | string, integer | no | For `click`. Default one left click. |
 | `text`    | string | no       | For `type`. |
 | `keys`    | string | no       | For `key`, such as `cmd+n`. |
-| `direction`, `amount` | string, integer | no | For `scroll`. |
+| `direction`, `amount` | string, integer | no | For `scroll`: notches of 3 lines, 1 to 50, default 3. |
 | `find`    | string | no       | For `observe`: list only elements containing this text. |
 
 Every action returns the window as it is afterwards, with a screenshot if the
 model can see. The approval names the Mac, app, window and element, and shows the
 text line by line as it will be typed, at most 50 lines. If the
 window changed by the time you answer, nothing happens and the agent looks again.
+
+---
+
+### calendar
+
+The chat owner's own calendar, on a connected [device](devices.md) that shares it.
+Not for sub-agents.
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `calendars`, `events`, `read`, `create`, `update` or `delete`. |
+| `id`      | string | no       | Event, for `read`, `update` and `delete`. |
+| `calendar_id` | string | no   | For `create`, and to narrow down `events`. |
+| `title`, `location`, `notes` | string | no | On `update`, `location` and `notes` replace all that was there; empty removes it. |
+| `start`, `end` | string | no  | Time with offset, or a date for all-day events, where `end` is the last day. |
+| `all_day` | boolean | no      | Default false. |
+| `alert_minutes` | integer | no | Alert before the event. Only for `create`. |
+| `query`   | string | no       | For `events`: only those with this text. |
+
+Long notes are cut in lists, and `read` shows one event in full. The agent can only
+replace a location or notes it has read to the end, and the approval shows the old
+text too.
+
+Only events listed in the same chat can be changed. The approval shows title and
+time; if the event is a different one by then, nothing happens. Of a repeating
+event only the one occurrence changes. Events with other people in them can only be read.
+
+---
+
+### reminders
+
+The chat owner's own reminders, with the same rules as `calendar`.
+
+| Parameter | Type   | Required | Description |
+|-----------|--------|----------|-------------|
+| `action`  | string | yes      | `lists`, `items`, `read`, `create` or `complete`. |
+| `id`      | string | no       | Reminder, for `read` and `complete`. |
+| `list_id` | string | no       | For `create`, and to narrow down `items`. |
+| `title`, `notes` | string | no | For `create`. |
+| `due`     | string | no       | For `create`: time with offset, or a date. |
+| `done`    | boolean | no      | For `items` (default false) and `complete` (default true). |
 
 ---
 

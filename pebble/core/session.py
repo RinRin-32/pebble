@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Protocol
 
 import httpx
 
-from pebble.core import approval_text, computer, fence
+from pebble.core import agenda, approval_text, computer, fence
 from pebble.core.attachment_buffer import get_attachment_buffer
 from pebble.core.attachments import (
     IMAGE_SIZE_CAP as _ATTACH_IMAGE_SIZE_CAP,
@@ -71,7 +71,7 @@ from pebble.core.browser import (
     logins_of,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
-from pebble.core.devices import DeviceClient, DeviceError, step_hash
+from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -1522,6 +1522,13 @@ def _tool_turn_meta(
 # ---------------------------------------------------------------------------
 
 
+#: Coding agents reach for ``gh`` on their own, and flail when it has no login.
+_GH_NOTE = (
+    "\n\n(Note: `gh` has no login here. Pull requests are opened by pebble afterwards, "
+    "so leave your work in the worktree.)"
+)
+
+
 class ChatSession:
     # Open voice-mode connections (server.py), and whether the system prompt was
     # built for voice; ``send`` rebuilds it when the two disagree.
@@ -1677,6 +1684,9 @@ class ChatSession:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
+        # The newest picture of the owner's Mac, for the owner only (server.py).
+        self.computer_view: dict[str, Any] | None = None
+        self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
         # than one human is in the room. ``_shared_workstream`` flips True once
@@ -2261,6 +2271,8 @@ class ChatSession:
         if self._device_client is None or self._device_client.ws_id != self._ws_id:
             self._device_client = DeviceClient(self._ws_id, owner)
             self._computer_seen = None
+            self.computer_view = None
+            self._agenda_seen = agenda.Seen()
         return self._device_client
 
     def _resolve_rerank_client(self) -> RerankClient | None:
@@ -5419,10 +5431,10 @@ class ChatSession:
             tools = _without_tool(tools, "web_search")
         if not self._browser_url():
             tools = _without_tool(tools, "browser")
-        if any(t.get("function", {}).get("name") == "computer" for t in tools):
+        for name in {t.get("function", {}).get("name") for t in tools} & set(CAPABILITIES):
             devices = self._devices()
-            if devices is None or not devices.offers("computer"):
-                tools = _without_tool(tools, "computer")
+            if devices is None or not devices.offers(name):
+                tools = _without_tool(tools, name)
 
         # Gate MCP tools: only include when relevant MCP servers are
         # connected. Per-user variants (scope decision 0.2) keep the
@@ -8975,7 +8987,7 @@ class ChatSession:
                 it["func_args"] = {"path": it.get("path", "")}
             elif name == "web_fetch":
                 it["func_args"] = {"url": it.get("url", ""), "question": it.get("question", "")}
-            elif name in ("browser", "computer"):
+            elif name in ("browser", *CAPABILITIES):
                 it["func_args"] = it.get("judge_args", {})
             elif name == "web_search":
                 it["func_args"] = {"query": it.get("query", ""), "category": it.get("category", "")}
@@ -10300,6 +10312,8 @@ class ChatSession:
             "open_preview": self._prepare_open_preview,
             "browser": self._prepare_browser,
             "computer": self._prepare_computer,
+            "calendar": self._prepare_calendar,
+            "reminders": self._prepare_reminders,
             "tool_search": self._prepare_tool_search,
             "task_agent": self._prepare_task,
             "memory": self._prepare_memory,
@@ -11272,7 +11286,11 @@ class ChatSession:
             target = approval_text.visible(target)
             page_url = str(state.get("url", ""))
             shown = "" if action == "click" else "\n" + approval_text.typed(value)
-            body: dict[str, Any] = {"url": page_url, "value": value}
+            body: dict[str, Any] = {
+                "url": page_url,
+                "value": value,
+                "turn": state.get("turn", 0),
+            }
             if element:
                 body.update(ref=ref, expect=element)
             item.update(
@@ -11347,24 +11365,24 @@ class ChatSession:
             "find": text("find").strip(),
         }
 
-        if action in ("list_apps", "observe"):
+        if action in ("list_apps", "observe", "open"):
             device = devices.find("computer")
             if device is None:
                 return refuse("no Mac is connected with computer use switched on")
             name = computer.line(device.get("name"))
             item.update(device_id=str(device.get("device_id")), device=name)
             what = "list apps"
-            if action == "observe":
+            if action != "list_apps":
                 app = computer.line(text("app"), 200)
                 if not app:
-                    return refuse("observe needs an app, use action=list_apps")
-                what = f"look at {app}"
+                    return refuse(f"{action} needs an app, use action=list_apps")
+                what = f"look at {app}" if action == "observe" else f"open {app}"
                 item["params"] = {
                     "app": app,
                     "screenshot": bool(self._get_capabilities().supports_vision),
                 }
                 # Looking again at what is already open does not ask again.
-                item["needs_approval"] = not (
+                item["needs_approval"] = action == "open" or not (
                     seen and (seen["app"], seen["device_id"]) == (app, item["device_id"])
                 )
             item.update(
@@ -11372,6 +11390,8 @@ class ChatSession:
                 preview=f"    {what} on {name}",
                 judge_args={"action": action, "app": item["params"].get("app", ""), "device": name},
             )
+            if action == "open":
+                item.update(self._acting(item))
             return item
 
         if seen is None:
@@ -11440,7 +11460,7 @@ class ChatSession:
             direction = text("direction") or "down"
             if direction not in ("up", "down", "left", "right"):
                 return refuse("direction must be up, down, left or right")
-            params.update(direction=direction, amount=whole("amount", 5, 50))
+            params.update(direction=direction, amount=whole("amount", 3, 50))
             shown = f"scroll {direction}" + (f" over {target}" if target else "")
         place = computer.describe_place(view, seen["device"])
         acting = action in computer.ACT_ACTIONS
@@ -11454,12 +11474,76 @@ class ChatSession:
             item["preview"] += "\n" + approval_text.typed(typed)
             item["judge_args"]["text"] = typed
         if acting:
+            item.update(self._acting(item))
+        return item
+
+    @staticmethod
+    def _acting(item: dict[str, Any]) -> dict[str, Any]:
+        """What makes a step one the owner is asked about every time."""
+        return {
+            "approval_label": "computer_act",
+            "human_only": True,
+            "every_time": True,
+            "exact": True,
+            "grant": step_hash(item["device_id"], item["action"], item["params"]),
+        }
+
+    def _prepare_calendar(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        return self._prepare_agenda("calendar", call_id, args)
+
+    def _prepare_reminders(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        return self._prepare_agenda("reminders", call_id, args)
+
+    def _prepare_agenda(self, tool: str, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a call on the owner's calendar or reminders.
+
+        Looking can be allowed once; a change needs the owner, every time.
+        """
+
+        def refuse(why: str) -> dict[str, Any]:
+            return {
+                "call_id": call_id,
+                "func_name": tool,
+                "header": f"\u2717 {tool}: {why[:80]}",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {why}",
+            }
+
+        devices = self._devices()
+        if devices is None:
+            return refuse(f"only the owner of this chat can use their {tool}")
+        try:
+            plan = agenda.plan(tool, args, self._agenda_seen)
+        except ValueError as e:
+            return refuse(str(e))
+        device = devices.find(tool, plan.device_id)
+        if device is None:
+            return refuse(f"no device with {tool} switched on is connected")
+        name = computer.line(device.get("name"))
+        lines = [f"on {name}", plan.title, *plan.lines]
+        item: dict[str, Any] = {
+            "call_id": call_id,
+            "func_name": tool,
+            "header": f"\u2699 {tool}: {computer.line(plan.title, 200)}",
+            "preview": "\n".join(f"    {row}" for row in lines),
+            "needs_approval": plan.entry is None,  # else: what this chat was given before
+            "approval_label": tool,
+            "approver": self._user_id,
+            "execute": self._exec_agenda,
+            "plan": plan,
+            "params": plan.params,
+            "device_id": str(device.get("device_id")),
+            "device": name,
+            "judge_args": {"action": plan.action, "what": "\n".join(lines)[:2000]},
+        }
+        if plan.changes:
             item.update(
-                approval_label="computer_act",
+                approval_label=f"{tool}_change",
                 human_only=True,
                 every_time=True,
                 exact=True,
-                grant=step_hash(item["device_id"], action, params),
+                grant=step_hash(item["device_id"], plan.action, plan.params),
             )
         return item
 
@@ -15588,7 +15672,7 @@ class ChatSession:
             proc: subprocess.Popen[str] | None = None
             script_path: str | None = None
             try:
-                from pebble.core.env import scrubbed_env
+                from pebble.core.env import command_env
 
                 # Shared prologue with the background registry (script file +
                 # detached group leader + pgid snapshot) — one spawn recipe
@@ -15596,7 +15680,7 @@ class ChatSession:
                 proc, pgid, script_path = spawn_group_leader(
                     command,
                     stop_on_error=item.get("stop_on_error") is True,
-                    env=scrubbed_env(extra=self._skill_resource_env()),
+                    env=command_env(extra=self._skill_resource_env()),
                     cwd=self._workspace_cwd(),
                 )
                 with self._procs_lock:
@@ -15767,12 +15851,12 @@ class ChatSession:
         trajectory stays faithful on replay.
         """
         call_id, command = item["call_id"], item["command"]
-        from pebble.core.env import scrubbed_env
+        from pebble.core.env import command_env
 
         try:
             shell = self._background_shells.spawn(
                 command,
-                env=scrubbed_env(extra=self._skill_resource_env()),
+                env=command_env(extra=self._skill_resource_env()),
                 owner=_active_shell_owner.get(),
                 stop_on_error=item.get("stop_on_error") is True,
                 cwd=self._workspace_cwd(),
@@ -17906,7 +17990,7 @@ class ChatSession:
         # Refused here rather than at exec time so a URL carrying a token
         # never reaches a pending-approval item, which is persisted and
         # rendered.  git uses in-URL credentials directly and never consults
-        # the askpass helper, so such a URL bypasses the host check, the
+        # the git proxy, so such a URL bypasses the host check, the
         # https-only check and the username placeholder at once — and it
         # would be stored verbatim in repos.git_url, in the clear, beside the
         # encrypted column that exists to prevent exactly that.
@@ -18219,6 +18303,20 @@ class ChatSession:
             log.debug("nixenv.resolve_failed", exc_info=True)
             return ""
 
+    def _bound_repo_url(self) -> str:
+        """Registered address of the bound repo, "" if there is none."""
+        repo_id = self._bound_repo_id()
+        if not repo_id:
+            return ""
+        try:
+            from pebble.core.storage._registry import get_storage
+
+            row = get_storage().get_repo(repo_id)
+        except Exception:
+            log.debug("publish.repo_unreadable", exc_info=True)
+            return ""
+        return str((row or {}).get("git_url") or "")
+
     def _publish_credential(self) -> Any:
         """Resolve which git credential this workstream's push would use.
 
@@ -18335,7 +18433,7 @@ class ChatSession:
                         "and a commit needs a message describing them."
                     )
                 sha = publish.commit_all(cwd, cred, message)
-            publish.push_branch(cwd, cred, branch)
+            publish.push_branch(cwd, cred, branch, self._bound_repo_url())
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
 
@@ -18347,7 +18445,12 @@ class ChatSession:
             body = item["body"] or "Opened by pebble from a dispatched coding run."
             try:
                 url = publish.open_pull_request(
-                    cwd, cred, title=title, body=body, base=base, head=branch
+                    cred,
+                    self._bound_repo_url(),
+                    title=title,
+                    body=body,
+                    base=base,
+                    head=branch,
                 )
                 parts.append(f"Pull request: {url}")
             except Exception as exc:
@@ -18540,18 +18643,19 @@ class ChatSession:
             _mcp_servers = DEFAULT_MCP_SERVERS
         except Exception:
             _mcp_servers = None
-        # The dispatched agent inherits the CALLER's git credential, not the
-        # instance one: it may fetch, and if it opens a pull request that PR
-        # should be attributed to the person who asked for the work.
-        _agent_env: dict[str, str] | None = None
-        try:
-            from pebble.core.git_identity import env_for_credential
+        # The dispatched agent uses the CALLER's git credential, not the instance
+        # one, and only through the proxy: it can fetch and push the bound repo
+        # while it runs, but not read the token.
+        from pebble.core.env import agent_cli_env
+        from pebble.core.git_identity import ResolvedCredential
+        from pebble.core.git_proxy import git_access
 
+        try:
             _cred = self._publish_credential()
-            if _cred.ok:
-                _agent_env = env_for_credential(_cred)
         except Exception:
             log.debug("dispatch.agent_credential_failed", exc_info=True)
+            _cred = ResolvedCredential(token="", host="", login="", source="none")
+        _repo_url = self._bound_repo_url()
 
         # An armed workstream runs its dispatched agent unattended too —
         # otherwise the agent CLI's own permission gate refuses every command
@@ -18567,19 +18671,20 @@ class ChatSession:
             log.debug("dispatch.full_access_unreadable", exc_info=True)
 
         def _run(model: str) -> AgentResult:
-            return run_agent(
-                adapter,
-                item["task"],
-                cwd=cwd,
-                model=model,
-                session_id=session_id,
-                timeout=timeout,
-                on_event=_on_event,
-                wrap=env_dir or "",
-                env=_agent_env,
-                mcp_servers=_mcp_servers,
-                unattended=_unattended,
-            )
+            with git_access(_cred, _repo_url, push=True, base_env=agent_cli_env()) as access:
+                return run_agent(
+                    adapter,
+                    item["task"] + _GH_NOTE,
+                    cwd=cwd,
+                    model=model,
+                    session_id=session_id,
+                    timeout=timeout,
+                    on_event=_on_event,
+                    wrap=env_dir or "",
+                    env=access.env,
+                    mcp_servers=_mcp_servers,
+                    unattended=_unattended,
+                )
 
         result = _run(item["model"])
         # A model string the CLI rejects before doing anything — the
@@ -19308,7 +19413,13 @@ class ChatSession:
         return call_id, output
 
     def _ask_device(
-        self, item: dict[str, Any], action: str, *, acting: bool, timeout: float = 30
+        self,
+        item: dict[str, Any],
+        action: str,
+        *,
+        acting: bool,
+        timeout: float = 30,
+        failed_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
         devices = self._devices()
@@ -19324,7 +19435,12 @@ class ChatSession:
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:
-            unclear = acting and e.code in ("timeout", "disconnected", "cancelled", "failed")
+            unclear = (
+                acting
+                and not e.undone
+                and e.code in ("timeout", "disconnected", "cancelled", "failed")
+                and not (failed_is_no and e.code == "failed")
+            )
             msg = f"Error: {e}"
             if unclear:
                 msg += ". It may or may not have happened: look before trying again"
@@ -19348,7 +19464,7 @@ class ChatSession:
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
         # The Mac may first ask the person whether this app is fine.
-        timeout = 120 if action == "observe" else 30
+        timeout = 120 if action in ("observe", "open") else 30
         data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data
@@ -19370,6 +19486,8 @@ class ChatSession:
                 "app": app,
                 "view": {k: v for k, v in data.items() if k != "screenshot"},
             }
+            before = (seen or {}).get("view") or {}
+            self._show_computer(data, before, item["params"], device)
             output = self._truncate_output(computer.format_view(data, device, item["find"]))
             if image:
                 self._report_tool_result(call_id, "computer", output)
@@ -19378,6 +19496,58 @@ class ChatSession:
                     {"type": "image_url", "image_url": {"url": image}},
                 ]
         self._report_tool_result(call_id, "computer", output)
+        return call_id, output
+
+    def _show_computer(
+        self,
+        data: dict[str, Any],
+        before: dict[str, Any],
+        params: dict[str, Any],
+        device: str,
+        step: int = 0,
+        steps: int = 0,
+    ) -> None:
+        """Keep the window the Mac just sent for the owner to look at.
+
+        Everyone who reads the chat gets the event, so it says nothing.  The
+        picture is what the model gets: none if it cannot see pictures.
+        """
+        sees = self._get_capabilities().supports_vision
+        self.computer_view = {
+            "app": computer.line(computer.app_name(data)),
+            "device": computer.line(device),
+            "step": step,
+            "steps": steps,
+            "mark": computer.mark_at(before, data, params),
+            "image": (computer.screenshot(data, _IMAGE_SIZE_CAP) if sees else None) or "",
+        }
+        notify = getattr(self.ui, "on_computer_view", None)
+        if notify is not None:
+            notify()
+
+    def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
+        """Run one call on the owner's calendar or reminders."""
+        self._check_cancelled()
+        call_id, plan = item["call_id"], item["plan"]
+        seen = self._agenda_seen
+
+        def fit(text: str) -> str:
+            return self._truncate_output(text, self._remaining_token_budget())
+
+        if plan.entry is not None:
+            try:
+                output = agenda.read(plan, seen, fit)
+            except ValueError as e:  # changed or dropped since the call was prepared
+                output = f"Error: {e}"
+                self._report_tool_result(call_id, item["func_name"], output, is_error=True)
+                return call_id, output
+        else:
+            # A calendar app says "failed" before it changes anything.
+            data = self._ask_device(item, plan.action, acting=plan.changes, failed_is_no=True)
+            if isinstance(data, str):
+                return call_id, data
+            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)
+        self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output
 
     def _exec_web_search(self, item: dict[str, Any]) -> tuple[str, str]:

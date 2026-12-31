@@ -22,12 +22,27 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/docker
 #
 # gh is here for the DISPATCHED AGENTS rather than for pebble itself: asked to
 # open a pull request, the agent CLIs reach for `gh pr create` on their own,
-# and flail if it is missing.  It authenticates straight from GH_TOKEN — no
-# login step, no config file — so the same token that pushes also opens PRs.
+# and flail if it is missing.  It has no login: pebble opens pull requests.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq5 git curl jq man-db manpages procps file ripgrep ffmpeg \
-    gh \
+    gh tini libcap2-bin \
     && rm -rf /var/lib/apt/lists/*
+
+# Two programs that other processes of the same user cannot look into.  The
+# kernel refuses that for a process with a capability the reader lacks.  This one
+# is never switched on (+p, not +ep) and not passed on.  Mode 0711 alone is not
+# enough: Docker starts programs while it still has root's rights to files.
+# Drop all capabilities of the container or none (`cap_drop`): without only
+# NET_BIND_SERVICE neither of the two works, and both programs are readable.
+# - tini is process 1 and holds the whole environment.  It collects orphaned
+#   processes and passes signals on.
+# - cleanenv is `env` under another name.  Docker gives everything it starts in
+#   the container the whole environment (health checks, `docker exec`);
+#   `cleanenv -i` starts a program without it.
+RUN install -o root -g root -m 0711 /usr/bin/env /usr/local/bin/cleanenv \
+    && chmod 0711 /usr/bin/tini \
+    && setcap cap_net_bind_service+p /usr/bin/tini \
+    && setcap cap_net_bind_service+p /usr/local/bin/cleanenv
 
 # Node.js LTS (for npx-based MCP servers like @modelcontextprotocol/server-github)
 COPY --from=node:24-slim /usr/local/bin/node /usr/local/bin/node
@@ -65,6 +80,8 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Data directory — SQLite DB is created in CWD
 WORKDIR /data
 RUN chown turnstone:turnstone /data
+# Where entrypoint.sh leaves a note for the health check.
+RUN install -d -o turnstone -g turnstone /run/pebble
 
 # Nix config only — the STORE itself is NOT baked in.  A ~1GB /nix layer made
 # the image heavy and, worse, ephemeral: every toolchain downloaded at runtime
@@ -75,7 +92,11 @@ RUN chown turnstone:turnstone /data
 # unavailable and dispatch falls back to the base image's runtimes.
 RUN mkdir -p /etc/nix \
     && printf 'experimental-features = nix-command flakes\nsandbox = false\nbuild-users-group =\n' > /etc/nix/nix.conf
-ENV PATH="/nix/var/nix/profiles/default/bin:${PATH}"
+# Commands can write to /nix, so it comes LAST for the server, which would
+# otherwise run whatever a command puts there under the name of git or python.
+# Commands get it first (pebble/core/env.py, command_env).
+ENV PATH="${PATH}:/nix/var/nix/profiles/default/bin" \
+    PEBBLE_COMMAND_PATH="/nix/var/nix/profiles/default/bin"
 
 # Pre-create the agent credential directories, owned by the runtime user.
 # Docker creates a missing bind-mount PARENT as root, which leaves the CLI
@@ -109,7 +130,7 @@ USER turnstone
 RUN codegraph install -t claude,opencode,codex -y --location global || true
 
 
-ENTRYPOINT ["entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 
 # Default command (overridden per service in compose.yaml)
 CMD ["pebble-server", "--host", "0.0.0.0", "--port", "8080"]

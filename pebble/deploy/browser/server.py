@@ -4,6 +4,9 @@ Nodes reach it through ``gateway.py``.  Every request names a session.  Elements
 are addressed by the refs of the last snapshot (``e12``), and an action carries
 the page and label its approval was given for, so a page that changed in the
 meantime cannot swap what gets clicked.
+
+Everything but ``/health`` needs the token in ``PEBBLE_BROWSER_TOKEN``, which
+the nodes have too.  Without one set here no person can take a browser over.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ import base64
 import binascii
 import contextlib
 import glob
+import hmac
 import json
 import os
 import re
@@ -25,6 +29,7 @@ from urllib.parse import quote, quote_plus
 
 from browser_logins import Logins, chromium, host_of  # type: ignore[import-not-found]
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.responses import JSONResponse
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
@@ -35,6 +40,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Coroutine
 
     from starlette.requests import Request
+    from starlette.types import ASGIApp, Receive, Scope, Send
     from websockets.asyncio.client import ClientConnection
 
 MAX_SESSIONS = max(1, int(os.environ.get("BROWSER_MAX_SESSIONS", "1")))
@@ -43,6 +49,9 @@ IDLE_SECONDS = float(os.environ.get("BROWSER_IDLE_SECONDS", "600"))
 YIELD_SECONDS = float(os.environ.get("BROWSER_YIELD_SECONDS", "120"))
 COMMAND_TIMEOUT = 45.0
 MAX_CHARS = 60_000
+ASK_SECONDS = 5.0  # for the address when a view opens
+MAX_INPUTS = 1000  # a person's, waiting for the page
+SETTLE_SECONDS = 1.0
 MAX_WATCHERS = 64
 MAX_WATCHERS_PER_SESSION = 16  # more than the node allows one user
 MAX_FPS = 5
@@ -50,6 +59,9 @@ MAX_FPS_HELD = 15  # while a person uses the browser
 HOLD_SECONDS = 300.0  # a person who does nothing for this long has left
 HOLD_WAIT = 30.0  # how long an agent's call waits for a person to finish
 MAX_FRAME = 4 * 1024 * 1024
+LINK_SECONDS = 5.0  # how long input waits for a view that is still connecting
+# Taken out of the environment, so that no Chromium inherits it.
+TOKEN = os.environ.pop("PEBBLE_BROWSER_TOKEN", "").strip()
 
 _SESSION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _REF = re.compile(r"e\d{1,6}")
@@ -84,6 +96,13 @@ class Session:
     held: bool = False
     ready: bool = False
     held_at: float = 0.0
+    # How often a person was at it.  What was approved before that is void, and
+    # `unseen` until the agent has looked at what they left.
+    turn: int = 0
+    unseen: bool = False
+    # Open windows, oldest first, and the one in front.  [] until the stream said.
+    windows: list[str] = field(default_factory=list)
+    front: str = ""
     free: asyncio.Event = field(default_factory=asyncio.Event)
     typed: Typed = field(default_factory=lambda: Typed())
     # The owner's saved logins, if this browser started with them.
@@ -156,9 +175,11 @@ async def run(session: str, *args: str) -> dict[str, Any]:
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), COMMAND_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
         raise BrowserError("the page took too long", 504) from None
+    finally:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
     try:
         reply = json.loads(out)
     except ValueError:
@@ -302,6 +323,7 @@ async def look(s: Session) -> dict[str, Any]:
     text = ""
     with contextlib.suppress(BrowserError):  # an image or an empty document
         text = str((await run(s.name, "get", "text", "body")).get("text", ""))
+    s.unseen = False
     return {
         "url": s.typed.hide(s.url),
         "title": s.typed.hide(s.title),
@@ -325,6 +347,8 @@ async def check_target(s: Session, body: dict[str, Any]) -> None:
 
 
 async def act(s: Session, action: str, body: dict[str, Any]) -> None:
+    if s.unseen or body.get("turn", 0) != s.turn:
+        raise BrowserError("a person used the browser since you last looked, look again", 409)
     ref, value = body.get("ref"), body.get("value")
     if isinstance(ref, str) and ref in s.refs:
         await point_at(s, ref)
@@ -390,6 +414,7 @@ async def dispatch(s: Session, action: str, body: dict[str, Any]) -> dict[str, A
             "url": s.typed.hide(s.url),
             "title": s.typed.hide(s.title),
             "refs": s.refs,
+            "turn": s.turn,
             # Whether a saved login may count on this page.
             "login": s.logins is not None and s.logins.covers(s.url),
         }
@@ -439,7 +464,7 @@ class Watcher:
     """One open live view: pictures of a session's page, never its content.
 
     To the viewer: ``page`` (url, title), ``size`` and ``pointer`` (CSS pixels
-    of the page), ``held``, ``closed``, and JPEG frames as binary messages.  The
+    of the page), ``held``, ``refused`` (a take-over), ``windows`` (count), ``closed``, and JPEG frames as binary messages.  The
     viewer answers each frame with ``{"type": "ack"}`` once it is drawn, and only
     then is the next one asked for, so a slow connection skips frames.
 
@@ -453,6 +478,8 @@ class Watcher:
         self.ws, self.name = ws, name
         self.drawn = asyncio.Event()
         self.stream: ClientConnection | None = None
+        self.linked = asyncio.Event()  # `stream` is there
+        self.inputs: asyncio.Queue[tuple[Session, dict[str, Any]]] = asyncio.Queue(MAX_INPUTS)
         # From other tasks, so nobody waits for a slow viewer.
         self.post: asyncio.Queue[dict[str, Any]] = asyncio.Queue(20)
         self.url = ""  # from the stream, if that is newer than the last look
@@ -464,10 +491,19 @@ class Watcher:
             self.sent[kind] = fields
             await self.ws.send_json({"type": kind, **fields})
 
+    async def tell_held(self, s: Session) -> None:
+        held = held_state(s)
+        if self.sent.get("held") != held:
+            # The node kept these from everybody but the owner.
+            self.sent.pop("page", None)
+            self.sent.pop("size", None)
+        await self.tell("held", **held)
+
     async def tell_page(self) -> None:
         s = sessions.get(self.name)
         if s is None:
             return
+        await self.tell_held(s)  # first, as it decides who may see the rest
         url = self.url or s.url
         await self.tell("page", url=url[:2000], title=s.title[:300] if url == s.url else "")
 
@@ -488,33 +524,84 @@ class Watcher:
                 elif s is None or not s.url:
                     continue
                 elif kind == "take":
-                    take(s)
+                    if TOKEN:
+                        take(s)
+                    else:
+                        tell_viewers(s, "refused")
                 elif kind == "release" and s.held:
+                    await self.settle()
                     in_background(hand_back(s))
                 elif s.held and s.ready:
-                    await self.use(s, message)
+                    with contextlib.suppress(asyncio.QueueFull):
+                        self.inputs.put_nowait((s, message))
+        await self.settle()
+
+    async def settle(self) -> None:
+        """What was typed last still counts, but a dead page holds nobody up."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.inputs.join(), SETTLE_SECONDS)
+
+    async def work(self) -> None:
+        """Input in its order; apart from `listen`, so letting go never waits for it."""
+        while True:
+            s, message = await self.inputs.get()
+            if s.held and s.ready:
+                await self.use(s, message)
+            self.inputs.task_done()
 
     async def use(self, s: Session, message: dict[str, Any]) -> None:
         s.held_at = time.monotonic()
+        if message.get("type") == "window":
+            await self.next_window(s)
+            return
         note_typing(s.typed, message)
         s.logging_in = s.logging_in or message.get("type") == "text"
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.linked.wait(), LINK_SECONDS)
         stream = self.stream
         if stream is not None:
             with contextlib.suppress(WebSocketException):
                 for event in to_input(message):
                     await stream.send(json.dumps(event))
 
+    async def next_window(self, s: Session) -> None:
+        if len(s.windows) > 1 and s.front in s.windows:
+            at = (s.windows.index(s.front) + 1) % len(s.windows)
+            await to_front(s, s.windows[at])
+
+    async def see_windows(self, tabs: list[dict[str, Any]]) -> None:
+        """Follow a window that the page opened for the person, such as a sign-in.
+
+        agent-browser follows one only after the agent's own click, and goes back
+        by itself when the window closes.
+        """
+        s = sessions.get(self.name)
+        if s is None:
+            return
+        before, s.windows = s.windows, [str(t.get("tabId")) for t in tabs]
+        s.front = next((str(t.get("tabId")) for t in tabs if t.get("active") is True), "")
+        new = [w for w in s.windows if w not in before]
+        if before and new and s.held and new[-1] != s.front:
+            await to_front(s, new[-1])
+        if len(tabs) > 1 or "windows" in self.sent:
+            await self.tell("windows", count=len(tabs))
+
     async def deliver(self) -> None:
         while True:
             message = await self.post.get()
             kind = message.pop("type")
-            if kind == "pointer":
+            if kind != "held":
                 self.sent.pop(kind, None)  # the same place twice is two clicks
-            elif kind == "held" and self.stream is not None:
-                fps = MAX_FPS_HELD if message["on"] else MAX_FPS
+                await self.tell(kind, **message)
+                continue
+            s = sessions.get(self.name)
+            if s is None:
+                continue
+            if self.stream is not None:
+                fps = MAX_FPS_HELD if s.held else MAX_FPS
                 with contextlib.suppress(WebSocketException):
                     await self.stream.send(json.dumps({"type": "config", "maxFps": fps}))
-            await self.tell(kind, **message)
+            await self.tell_held(s)
 
     async def show(self) -> None:
         while True:
@@ -525,10 +612,8 @@ class Watcher:
                 await asyncio.sleep(0.5)
                 continue
             self.sent.pop("closed", None)
-            self.url = ""
-            await self.tell("held", **held_state(s))
-            await self.tell_page()
-            with contextlib.suppress(OSError, TimeoutError, WebSocketException):
+            await self.tell_held(s)
+            with contextlib.suppress(OSError, TimeoutError, WebSocketException, BrowserError):
                 await self.follow(stream_port(s), MAX_FPS_HELD if s.held else MAX_FPS)
             await asyncio.sleep(0.5)
 
@@ -540,7 +625,14 @@ class Watcher:
         """
         address = f"ws://127.0.0.1:{port}/?pacing=ack&maxFps={fps}"
         async with connect(address, max_size=MAX_FRAME * 2, proxy=None) as stream:
+            # The page may have moved while nobody watched.  The stream begins with
+            # what it last knew, so whatever it said before the question is old.
+            asked = time.time() * 1000
+            now = await asyncio.wait_for(run(self.name, "get", "url"), ASK_SECONDS)
+            self.url = str(now.get("url") or "")
+            await self.tell_page()
             self.stream = stream
+            self.linked.set()
             try:
                 while True:
                     try:
@@ -550,6 +642,12 @@ class Watcher:
                         continue
                     message = json.loads(raw)
                     kind = message.get("type") if isinstance(message, dict) else None
+                    if kind == "tabs":
+                        await self.see_windows(message.get("tabs") or [])
+                    if kind in ("url", "tabs"):
+                        at = message.get("timestamp")
+                        if isinstance(at, int | float) and at < asked:
+                            continue
                     if kind == "frame":
                         await self.tell_page()  # never a picture under an old address
                         await self.frame(message)
@@ -565,6 +663,7 @@ class Watcher:
                         await self.tell_page()
             finally:
                 self.stream = None
+                self.linked.clear()
 
     async def frame(self, message: dict[str, Any]) -> None:
         try:
@@ -580,6 +679,22 @@ class Watcher:
         self.drawn.clear()
         await self.ws.send_bytes(jpeg)
         await self.drawn.wait()
+
+
+async def to_front(s: Session, window: str) -> None:
+    if re.fullmatch(r"t\d{1,6}", window):
+        with contextlib.suppress(BrowserError):
+            await run(s.name, "tab", window)
+
+
+async def ask_for_windows() -> None:
+    """The stream lists the windows only when a command runs."""
+    while True:
+        await asyncio.sleep(1)
+        for s in list(sessions.values()):
+            if s.held and s.ready and time.monotonic() - s.held_at < 30:
+                with contextlib.suppress(BrowserError):
+                    await run(s.name, "get", "url")
 
 
 def tell_viewers(s: Session, kind: str, **fields: Any) -> None:
@@ -627,35 +742,41 @@ def take(s: Session) -> None:
     s.held, s.ready, s.held_at = True, False, time.monotonic()
     s.visited, s.logging_in = set(), False
     s.free.clear()
-    tell_viewers(s, "held", **held_state(s))
+    tell_viewers(s, "held")
 
     async def when_quiet() -> None:
         async with s.lock:
             if s.held:
                 s.ready = True
                 note_visit(s.name, s.url)
-                tell_viewers(s, "held", **held_state(s))
+                tell_viewers(s, "held")
 
     in_background(when_quiet())
 
 
 async def hand_back(s: Session) -> None:
+    """Save what the person logged in to, then let go."""
+    turn = s.turn
     s.ready = False
     if s.logins and s.logging_in:
         s.logging_in = False
-        with contextlib.suppress(BrowserError):
-            note_visit(s.name, str((await run(s.name, "get", "url")).get("url", "")))
+        with contextlib.suppress(BrowserError, TimeoutError):
+            now = await asyncio.wait_for(run(s.name, "get", "url"), ASK_SECONDS)
+            note_visit(s.name, str(now.get("url", "")))
         await keep_logins(s, s.visited)
-    release(s)
+    if s.held and s.turn == turn:  # not pressed twice
+        release(s)
 
 
 def release(s: Session) -> None:
     s.typed.end()
     s.held = s.ready = False
     s.used = time.monotonic()
-    s.refs = {}  # the agent has to look again before it can act
+    s.turn += 1
+    s.unseen = True
+    s.refs = {}
     s.free.set()
-    tell_viewers(s, "held", **held_state(s))
+    tell_viewers(s, "held")
 
 
 _MOUSE = {
@@ -664,6 +785,7 @@ _MOUSE = {
     "move": "mouseMoved",
     "wheel": "mouseWheel",
 }
+_BUTTONS = {"left": 1, "right": 2, "middle": 4}
 _KEY_NAME = re.compile(r"[ -~]|[A-Z][A-Za-z0-9]{1,24}")
 
 
@@ -685,7 +807,11 @@ def to_input(message: dict[str, Any]) -> list[dict[str, Any]]:
         }
         if event == "wheel":
             out.update(deltaX=number(message.get("dx")), deltaY=number(message.get("dy")))
-        elif event != "move":
+        elif event == "move":
+            if message.get("button") in _BUTTONS:  # dragging
+                out["button"] = message["button"]
+                out["buttons"] = _BUTTONS[message["button"]]
+        else:
             button = message.get("button")
             out["button"] = button if button in ("right", "middle") else "left"
             out["clickCount"] = min(3, max(1, int(number(message.get("clicks")))))
@@ -761,8 +887,10 @@ async def watch(ws: WebSocket) -> None:
     tasks: list[asyncio.Task[None]] = []
     try:
         await ws.accept()
-        tasks = [asyncio.create_task(t()) for t in (watcher.listen, watcher.show, watcher.deliver)]
+        parts = (watcher.listen, watcher.show, watcher.deliver, watcher.work)
+        tasks = [asyncio.create_task(part()) for part in parts]
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(tasks[:1], timeout=1)  # what they typed last still counts
     finally:
         Watcher.all.discard(watcher)
         for task in tasks:
@@ -784,11 +912,12 @@ async def reap() -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-    task = asyncio.create_task(reap())
+    tasks = [asyncio.create_task(reap()), asyncio.create_task(ask_for_windows())]
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
         for s in list(sessions.values()):
             await close(s)
 
@@ -827,7 +956,30 @@ async def health(_request: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "sessions": len(sessions)})
 
 
+class TokenCheck:
+    """Lets in only who has the token, if one is set."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket") and TOKEN and scope["path"] != "/health":
+            given = dict(scope["headers"]).get(b"authorization", b"")
+            if not hmac.compare_digest(given, f"Bearer {TOKEN}".encode()):
+                if scope["type"] == "websocket":
+                    await WebSocket(scope, receive, send).close(1008)
+                else:
+                    text = (
+                        "PEBBLE_BROWSER_TOKEN is missing on this node "
+                        "or not the same as the browser container's"
+                    )
+                    await JSONResponse({"error": text}, status_code=401)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = Starlette(
+    middleware=[Middleware(TokenCheck)],
     routes=[
         Route("/health", health),
         Route("/logins/{action}", logins_api, methods=["POST"]),
@@ -840,4 +992,10 @@ app = Starlette(
 if __name__ == "__main__":
     import uvicorn
 
+    if not TOKEN:
+        print(
+            "WARNING: PEBBLE_BROWSER_TOKEN is not set. Every program that reaches the "
+            "gateway can use this browser, and taking over is switched off.",
+            flush=True,
+        )
     uvicorn.run(app, host="0.0.0.0", port=8000, log_level="warning")

@@ -28,7 +28,8 @@ from pebble.core.agents.base import (
     AgentResult,
     CommandRun,
 )
-from pebble.core.git_identity import agent_env
+from pebble.core.env import agent_cli_env
+from pebble.core.git_identity import identity_env, instance_credential
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -135,11 +136,9 @@ def run_agent(
         from pebble.core.nixenv import wrap_command
 
         cmd = wrap_command(cmd, wrap)
-    child_env = {**(env or os.environ.copy()), **adapter.env_overrides()}
+    base_env = identity_env(instance_credential(), agent_cli_env()) if env is None else env
+    child_env = {**base_env, **adapter.env_overrides()}
     child_env["PATH"] = _normalized_path(child_env.get("PATH", ""))
-    # Git identity + credentials, so an agent can commit with a bot author and
-    # push/open a PR without the operator's personal login being mounted in.
-    child_env = agent_env(child_env)
     # An empty ANTHROPIC_API_KEY is worse than an absent one: it can be read as
     # "use key auth" and shadow the OAuth login a subscription relies on.
     if not (child_env.get("ANTHROPIC_API_KEY") or "").strip():

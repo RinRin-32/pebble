@@ -18,6 +18,34 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Agents no longer get the server's secrets handed to them.** Experiments, coding
+  agents, and git in an agent's repository were started with the server's whole
+  environment. They now get one without secrets; coding agents keep their login
+  variables (`PEBBLE_AGENT_ENV` adds more).
+- **Agents can no longer read the git token.** Git reaches the bound repository
+  through the server, which adds the token. `gh` inside a coding agent has no login any
+  more: agents commit and push, and `publish_work` opens the pull request. Private
+  submodules and other private repositories are not available during a run.
+- **A coding agent uses the git token of the person who asked, or none.** Before, git
+  inside it used the instance's token, also for people without the `code_push`
+  permission.
+- On Linux, commands can no longer read the server's environment and memory through
+  `/proc`. They still run as the same user as the server.
+- `compose.yaml` no longer puts the API key on the server's command line, where every
+  process in the node could read it. **If you have your own compose file, remove
+  `--api-key`, start the server with `exec pebble-server`, and copy the new health
+  check**: the old one shows every secret of the container to commands. The log,
+  `pebble-doctor` and the preflight warn about it.
+- Shells and logins in a node: `docker compose exec node-1 cleanenv -i …`, since
+  `docker compose exec` alone shows the container's secrets to commands.
+- The image starts through `tini`, which drops `TMPDIR`, `LD_LIBRARY_PATH` and
+  `RES_OPTIONS` if you set them on the container. With `cap_drop`, drop `ALL` or
+  nothing: without only `NET_BIND_SERVICE`, commands can read the server's secrets.
+- Commands no longer get variables that hold a URL with a password in it, except
+  proxies and package indexes.
+- **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
+  agents a folder of their own (`docs/coding-dispatch.md`, "Authentication").
+  `pebble-doctor` and the preflight warn about it.
 - **You see exactly what the browser types.** The approval card masked anything
   that looked like a key or password, while the full text was typed. It now
   shows the page first and then every line as it is, with hidden characters
@@ -27,19 +55,25 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 ### Added
 
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
-  new `computer` tool looks at one app's window, clicks and types. You are asked
+  new `computer` tool opens apps, looks at one window, clicks and types. You are asked
   before every click and keystroke, whatever is set to approve by itself, and
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
   log. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
+- **Your calendar and reminders.** With a phone or Mac connected that shares
+  them, agents can look things up, add events and reminders, and change them.
+  You are asked before every change, with its title and time.
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
   Chromium, reads them, clicks and types. You are asked before every click and
   every bit of typing, naming the button and the page. The browser can reach
   the public internet only, never your own network. Off until you start the
   `browser` profile of the compose stack.
-- **Watch the browser.** When an agent uses the browser, the page appears live
-  beside the chat, with its address and a mark where the agent clicks. On a
-  phone the chat shows a small picture that opens full screen. Rebuild the
+- **See what the agent sees.** When an agent uses the browser or an app on your
+  Mac, a window opens over the chat with the live page, or the picture of each
+  step, and a mark where it clicks. Move it, resize it, make it small, dock it to
+  the side or stop the agent from it. On a phone a small picture stands above the
+  message box and opens full screen. Pictures of your Mac go to you alone, also
+  in shared chats. For the browser, rebuild the
   `browser` and `browser-gateway` containers for it.
 - **Take the browser over.** In your own chats you can use the page yourself,
   with mouse, keyboard or touch, while the agent waits. What you type is not
@@ -287,6 +321,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.
+- **pebble starts faster, above all in Safari and on iPhones.** The page took a
+  normal start for a failed one there, fetched every file again and reloaded.
+  It now waits a moment before it decides. Files whose address names their
+  content are kept by the browser instead of being asked for at every start.
 - **Other sites can no longer show pebble in a frame** and trick you into
   clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply

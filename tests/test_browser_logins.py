@@ -19,6 +19,7 @@ from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.workstream import WorkstreamKind
 from tests._session_helpers import make_session
 from tests.test_browser_container import BUY, ROOT, _Fake, server
+from tests.test_browser_view import _within
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -64,8 +65,9 @@ def box(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     monkeypatch.setattr(server, "unsandboxed", lambda: False)
     monkeypatch.setattr(server, "YIELD_SECONDS", 0)
     monkeypatch.setattr(server, "_slots", asyncio.Lock())
+    monkeypatch.setattr(server, "TOKEN", "t0ken")
     server.sessions.clear()
-    with TestClient(server.app) as client:
+    with TestClient(server.app, headers={"Authorization": "Bearer t0ken"}) as client:
         state.client = client
         yield state
 
@@ -116,6 +118,89 @@ def test_a_login_is_there_again_next_time_and_only_for_its_owner(box: Any) -> No
     assert call(box, "look", BOB, "two").status_code == 409
     open_page(box, BOB, "two")
     assert box.jar == [] and api(box, "status", BOB)["sites"] == []
+
+
+def test_the_logins_need_the_token(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    api(box, "on")
+    answer = box.client.post("/logins/off", json=ALICE, headers={"Authorization": "Bearer no"})
+    assert answer.status_code == 401 and api(box, "status")["on"]
+    # And pebble sends it.
+    sent: dict[str, Any] = {}
+
+    def post(url: str, **more: Any) -> Any:
+        sent.update(more["headers"])
+        return SimpleNamespace(status_code=200, json=lambda: {"on": True, "sites": []})
+
+    monkeypatch.setattr(browser.httpx, "post", post)
+    monkeypatch.setenv("PEBBLE_BROWSER_TOKEN", "t0ken")
+    browser.call_logins("http://box", ALICE, "status", "")
+    assert sent == {"Authorization": "Bearer t0ken"}
+
+
+def test_a_dead_page_holds_up_no_hand_back_with_logins(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    async def never(*_a: Any) -> dict[str, Any]:
+        await asyncio.sleep(3600)
+        return {}
+
+    api(box, "on")
+    open_page(box)
+    monkeypatch.setattr(server, "ASK_SECONDS", 0.05)
+    monkeypatch.setattr(server, "run", never)
+    with _within(5):
+        log_in(box, cookie(".a.example"))
+    session = server.sessions["one"]
+    assert not session.held and session.turn == 1  # let go once
+
+
+def test_only_a_site_where_the_person_typed_is_saved(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "LINK_SECONDS", 0.05)
+    api(box, "on")
+    open_page(box)
+    log_in(box, cookie(".a.example"), type_it=False)
+    assert api(box, "status")["sites"] == []
+    call(box, "look")
+    with _within(10), box.client.websocket_connect("/v1/one/watch") as sock:
+        sock.send_json({"type": "take"})
+        while not sock.receive_json().get("ready"):
+            pass
+        sock.send_json({"type": "text", "text": "x"})
+        sock.send_json({"type": "release"})
+        while (m := sock.receive_json())["type"] != "held" or m["on"]:
+            pass
+    assert [s["site"] for s in api(box, "status")["sites"]] == ["a.example"]
+
+
+def test_a_container_that_stops_closes_its_browsers_first(box: Any) -> None:
+    open_page(box)
+
+    async def stop() -> None:
+        async with server.lifespan(server.app):
+            pass
+
+    box.client.portal.call(stop)
+    assert server.sessions == {}
+
+
+def test_handing_back_twice_is_once(box: Any) -> None:
+    api(box, "on")
+    open_page(box)
+    session = server.sessions["one"]
+
+    async def twice() -> None:
+        import asyncio
+
+        session.held = True
+        session.logging_in = True
+        await asyncio.gather(server.hand_back(session), server.hand_back(session))
+
+    box.client.portal.call(twice)
+    assert session.turn == 1
 
 
 def test_a_chat_that_became_shared_loses_the_logins(box: Any) -> None:
@@ -321,7 +406,7 @@ def test_the_node_sends_the_key_along_only_when_it_has_one(
 ) -> None:
     sent: list[Any] = []
 
-    def post(url: str, json: Any, timeout: float) -> Any:
+    def post(url: str, json: Any, **_: Any) -> Any:
         sent.append((url, json))
         return SimpleNamespace(status_code=200, json=dict)
 

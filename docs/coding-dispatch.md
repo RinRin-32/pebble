@@ -26,7 +26,7 @@ Then check what you actually got — every capability reports itself, with the
 fix attached:
 
 ```bash
-docker compose exec node-1 /app/.venv/bin/python -m turnstone.core.preflight
+docker compose exec node-1 /app/.venv/bin/python -P -m pebble.core.preflight
 ```
 
 ```
@@ -34,6 +34,8 @@ docker compose exec node-1 /app/.venv/bin/python -m turnstone.core.preflight
   ✓ agent CLIs         claude, opencode (absent: codex)
   ✓ claude auth        subscription login at /home/turnstone/.claude/.credentials.json
   ✓ opencode auth      login at /home/turnstone/.local/share/opencode/auth.json
+  ✓ login mounts       no CLI folder of the host is writable here
+  ✓ secrets            no process shows them to commands
   ✓ nix                /nix/var/nix/profiles/default/bin/nix
   ✓ codegraph          installed
   ✓ PATH               system directories present
@@ -43,7 +45,7 @@ docker compose exec node-1 /app/.venv/bin/python -m turnstone.core.preflight
 
 A `!` line is an optional capability that is off — dispatch degrades rather than
 breaking (no Nix means the base image's runtimes; no codegraph means the agent
-greps). A `✗` line means dispatch will not work, and names the fix.
+greps) — or, for `secrets`, a warning that commands can read a token. A `✗` line means dispatch will not work, and names the fix.
 
 **What the stack needs, and why each one bites:**
 
@@ -132,8 +134,9 @@ You need credentials *inside the container*. Two options; you can mix them.
 ### Option A — your Claude subscription (no API key)
 
 Claude Pro/Max/Team plans include a monthly Agent SDK credit that covers
-`claude -p`. Mount your host login into the nodes via `compose.override.yaml`
-(gitignored, auto-merged, the right home for machine-specific paths):
+`claude -p`. Give the agents a login of their own, in a folder of its own,
+mounted via `compose.override.yaml` (gitignored, auto-merged, the right home for
+machine-specific paths). Create the folder first, with `mkdir -p ~/.pebble-claude`:
 
 ```yaml
 services:
@@ -141,17 +144,39 @@ services:
     volumes: &agent-volumes
       - turnstone-data:/data
       - ${WORKSPACE_MOUNT:-workspace}:/workspace
-      - ${HOME}/.claude:/home/turnstone/.claude
-      - ${HOME}/.claude.json:/home/turnstone/.claude.json
+      - ${HOME}/.pebble-claude:/home/turnstone/.claude
       - ${HOME}/.local/share/opencode/auth.json:/home/turnstone/.local/share/opencode/auth.json:ro
   node-2:
     volumes: *agent-volumes
   # ... repeat for every node you run
 ```
 
+Then log in once, from inside a node, with `/login`. All nodes share the folder.
+
+```bash
+docker compose exec -it node-1 cleanenv -i HOME=/home/turnstone \
+    TERM=$TERM PATH=/usr/local/bin:/usr/bin:/bin claude
+```
+
+`docker compose exec` gives what it starts all secrets of the container, where
+agents' commands can read them. `cleanenv -i` starts a program without them; use it
+for every shell you open in a node.
+
+If you use `cap_drop`, drop `ALL` or nothing. Without only `NET_BIND_SERVICE`,
+`cleanenv` and process 1 no longer hide their environment.
+
+**Do not mount your own `~/.claude` or `~/.claude.json`.** Any command an agent
+runs could add a hook to the settings there, and it would run on your machine, as
+you, the next time you start Claude Code. The same goes for `~/.codex` and
+`~/.config/opencode`. `pebble-doctor` and the preflight warn about such mounts.
+
+If you mounted them before: change the two lines, run `docker compose up -d` and
+log in as above. Then look through `~/.claude/settings.json` (hooks) and
+`~/.claude.json` (MCP servers) for anything you did not add.
+
 Notes that will save you an hour:
 
-* `~/.claude` is mounted **read-write** because Claude Code refreshes its OAuth
+* `~/.pebble-claude` is mounted **read-write** because Claude Code refreshes its OAuth
   token in place. A read-only mount works until the token expires, then fails.
 * The container runs as **uid 1000**, which matches a typical single-user Linux
   host. If your uid differs, the mount will be unreadable.
@@ -172,6 +197,28 @@ OPENROUTER_API_KEY=sk-or-...     # opencode via OpenRouter
 Leave a key **unset** rather than empty — turnstone drops a blank
 `ANTHROPIC_API_KEY` before spawning precisely because an empty value can be
 read as "use key auth" and shadow an OAuth login.
+
+### What agents get, and what they can read
+
+The coding agents get the usual login variables (`ANTHROPIC_API_KEY`,
+`ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`,
+`CODEX_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`), but none of the server's
+other secrets. If yours needs another
+variable, name it in `PEBBLE_AGENT_ENV` (separated by commas). It also has to be
+in the node's `environment:`.
+
+Commands of all agents run as the same user in the node. So every command can read
+the logins in `/home/turnstone`, and the keys of a coding agent while it runs. Use
+logins you can revoke.
+
+**The git token is never given to an agent, or to git.** While a coding agent runs,
+git can fetch and push the bound repository through an address on localhost, and the
+server adds the token of the person who asked. Another command that finds this
+address can use it for the same repository until the run ends, but cannot learn the
+token. Other private repositories, private submodules included, are not available.
+
+`gh` has no login. `publish_work` opens the pull request, in the registered
+repository; for a fork, that is the fork itself.
 
 ### `PEBBLE_CLAUDE_BARE`
 

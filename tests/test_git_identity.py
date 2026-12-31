@@ -8,8 +8,6 @@ pointing somewhere else, the token must not follow it there.
 
 from __future__ import annotations
 
-import subprocess
-
 import pytest
 
 import pebble.core.git_identity as gi
@@ -22,8 +20,7 @@ def _env(monkeypatch: pytest.MonkeyPatch, **over: str) -> dict[str, str]:
     monkeypatch.setenv("PEBBLE_GIT_HOST", over.pop("host", "github.com"))
     for k, v in over.items():
         monkeypatch.setenv(k, v)
-    gi._askpass_cache = None
-    return gi.git_env()
+    return gi.identity_env(gi.instance_credential())
 
 
 class TestIdentity:
@@ -48,144 +45,32 @@ class TestIdentity:
 
 
 class TestCredentials:
-    def test_no_token_means_no_askpass_and_fail_fast(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.delenv("PEBBLE_GIT_TOKEN", raising=False)
-        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
-        env = gi.git_env()
-        assert "GIT_ASKPASS" not in env
-        assert gi.has_push_credentials() is False
-        # Still disabled: git must fail rather than hang a tool call on a
-        # prompt nobody can answer.
+    def test_git_never_gets_a_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        env = _env(monkeypatch, GH_TOKEN=_TOKEN, GITHUB_TOKEN=_TOKEN)
+        assert _TOKEN not in env.values()
+        assert not set(gi.CREDENTIAL_VARS) & env.keys()
+        # git must fail rather than hang a tool call on a prompt nobody can answer.
         assert env["GIT_TERMINAL_PROMPT"] == "0"
+
+    def test_username_that_goes_with_the_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _env(monkeypatch)
+        monkeypatch.delenv("PEBBLE_GIT_USER", raising=False)
+        assert gi.git_user(gi.instance_credential()) == gi.DEFAULT_USER
+        monkeypatch.setenv("PEBBLE_GIT_USER", "oauth2")
+        assert gi.git_user(gi.instance_credential()) == "oauth2"
+        assert gi.git_user(gi.ResolvedCredential("t", "h", "rin", "user")) == "rin"
 
     def test_github_token_is_accepted_as_a_fallback(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("PEBBLE_GIT_TOKEN", raising=False)
         monkeypatch.setenv("GITHUB_TOKEN", _TOKEN)
         assert gi.git_token() == _TOKEN
 
-    def test_agent_env_carries_gh_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # The agent CLIs reach for `gh pr create` on their own; gh reads
-        # GH_TOKEN with no login step, so one token serves push and PR alike.
-        _env(monkeypatch)
-        assert gi.agent_env()["GH_TOKEN"] == _TOKEN
-
-    def test_token_never_lands_in_the_askpass_file(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # The helper reads the token from the environment when git calls it;
-        # writing it into the script would put a secret on disk.
-        _env(monkeypatch)
-        path = gi._askpass_path()
-        assert path is not None
-        with open(path) as fh:
-            assert _TOKEN not in fh.read()
-
-
-class TestHostScoping:
-    """The token is offered to exactly one host, compared whole.
-
-    A substring check would accept ``github.com.evil.net`` — one lookalike
-    domain away from handing an attacker push rights.
-    """
-
-    def _ask(self, monkeypatch: pytest.MonkeyPatch, prompt: str) -> tuple[int, str]:
-        env = _env(monkeypatch)
-        path = gi._askpass_path()
-        assert path is not None
-        proc = subprocess.run(  # noqa: S603 - fixed path, list args, no shell
-            [path, prompt], capture_output=True, text=True, env=env
-        )
-        return proc.returncode, (proc.stdout or "").strip()
-
-    def test_configured_host_gets_the_token(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        code, out = self._ask(monkeypatch, "Password for 'https://x-access-token@github.com': ")
-        assert code == 0 and out == _TOKEN
-
-    def test_username_prompt_gets_the_placeholder_not_the_token(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        code, out = self._ask(monkeypatch, "Username for 'https://github.com': ")
-        assert code == 0 and out == gi.DEFAULT_USER and _TOKEN not in out
-
-    def test_port_is_ignored_when_matching(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        code, out = self._ask(monkeypatch, "Password for 'https://u@github.com:443': ")
-        assert code == 0 and out == _TOKEN
-
-    @pytest.mark.parametrize(  # type: ignore[misc]
-        "prompt",
-        [
-            "Password for 'https://evil.example.com': ",
-            "Password for 'https://github.com.evil.net': ",  # lookalike suffix
-            "Password for 'https://notgithub.com': ",  # lookalike prefix
-            "Password for 'https://evil.net/github.com': ",  # host in the path
-        ],
-    )
-    def test_other_hosts_get_nothing(self, monkeypatch: pytest.MonkeyPatch, prompt: str) -> None:
-        code, out = self._ask(monkeypatch, prompt)
-        assert code != 0
-        assert _TOKEN not in out
-
-    def test_unset_host_refuses_everything(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        env = _env(monkeypatch)
-        path = gi._askpass_path()
-        assert path is not None
-        env["PEBBLE_GIT_HOST"] = ""
-        proc = subprocess.run(  # noqa: S603 - fixed path, list args, no shell
-            [path, "Password for 'https://github.com': "],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        assert proc.returncode != 0 and _TOKEN not in (proc.stdout or "")
-
-
-class TestAskpassScheme:
-    """Only https gets the token — the right host over the wrong scheme is
-    still the token on the wire in the clear.
-
-    Found by debriefing pebble about this very module: the host tests all
-    held the scheme at https while varying the host, so every one of them
-    passed against a helper that answered ``http://github.com``. bind_repo
-    accepts a URL, so the scheme is caller-supplied input.
-    """
-
-    def _ask(self, monkeypatch: pytest.MonkeyPatch, prompt: str) -> tuple[int, str]:
-        env = _env(monkeypatch)
-        path = gi._askpass_path()
-        assert path is not None
-        proc = subprocess.run(  # noqa: S603 - fixed path, list args, no shell
-            [path, prompt], capture_output=True, text=True, env=env
-        )
-        return proc.returncode, (proc.stdout or "").strip()
-
-    @pytest.mark.parametrize(  # type: ignore[misc]
-        "prompt",
-        [
-            "Password for 'http://x-access-token@github.com': ",  # plaintext
-            "Password for 'git://github.com': ",
-            "Password for 'ftp://github.com': ",
-            # The scheme is read from the FIRST "://" — the same one the host
-            # parse uses. A substring test for "https://" anywhere would pass
-            # this while the host parse read the http authority.
-            "Password for 'http://github.com/x?y='https://github.com': ",
-        ],
-    )
-    def test_non_https_gets_nothing(self, monkeypatch: pytest.MonkeyPatch, prompt: str) -> None:
-        code, out = self._ask(monkeypatch, prompt)
-        assert code != 0
-        assert _TOKEN not in out
-
-    def test_https_still_works(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # The guard must not cost the ordinary case.
-        code, out = self._ask(monkeypatch, "Password for 'https://x-access-token@github.com': ")
-        assert code == 0 and out == _TOKEN
-
 
 class TestUrlUserinfo:
-    """A URL carrying credentials bypasses the helper entirely.
+    """A URL carrying credentials bypasses the proxy entirely.
 
-    Measured: with GIT_ASKPASS pointed at a script that shouts when called,
-    `git clone https://user:TOKEN@github.com/...` never consulted it. So every
-    control the helper enforces is dead code for such a URL, and bind_repo
-    would have stored it verbatim in repos.git_url.
+    Git uses them directly, and bind_repo would have stored them in
+    repos.git_url.
     """
 
     @pytest.mark.parametrize(  # type: ignore[misc]
@@ -229,7 +114,7 @@ class TestCredentialFreeEnv:
             "GITHUB_TOKEN": "instance",
             "GIT_ASKPASS": "/x/askpass",
         }
-        env = gi.env_for_credential(
+        env = gi.identity_env(
             gi.ResolvedCredential(token="", host="github.com", login="", source="none"), base
         )
         for var in gi.CREDENTIAL_VARS:
@@ -237,17 +122,15 @@ class TestCredentialFreeEnv:
         assert env["PATH"] == "/usr/bin"  # the rest of the environment survives
         assert env["GIT_TERMINAL_PROMPT"] == "0"
 
-    def test_a_resolved_credential_still_gets_its_env(
+    def test_a_resolved_credential_gives_the_name_but_not_the_token(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _env(monkeypatch)
-        monkeypatch.setattr(gi, "_askpass_path", lambda: "/tmp/askpass")
-        env = gi.env_for_credential(
+        env = gi.identity_env(
             gi.ResolvedCredential(token="tok", host="github.com", login="rin", source="user"),
             {"PATH": "/usr/bin"},
         )
-        assert env["PEBBLE_GIT_TOKEN"] == "tok"
-        assert env["GH_TOKEN"] == "tok"
+        assert "tok" not in env.values()
         assert env["GIT_AUTHOR_NAME"] == "rin"  # attributed to the person, not the bot
 
 

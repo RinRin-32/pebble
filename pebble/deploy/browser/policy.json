@@ -1,4 +1,4 @@
 {
   "default": "deny",
-  "allow": ["navigate", "click", "fill", "interact", "scroll", "wait", "read", "get", "snapshot"]
+  "allow": ["navigate", "click", "fill", "interact", "scroll", "wait", "read", "get", "snapshot", "tab_switch"]
 }

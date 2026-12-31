@@ -35,7 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pebble.core.git_identity import git_env
+from pebble.core.git_identity import ResolvedCredential, instance_credential
+from pebble.core.git_proxy import GitAccess, git_access
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -96,7 +97,7 @@ def worktree_path(ws_id: str) -> Path:
 #: runs from deep inside worktree/mirror helpers that have no business
 #: knowing about users, and the alternative is a user_id argument on a dozen
 #: functions that would only pass it along.
-_git_env: ContextVar[dict[str, str] | None] = ContextVar("workspace_git_env", default=None)
+_git_cred: ContextVar[ResolvedCredential | None] = ContextVar("workspace_git_cred", default=None)
 
 #: Why this context has no credential, "" when it has one or when no user is
 #: acting.  Kept so a remote operation can fail with the actual reason instead
@@ -110,26 +111,19 @@ _git_denied: ContextVar[str] = ContextVar("workspace_git_denied", default="")
 def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
     """Run git in this block as *user_id*, or as nobody.
 
-    The credential is resolved ONCE on entry: ``_git`` is called for status and
-    diff as well as fetch, and a database read plus a decrypt per invocation
-    would be paid on operations that never touch a remote.
+    The credential is resolved ONCE on entry: a database read plus a decrypt
+    per git command would be paid on operations that never touch a remote.
 
-    When resolution yields nothing this sets a CREDENTIAL-FREE env rather than
-    leaving the ContextVar empty.  An empty ContextVar meant ``_git`` fell
-    through to ``git_env()`` and the process environment — so on a node
-    holding the instance token, a user with nothing linked pushed as the bot,
-    silently.  ``resolve_for_user`` already enforces that correctly via the
-    ``code_push`` capability; the fallback simply reached around it, because
-    ``git_env()`` reads the environment and cannot know who is asking.
+    When resolution yields nothing this sets an EMPTY credential rather than
+    leaving the ContextVar empty, which would mean the instance's token: on a
+    node holding one, a user with nothing linked pushed as the bot, silently.
 
     Public repositories still clone here: the block runs without credentials,
     not without git.  What it will not do is borrow someone else's.
     """
-    env: dict[str, str] | None = None
+    cred: ResolvedCredential | None = None
     why = ""
     if user_id:
-        from pebble.core.git_identity import ResolvedCredential, env_for_credential
-
         cred = ResolvedCredential(token="", host="", login="", source="none")
         try:
             from pebble.core.access import can_use_instance_push
@@ -157,15 +151,14 @@ def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
             # as an absence would report a settings problem for an outage.
             log.warning("workspace.credential_resolve_failed", user_id=user_id, exc_info=True)
             why = "could not resolve a git credential (see the node logs)"
-        env = env_for_credential(cred)
         if why:
             log.info("workspace.acting_without_credential", user_id=user_id, reason=why)
-    token = _git_env.set(env)
+    token = _git_cred.set(cred)
     denied = _git_denied.set(why)
     try:
         yield
     finally:
-        _git_env.reset(token)
+        _git_cred.reset(token)
         _git_denied.reset(denied)
 
 
@@ -173,12 +166,10 @@ def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
 #: private repo with an isolated config: all three failure modes exit 128, so
 #: the exit code discriminates nothing and the text is all there is.
 #:  - no credential:      "could not read Username for '...': terminal prompts disabled"
-#:  - askpass refused:    "unable to read askpass response from '<path>'"
 #:  - token without access: "Invalid username or token" / "Authentication failed"
 _AUTH_FAILURE_MARKERS = (
     "could not read username",
     "could not read password",
-    "unable to read askpass response",
     "authentication failed",
     "invalid username or token",
     "terminal prompts disabled",
@@ -191,8 +182,17 @@ def _looks_like_auth_failure(stderr: str) -> bool:
     return any(m in low for m in _AUTH_FAILURE_MARKERS)
 
 
-def _git(*args: str, cwd: Path | None = None, timeout: int = _GIT_TIMEOUT) -> str:
-    """Run git with an argument list, raising :class:`WorkspaceError` on failure."""
+def _git(*args: str, cwd: Path | None = None, timeout: int = _GIT_TIMEOUT, remote: str = "") -> str:
+    """Run git with an argument list, raising :class:`WorkspaceError` on failure.
+
+    *remote* is the repository this command may read with the credential of
+    whoever is acting.  Leave it out for local work.
+    """
+    with git_access(_git_cred.get() or instance_credential(), remote) as access:
+        return _run_git(args, cwd, timeout, access)
+
+
+def _run_git(args: tuple[str, ...], cwd: Path | None, timeout: int, access: GitAccess) -> str:
     cmd = ["git", *args]
     try:
         proc = subprocess.run(  # noqa: S603 - fixed binary, list args, no shell
@@ -202,18 +202,14 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = _GIT_TIMEOUT) -> st
             text=True,
             errors="replace",
             timeout=timeout,
-            # Bot identity + host-scoped push credentials. Terminal prompting
-            # stays disabled either way: with a token the askpass helper
-            # answers, without one git must fail fast rather than hang the
-            # tool call on a prompt nobody can see.
-            env=_git_env.get() or git_env(),
+            env=access.env,
         )
     except subprocess.TimeoutExpired as exc:
         raise WorkspaceError(f"git {args[0]} timed out after {timeout}s") from exc
     except FileNotFoundError as exc:  # pragma: no cover - git is in the image
         raise WorkspaceError("git is not installed") from exc
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
+        detail = access.clean(proc.stderr or proc.stdout or "").strip()
         # An auth failure in a context that resolved no credential has one
         # cause worth naming, and git cannot name it: "could not read Username
         # for 'https://github.com'" says nothing about WHO was acting or why
@@ -287,13 +283,13 @@ def ensure_mirror(repo_id: str, git_url: str) -> Path:
     path = mirror_path(repo_id)
     if path.exists():
         try:
-            _git("--git-dir", str(path), "fetch", "--prune", "origin")
+            _git("--git-dir", str(path), "fetch", "--prune", "origin", remote=git_url)
         except WorkspaceError:
             log.warning("workspace.mirror_fetch_failed", repo_id=repo_id, exc_info=True)
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     log.info("workspace.mirror_clone", repo_id=repo_id)
-    _git("clone", "--mirror", git_url, str(path))
+    _git("clone", "--mirror", git_url, str(path), remote=git_url)
     return path
 
 

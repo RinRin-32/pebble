@@ -96,6 +96,9 @@ x-shared:
   # it those cannot be stored at all — deliberately, since the alternative is
   # keeping them in plaintext next to the data they protect.
   secret-key: &secret-key "${PEBBLE_SECRET_KEY:-}"
+  # Between the nodes and the sandboxed browser.  Empty: every program on a node
+  # can use the browser, and nobody can take it over.
+  browser-token: &browser-token "${PEBBLE_BROWSER_TOKEN:-}"
   git-token: &git-token "${PEBBLE_GIT_TOKEN:-${GITHUB_TOKEN:-}}"
   git-host: &git-host "${PEBBLE_GIT_HOST:-github.com}"
   git-author-name: &git-author-name "${PEBBLE_GIT_AUTHOR_NAME:-pebble}"
@@ -235,7 +238,16 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "/usr/local/bin/healthcheck.py", "http://127.0.0.1:8090/health"]
+      # cleanenv: without it every command in the container could read the
+      # secrets from the check itself, every 10 seconds.
+      test:
+        - CMD
+        - /usr/local/bin/cleanenv
+        - -i
+        - /usr/local/bin/python
+        - -I
+        - /usr/local/bin/healthcheck.py
+        - http://127.0.0.1:8090/health
       interval: 10s
       timeout: 5s
       retries: 3
@@ -276,7 +288,7 @@ services:
       - sh
       - -c
       - >-
-        pebble-channel
+        exec pebble-channel
         --http-host=0.0.0.0
         $${PEBBLE_DISCORD_GUILD:+--discord-guild $$PEBBLE_DISCORD_GUILD}
     environment:
@@ -372,7 +384,7 @@ services:
   # `browser` has no network of its own beyond browser-net, which has no
   # route out.  `browser-gateway` is its only neighbour: it lets pages reach
   # public addresses only, and hands the nodes' API calls in.
-  # Neither is published; there is no auth.
+  # Neither is published, and only calls with PEBBLE_BROWSER_TOKEN get in.
   # -------------------------------------------------------------------
   browser:
     profiles: ["browser"]
@@ -393,6 +405,7 @@ services:
       - seccomp:./pebble/deploy/browser/seccomp.json
     environment:
       BROWSER_PROXY: http://browser-gateway:3128
+      PEBBLE_BROWSER_TOKEN: *browser-token
       BROWSER_MAX_SESSIONS: "${BROWSER_MAX_SESSIONS:-1}"
     volumes:
       # Saved logins, encrypted.  No other service may mount this.
@@ -452,12 +465,14 @@ services:
     command:
       - sh
       - -c
+      # `exec`, and no --api-key: the server reads OPENAI_API_KEY itself.  Every
+      # process in the node can read command lines, and the environment of a
+      # shell left waiting here.
       - >-
-        pebble-server
+        exec pebble-server
         --host 0.0.0.0
         --port 8080
         --base-url "$${LLM_BASE_URL}"
-        --api-key "$${OPENAI_API_KEY}"
         $${MODEL:+--model $$MODEL}
         $${SKIP_PERMISSIONS:+--skip-permissions}
         $${MCP_CONFIG:+--mcp-config $$MCP_CONFIG}
@@ -488,6 +503,7 @@ services:
       PEBBLE_SEARXNG_URL: ${PEBBLE_SEARXNG_URL:-${TURNSTONE_SEARXNG_URL:-http://searxng:8080}}
       # Sandboxed browser (`browser` profile). Empty: agents get no browser tool.
       PEBBLE_BROWSER_URL: ${PEBBLE_BROWSER_URL:-}
+      PEBBLE_BROWSER_TOKEN: *browser-token
       MODEL: ${MODEL:-}
       MCP_CONFIG: ${MCP_CONFIG:-}
       SKIP_PERMISSIONS: ${SKIP_PERMISSIONS:-}
@@ -502,6 +518,9 @@ services:
       # auth file by adding this to the node volumes below (the file must
       # already exist, or Docker will helpfully create a DIRECTORY there):
       #   - ${HOME}/.local/share/opencode/auth.json:/home/turnstone/.local/share/opencode/auth.json:ro
+      # Coding agents get the usual login variables (pebble/core/env.py) and no
+      # other secret.  Names of more, separated by commas:
+      PEBBLE_AGENT_ENV: ${PEBBLE_AGENT_ENV:-}
       # Which agent dispatch_agent picks when the caller doesn't say:
       PEBBLE_DEFAULT_AGENT: ${PEBBLE_DEFAULT_AGENT:-${TURNSTONE_DEFAULT_AGENT:-}}
       PEBBLE_NODE_ID: node-1
@@ -519,7 +538,16 @@ services:
       nix-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "python", "/usr/local/bin/healthcheck.py", "http://127.0.0.1:8080/health"]
+      # cleanenv: without it every command in the container could read the
+      # secrets from the check itself, every 10 seconds.
+      test:
+        - CMD
+        - /usr/local/bin/cleanenv
+        - -i
+        - /usr/local/bin/python
+        - -I
+        - /usr/local/bin/healthcheck.py
+        - http://127.0.0.1:8080/health
       interval: 10s
       timeout: 5s
       retries: 5

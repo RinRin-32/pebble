@@ -78,7 +78,7 @@ services:
       - sh
       - -c
       - >-
-        pebble-channel
+        exec pebble-channel
         --http-host=0.0.0.0
         $${PEBBLE_DISCORD_GUILD:+--discord-guild $$PEBBLE_DISCORD_GUILD}
 

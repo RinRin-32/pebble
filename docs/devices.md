@@ -9,7 +9,9 @@ chats can use it. The device decides what is possible; see the safety rules of
 1. Install the app, enter your pebble address and log in.
 2. Switch computer use on in the app.
 3. Ask for something in a chat. The agent gets the [`computer`](tools.md#computer)
-   tool while the device is connected and switched on.
+   tool while the device is connected and switched on. A device that shares its
+   calendar or reminders brings the [`calendar`](tools.md#calendar) and
+   [`reminders`](tools.md#reminders) tools.
 
 **Settings → Devices** in the console lists your devices. *Disconnect* keeps a
 device out until you press *Allow again* or the console restarts.
@@ -22,7 +24,8 @@ device out until you press *Allow again* or the console restarts.
   when a watch, a schedule or a coordinator session starts the turn. Also in the
   terminal: only the web and the apps can use devices.
 - Only the owner can approve its calls; others can deny them, and do see the
-  results.
+  results: the text the agent gets, with labels and what stands in fields. They
+  do not get the pictures in the [live window](tools.md#live-window).
 - With several devices, the most recently active one that fits is used. The
   approval names it.
 
@@ -41,10 +44,12 @@ one in the database, for exactly that step in that chat, good for one use within
 to the audit log (`device.act`, or `device.refused` without a grant). Typed text
 is not in the log.
 
-What this does not cover: nodes and console trust each other. Somebody who
-controls a node, or has the database password and the JWT secret, can make a
-grant and use the devices that are connected. The grant stops somebody who has
-only the secret. The rules of the app on the device hold in every case.
+What this does not cover: somebody with the JWT secret can log in as any user and
+approve in their name, and somebody who controls a node can do the same. The
+grant only stops somebody who has just a service token. Looking needs no grant,
+so with a service token one can also see the windows of apps the owner allowed,
+and shared calendars and reminders. Looking at a window, a calendar or reminders is in
+the audit log too (`device.look`). The rules of the app on the device hold in every case.
 
 A request has a time limit that includes waiting for its turn. When it runs out
 or the chat is stopped, a request that is still waiting is never sent, and one

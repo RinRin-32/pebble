@@ -1,0 +1,263 @@
+/* What the agent sees (live_view.js, computer_view.js): the window over a chat,
+   its small form above the message box, full screen, and in the side panel.
+   DS tokens only. */
+
+/* The window is placed in the pane. */
+.pane--embedded {
+  position: relative;
+}
+.live-window {
+  box-sizing: border-box;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink-1);
+  background: var(--panel);
+  border: 1px solid var(--hair);
+}
+.live-window[open] {
+  display: flex;
+  flex-direction: column;
+}
+.live-window [hidden],
+.live-view[hidden],
+.live-view [hidden],
+.live-back[hidden] {
+  display: none;
+}
+
+.live-window[data-form="float"] {
+  position: absolute;
+  z-index: 6;
+  border-color: var(--ink-4);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 30%);
+}
+.live-window[data-form="full"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  border: 0;
+}
+/* In the page, so it can cover nothing. */
+.live-window[data-form="small"] {
+  position: relative;
+  inset: auto;
+  flex: none;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  width: auto;
+  height: 84px;
+  border-width: 1px 0 0;
+}
+
+.live-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--hair);
+}
+.live-window[data-form="small"] .live-head {
+  z-index: 1;
+  background: none;
+  border: 0;
+}
+.live-grip {
+  flex: 1 1 auto;
+  padding: 4px 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.live-window[data-form="float"] .live-grip {
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.live-window[data-form="small"] .live-grip {
+  display: none;
+}
+.live-button,
+.live-kind,
+.live-back {
+  flex: none;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-1);
+  cursor: pointer;
+  background: var(--panel);
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+}
+.live-button:hover,
+.live-kind:hover,
+.live-back:hover {
+  border-color: var(--ink-4);
+}
+.live-stop {
+  border-color: var(--red);
+}
+.live-stop:disabled {
+  opacity: 0.6;
+}
+.live-kind[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.live-back {
+  align-self: flex-start;
+  margin: 4px 10px;
+}
+@media (pointer: coarse) {
+  .live-button,
+  .live-kind,
+  .live-back {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.live-corner {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--ink-4) 50%);
+}
+
+.live-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.live-bar,
+.live-kinds {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+.live-bar {
+  justify-content: space-between;
+  padding: 4px 6px;
+}
+
+.computer-view {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.computer-app,
+.computer-device {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.computer-app {
+  font-weight: 600;
+  color: var(--ink-1);
+}
+.computer-step {
+  flex: none;
+  margin-left: auto;
+}
+/* The whole window of the app, never cut. */
+.computer-stage {
+  display: grid;
+  flex: 1 1 auto;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  container-type: size;
+  background: var(--panel-2);
+}
+.computer-frame {
+  position: relative;
+}
+.computer-img {
+  display: block;
+  max-width: 100cqw;
+  max-height: 100cqh;
+}
+.computer-mark {
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  margin: -12px 0 0 -12px;
+  pointer-events: none;
+  border: 3px solid var(--accent);
+  border-radius: 50%;
+  /* Seen on any app, whatever the theme. */
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 3px #000;
+}
+
+/* ----- small: only the picture, and one line beside it ----- */
+.live-window[data-form="small"] .live-view {
+  flex-direction: row;
+}
+.live-window[data-form="small"] :is(.live-bar, .browser-button, .browser-title) {
+  display: none;
+}
+.live-window[data-form="small"] :is(.browser-view, .computer-view) {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+}
+.live-window[data-form="small"] :is(.browser-stage, .computer-stage) {
+  flex: none;
+  width: 132px;
+  height: 100%;
+}
+.live-window[data-form="small"] .browser-bar {
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  align-content: center;
+  min-width: 0;
+  background: none;
+  border: 0;
+}
+/* Why there is no picture is worth the room. */
+.live-window[data-form="small"] .browser-view:not([data-blank="true"]) .browser-note {
+  display: none;
+}
+.live-window[data-form="small"] .computer-step {
+  margin-left: 0;
+}
+.live-window[data-form="small"] .computer-mark {
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-width: 2px;
+}
+.live-window[data-form="small"] .browser-empty {
+  padding: 8px;
+  font-size: 11px;
+}
+.live-grow {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.live-grow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
