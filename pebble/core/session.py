@@ -1676,6 +1676,7 @@ class ChatSession:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
+        self._app_names: dict[str, dict[str, str]] = {}  # by device
         self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -11320,7 +11321,6 @@ class ChatSession:
                 app = computer.line(text("app"), 200)
                 if not app:
                     return refuse(f"{action} needs an app, use action=list_apps")
-                what = f"look at {app}" if action == "observe" else f"open {app}"
                 item["params"] = {
                     "app": app,
                     "screenshot": bool(self._get_capabilities().supports_vision),
@@ -11329,6 +11329,9 @@ class ChatSession:
                 item["needs_approval"] = action == "open" or not (
                     seen and (seen["app"], seen["device_id"]) == (app, item["device_id"])
                 )
+                names = self._mac_apps(devices, item["device_id"]) if item["needs_approval"] else {}
+                shown = computer.describe_app(app, names)
+                what = f"look at {shown}" if action == "observe" else f"open {shown}"
             item.update(
                 header=f"\u2699 computer: {what} on {name}",
                 preview=f"    {what} on {name}",
@@ -11348,7 +11351,8 @@ class ChatSession:
         view = seen["view"]
         if view is None:
             return refuse("the last result was already used, look again with action=observe")
-        place = computer.describe_place(view, seen["device"])
+        names = self._mac_apps(devices, seen["device_id"])
+        place = computer.describe_place(view, seen["device"], names)
         vision = bool(self._get_capabilities().supports_vision)
         item["touch"] = devices.approves(seen["device_id"])
         try:
@@ -11373,6 +11377,16 @@ class ChatSession:
         if action in computer.ACT_ACTIONS:
             item.update(self._acting(item))
         return item
+
+    def _mac_apps(self, devices: DeviceClient, device_id: str) -> dict[str, str]:
+        """The Mac's own names for its apps, asked once, for what the owner approves."""
+        if device_id not in self._app_names:
+            try:
+                data = devices.request(device_id, "list_apps", {}, timeout=5)
+            except DeviceError:
+                return {}  # the card shows the bundle id alone
+            self._app_names[device_id] = computer.app_names(data)
+        return self._app_names[device_id]
 
     def _prepare_steps(
         self, item: dict[str, Any], steps: list[computer.Step], app: str, place: str
@@ -19372,6 +19386,7 @@ class ChatSession:
             self._computer_seen = None
             output = f"Done with {device}."
         elif action == "list_apps":
+            self._app_names[item["device_id"]] = computer.app_names(data)
             output = self._truncate_output(computer.format_apps(data, device))
         else:
             app = item["params"].get("app") or (seen or {}).get("app", "")

@@ -564,6 +564,21 @@ def test_approved_steps_find_their_target_in_each_new_window(server: _Console) -
     assert set(clicks[0]) == {"capture_id", "ref", "button", "count", "screenshot"}
 
 
+def test_the_log_names_the_app_and_the_step(server: _Console) -> None:
+    _Mac(server, _calculator)
+    for step in _approved(server, "1", "2"):
+        _do(step)
+    rows = [d for _, what, d in server.storage.audit if what == "device.act"]
+    assert [(d["app"], d["step"], d["steps"]) for d in rows] == [
+        (VIEW["app"], n, 2) for n in (1, 2)
+    ]
+    params = {"app": "com.apple.Notes", "text": "secret"}
+    server.storage.grants[("ws-ann", "c1", step_hash(_device_id(), "open", params))] = "ann"
+    DeviceClient("ws-ann", "ann").request(_device_id(), "open", params, call_id="c1")
+    detail = server.storage.audit[-1][2]
+    assert detail["app"] == "com.apple.Notes" and "secret" not in str(detail)
+
+
 def test_an_approved_step_is_good_for_nothing_else(server: _Console) -> None:
     mac = _Mac(server, _calculator)
     step = _approved(server, "1", "1")[0]

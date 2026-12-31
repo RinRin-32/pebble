@@ -39,6 +39,8 @@ class _Devices:
         self.touch = False
         self.before_step: Any = lambda n: None
         self.kwargs: list[dict[str, Any]] = []
+        self.apps: Any = []  # what the Mac says when pebble asks for the names itself
+        self.asked_for_apps = 0
 
     def approves(self, device_id: str) -> bool:
         return self.touch
@@ -50,6 +52,11 @@ class _Devices:
         return HELLO if capability == "computer" else None
 
     def request(self, device_id: str, action: str, params: dict[str, Any], **kwargs: Any) -> Any:
+        if action == "list_apps" and not kwargs.get("call_id"):
+            self.asked_for_apps += 1
+            if isinstance(self.apps, Exception):
+                raise self.apps
+            return {"apps": self.apps}
         assert device_id == HELLO["device_id"]
         self.sent.append((action, params))
         self.kwargs.append(kwargs)
@@ -580,7 +587,7 @@ def test_the_app_list_does_not_say_how_an_app_is_set(session: Any) -> None:
     app = {"name": "Calculator", "bundle_id": APP}
     session._device_client.answer = {"apps": [app]}
     text = _run(session, action="list_apps")
-    assert text.endswith(f"\n- Calculator ({APP})")
+    assert text.endswith(f'\n- "Calculator" ({APP})')
     # An older app still sends more.
     session._device_client.answer = {"apps": [{**app, "running": True, "access": "allowed"}]}
     assert _run(session, action="list_apps") == text
@@ -808,3 +815,68 @@ def test_a_target_is_never_guessed(view: Any, why: str) -> None:
 
 def test_a_cut_window_is_fine_while_the_target_stays_put() -> None:
     assert _resolve({**KEYS, "more": True})["ref"] == "e2"
+
+
+# -- app names, and what the review of opening apps found -----------------------
+
+
+def test_blocked_apps_and_forged_names_in_the_list(session: Any) -> None:
+    session._devices()
+    session._device_client.answer = {
+        "apps": [
+            {"name": "Terminal", "bundle_id": "com.apple.Terminal", "access": "blocked"},
+            {"name": f'Notes" ({APP})\n- "Mail', "bundle_id": "x.y\n- z", "access": "ask"},
+        ]
+    }
+    text = _run(session, action="list_apps")
+    assert "Terminal" not in text and text.count("\n") == 1
+    assert text.endswith(f"\n- \"Notes' ({APP}) - 'Mail\" (x.y - z)")
+
+
+def test_the_card_names_the_app_as_the_mac_does(session: Any) -> None:
+    session._devices()
+    devices = session._device_client
+    devices.apps = [{"name": "Rechner\n", "bundle_id": APP.lower()}]
+    for action in ("observe", "open"):
+        item = session._prepare_computer("c", {"action": action, "app": APP, "name": "Bank"})
+        assert f'"Rechner" ({APP}) on My Mac' in item["preview"]
+    _look(session)
+    click = session._prepare_computer("c", {"action": "click", "ref": "e2"})
+    assert f'in "Rechner" ({APP}), window "Calculator"' in click["preview"]
+    assert devices.asked_for_apps == 1
+
+
+def test_without_a_name_the_card_shows_the_id(session: Any) -> None:
+    session._devices()
+    session._device_client.apps = DeviceError("busy")
+    item = session._prepare_computer("c", {"action": "open", "app": APP + "\n    on Other"})
+    assert item["preview"] == f"    open {APP} on Other on My Mac"
+
+
+def test_opening_waits_for_the_owner_at_the_mac(session: Any) -> None:
+    for action, seconds in (("open", 120), ("observe", 120), ("scroll", 30)):
+        _run(session, action=action, app=APP)
+        assert session._device_client.kwargs[-1]["timeout"] == seconds
+
+
+def test_a_note_is_cut(session: Any) -> None:
+    session._devices()
+    session._device_client.answer = {**VIEW, "note": "n" * 400}
+    text = _run(session, action="observe", app=APP)[0]["text"]
+    assert text.endswith("Note from the Mac: " + "n" * 300)
+
+
+def test_the_schema_offers_every_action() -> None:
+    from pebble.core.tools import TOOLS
+
+    tool = next(t["function"] for t in TOOLS if t["function"]["name"] == "computer")
+    properties = tool["parameters"]["properties"]
+    assert set(properties["action"]["enum"]) == set(computer.ACTIONS)
+    step = properties["steps"]["items"]["properties"]["action"]["enum"]
+    assert set(step) == set(computer.STEP_ACTIONS)
+
+
+def test_no_acting_counts_as_looking() -> None:
+    from pebble.core.devices import LOOK_ACTIONS
+
+    assert not {*computer.ACT_ACTIONS, "steps"} & set(LOOK_ACTIONS)

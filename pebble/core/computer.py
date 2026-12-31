@@ -61,9 +61,21 @@ def describe_element(element: dict[str, Any]) -> str:
     return f'{role} "{line(element.get("name")) or "(no label)"}" ({line(str(element.get("ref")), 20)})'
 
 
-def describe_place(view: dict[str, Any], device: str) -> str:
-    """``Notes, window "Shopping", on My Mac``"""
-    return f'{line(app_name(view))}, window "{line(view.get("window"))}", on {line(device)}'
+def describe_app(app: str, names: dict[str, str]) -> str:
+    """``"Notes" (com.apple.Notes)``; the name is the Mac's, never the model's."""
+    app = line(app, 200)
+    name = names.get(app.casefold(), "")
+    return f"{_quoted(name)} ({app})" if name else app
+
+
+def _quoted(name: str) -> str:
+    """In quotes, and without any of its own, so that no name looks like an id."""
+    return '"' + name.replace('"', "'") + '"'
+
+
+def describe_place(view: dict[str, Any], device: str, names: dict[str, str]) -> str:
+    """``"Notes" (com.apple.Notes), window "Shopping", on My Mac``"""
+    return f'{describe_app(app_name(view), names)}, window "{line(view.get("window"))}", on {line(device)}'
 
 
 def app_name(view: dict[str, Any]) -> str:
@@ -224,7 +236,7 @@ def plan_steps(raw: Any, view: dict[str, Any], *, touch: bool, vision: bool) -> 
                 step.params.update(level="sensitive", reason=why)
         except ValueError as e:
             raise ValueError(f"step {n}: {e}") from None
-        step.params.update(_place(view), n=n, screenshot=vision and n == len(raw))
+        step.params.update(_place(view), n=n, of=len(raw), screenshot=vision and n == len(raw))
         steps.append(step)
     if approval_text.too_long("\n".join(s.text for s in steps)):
         raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
@@ -298,18 +310,31 @@ def resolve(step: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]
 # -- text for the model --------------------------------------------------------
 
 
+def _apps(data: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(bundle id, name)`` of the apps that can be used."""
+    raw = data.get("apps")
+    return [
+        (line(a.get("bundle_id"), 200), line(a.get("name")))
+        for a in (raw if isinstance(raw, list) else [])
+        # Older apps list what can never be used, too.
+        if isinstance(a, dict) and a.get("access") != "blocked"
+    ]
+
+
+def app_names(data: dict[str, Any]) -> dict[str, str]:
+    """Names by bundle id, which macOS compares without case."""
+    return {app.casefold(): name for app, name in _apps(data)}
+
+
 def format_apps(data: dict[str, Any], device: str) -> str:
     """Names and bundle ids only: how the owner set each app is not the model's business."""
-    raw = data.get("apps")
-    rows = [
-        f"- {line(a.get('name'))} ({line(a.get('bundle_id'), 150)})"
-        for a in (raw if isinstance(raw, list) else [])
-        if isinstance(a, dict)
-    ]
+    rows = [f"- {_quoted(name)} ({app})" for app, name in _apps(data)]
     return f"Apps on {line(device)}:\n" + ("\n".join(rows[:_MAX_ELEMENTS]) or "(none)")
 
 
-def format_view(view: dict[str, Any], device: str, find: str = "") -> str:
+def format_view(
+    view: dict[str, Any], device: str, find: str = "", names: dict[str, str] | None = None
+) -> str:
     """A window as the model sees it."""
     needle = find.casefold()
     rows = []
@@ -329,7 +354,7 @@ def format_view(view: dict[str, Any], device: str, find: str = "") -> str:
     note = line(view.get("note"), 300)
     size = f"{view.get('width')}x{view.get('height')}"
     return (
-        f"{describe_place(view, device)} ({size})\n\n"
+        f"{describe_place(view, device, names or {})} ({size})\n\n"
         f"Elements (ref in brackets; x,y,width,height):\n"
         f"{shown or ('(nothing matches)' if find else '(none)')}"
         f"{f'{chr(10)}{chr(10)}Note from the Mac: {note}' if note else ''}"

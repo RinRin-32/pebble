@@ -561,6 +561,15 @@ async def for_node(request: Request) -> Response:
     return JSONResponse({"ok": True, "data": data})
 
 
+def _what(params: dict[str, Any], view: dict[str, Any] | None) -> dict[str, Any]:
+    """For the audit log: which app, and which step of how many.  Never any text."""
+    step = params.get("step")
+    step = step if isinstance(step, dict) else {}
+    app = _clean(step.get("app") or params.get("app") or (view or {}).get("app"))
+    counts = {k: step[n] for k, n in (("step", "n"), ("steps", "of")) if type(step.get(n)) is int}
+    return ({"app": app} if app else {}) | counts
+
+
 def _take_grant(
     storage: Any,
     owner: str,
@@ -581,7 +590,8 @@ def _take_grant(
         "device.act" if granted else "device.refused",
         "workstream",
         ws_id,
-        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id},
+        {"device": device.name, "device_id": device.id, "action": action, "call_id": call_id}
+        | _what(params, device.view(ws_id)),
     )
     return granted
 
