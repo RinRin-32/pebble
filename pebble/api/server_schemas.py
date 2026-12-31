@@ -328,6 +328,8 @@ class PendingApprovalItem(BaseModel):
     call_id: str = ""
     header: str = ""
     preview: str = ""
+    # The preview is the very text being approved: show it in full, unmasked.
+    exact: bool = False
     func_name: str = ""
     approval_label: str = ""
     needs_approval: bool = False

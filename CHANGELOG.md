@@ -16,6 +16,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ## [Unreleased]
 
+### Security
+
+- **You see exactly what the browser types.** The approval card masked anything
+  that looked like a key or password, while the full text was typed. It now
+  shows the page first and then every line as it is, with hidden characters
+  spelled out. Discord and Slack show the text as well, or say that it is too
+  long. Text over 50 lines is refused.
+
 ### Added
 
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
@@ -262,6 +270,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   normal start for a failed one there, fetched every file again and reloaded.
   It now waits a moment before it decides. Files whose address names their
   content are kept by the browser instead of being asked for at every start.
+- **Other sites can no longer show pebble in a frame** and trick you into
+  clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.

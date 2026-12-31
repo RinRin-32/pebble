@@ -549,6 +549,9 @@ and browsers enforce same-origin policy.
   limiting on the login endpoint.
 - **Secure cookies by default** — `Secure` flag set unconditionally;
   24-hour max-age matches JWT expiry.
+- **Framing protection** — HTML pages can be framed by pebble itself only
+  (`frame-ancestors 'self'`, `X-Frame-Options: SAMEORIGIN`). Pages with a
+  policy of their own, such as previews and MCP sign-in, keep it.
 - **CORS restriction** — no CORS headers by default (same-origin only).
 - **Service JWT auto-rotation** — 1-hour expiry with transparent
   refresh, eliminating long-lived static tokens for inter-service auth.
