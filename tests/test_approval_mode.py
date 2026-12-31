@@ -255,6 +255,18 @@ class TestSwitchingWhileItRuns:
         assert gate.result == (True, None)
         assert item["auto_approve_reason"] == "auto_mode"
 
+    @pytest.mark.parametrize("mode", ["", "ask"])
+    def test_without_auto_a_card_waits_for_the_person(self, chat: Any, mode: str) -> None:
+        c = chat()
+        if mode:
+            c.switch(mode)
+        gate = c.gate(c.call())
+        assert gate.wait_for_card()
+        time.sleep(0.3)  # many looks at the mode, and the judge says yes
+        assert gate.thread.is_alive() and len(c.prompts) == 1
+        gate.no()
+        assert gate.result is not None and gate.result[0] is False
+
     def test_the_verdict_from_before_does_not_count(self, chat: Any) -> None:
         # It was reached with the page in view.  The new one is not.
         c = chat(lambda p: APPROVE if PLANTED in p else REVIEW)
@@ -348,6 +360,11 @@ class TestWhatTheJudgeSees:
         view = json.loads(turn.text)
         assert view["person_said"] == ["List the files"]
         assert view["call"]["arguments"]["command"] == fake
+
+    def test_only_typed_text_counts_as_said(self, chat: Any) -> None:
+        parts = [{"type": "text", "text": "Look at this"}, {"type": "document", "text": PLANTED}]
+        turns = chat().judge._prepare_auto_context({}, [{"role": "user", "content": parts}])
+        assert json.loads(turns[1].text)["person_said"] == ["Look at this"]
 
     def test_many_calls_cannot_push_out_the_person(self, chat: Any) -> None:
         big = {"function": {"name": "bash", "arguments": "a" * 60_000}}
@@ -544,3 +561,51 @@ class TestDefaultForNewChats:
             storage.set_user_setting("u", "k", value)
         assert storage.get_user_setting("u", "k") == "b"
         assert storage.get_user_setting("other", "k") == ""
+
+
+class TestWiring:
+    @pytest.mark.parametrize(("user", "mode"), [("user-1", "auto"), ("user-2", "")])
+    def test_creating_a_chat_applies_the_default(self, tmp_path: Any, user: str, mode: str) -> None:
+        from pebble.core.storage._sqlite import SQLiteBackend
+        from tests.test_coordinator_end_to_end import _build_mgr, _fake_registry, _make_client
+
+        storage = SQLiteBackend(str(tmp_path / "x.db"))
+        storage.set_user_setting("user-1", am.DEFAULT_SETTING, "auto")
+        client = _make_client(storage, coord_mgr=_build_mgr(storage), registry=_fake_registry())
+        headers = {"X-Test-User": user, "X-Test-Perms": "admin.coordinator"}
+        r = client.post("/v1/api/workstreams/new", json={"name": "x"}, headers=headers)
+        assert r.status_code == 200, r.text
+        assert am.chosen(storage, r.json()["ws_id"]) == mode
+
+    def test_both_servers_have_the_routes(self) -> None:
+        from pathlib import Path
+
+        import pebble
+
+        root = Path(pebble.__file__).parent
+        node = (root / "server.py").read_text("utf-8")
+        console = (root / "console/server.py").read_text("utf-8")
+        assert '"/api/workstreams/{ws_id}/approval-mode"' in node
+        assert '"/api/route/workstreams/{ws_id}/approval-mode"' in console
+        assert '"/api/approval-default"' in console
+        for src in (node, console):  # private projects stay private
+            start = src.index("approval_mode.make_http_handler(")
+            assert "ws_access=" in src[start : start + 200]
+
+    def test_a_chat_that_never_asks_says_so(self, store: Store) -> None:
+        app = Starlette(
+            routes=[
+                Route(
+                    "/m/{ws_id}", am.make_http_handler(surface="node", never_asks=lambda *_: True)
+                )
+            ]
+        )
+        app.state.auth_storage = store
+        app.state.config_store = {}
+
+        async def signed_in(request: Any, call_next: Any) -> Any:
+            request.state.auth_result = _auth()
+            return await call_next(request)
+
+        app.add_middleware(BaseHTTPMiddleware, dispatch=signed_in)
+        assert TestClient(app).get("/m/ws").json()["never_asks"] is True
