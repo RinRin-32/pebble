@@ -2788,46 +2788,13 @@ h3.skill-spec-heading {
   outline: 2px solid var(--magenta);
   outline-offset: 2px;
 }
-.mcp-grid {
-  grid-template-columns: 1.5fr 80px 55px 45px 80px 95px 120px;
-  gap: 0 6px;
-}
 @container admin (max-width: 660px) {
-  .mcp-grid {
-    grid-template-columns: 1fr 100px 130px;
-  }
   .admin-col-mtransport,
   .admin-col-mtools,
   .admin-col-mres,
   .admin-col-mprompts {
     display: none;
   }
-}
-
-.mcp-status-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  vertical-align: middle;
-  margin-right: 6px;
-}
-.mcp-status-dot.connected {
-  background: var(--magenta);
-  box-shadow: 0 0 6px var(--magenta-glow, rgba(192, 132, 252, 0.45));
-}
-.mcp-status-dot.error {
-  background: var(--red);
-  box-shadow: 0 0 6px var(--red-glow);
-  border-radius: 1px;
-}
-.mcp-status-dot.disabled {
-  background: var(--fg-dim);
-  opacity: 0.35;
-}
-.mcp-status-dot.connecting {
-  background: var(--magenta);
-  animation: mcp-pulse 1.2s ease-in-out infinite;
 }
 @keyframes mcp-pulse {
   0%,
@@ -2837,32 +2804,6 @@ h3.skill-spec-heading {
   50% {
     opacity: 1;
   }
-}
-
-.mcp-row-connected {
-  border-left: 3px solid var(--magenta);
-}
-.mcp-row-error {
-  border-left: 3px solid var(--red);
-}
-.mcp-row-disabled {
-  border-left: 3px solid transparent;
-}
-
-.mcp-transport-badge {
-  display: inline-block;
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 1px 6px;
-  border-radius: 2px;
-  background: var(--bg-highlight);
-  border: 1px solid var(--border);
-}
-.mcp-transport-stdio {
-  color: var(--cyan);
-  border-color: rgba(103, 232, 249, 0.2);
 }
 .mcp-transport-http {
   color: var(--magenta);
@@ -2875,68 +2816,6 @@ h3.skill-spec-heading {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.mcp-count-dim {
-  opacity: 0.4;
-}
-
-/* Phase 9 — last-refresh pill in the MCP status cell.  Compact age +
-   outcome indicator inline with the existing status text.  Uses the
-   semantic theme tokens (--bg-highlight, --fg-dim, --warn) defined in
-   shared_static/base.css so the pill follows dark/light theme swaps. */
-.mcp-refresh-pill {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 0 4px;
-  border-radius: var(--radius-sm);
-  font-size: 0.8em;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-.mcp-refresh-pill-ok {
-  background: var(--bg-highlight);
-  color: var(--fg-dim);
-}
-.mcp-refresh-pill-err {
-  background: color-mix(in srgb, var(--warn) 15%, transparent);
-  color: var(--warn);
-}
-
-.mcp-detail-modal::before {
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--magenta),
-    transparent
-  ) !important;
-}
-.mcp-detail-modal h2 {
-  color: var(--magenta) !important;
-}
-.mcp-detail-section {
-  margin-top: 16px;
-}
-.mcp-detail-section h3 {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--magenta);
-  margin-bottom: 8px;
-}
-.mcp-detail-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-.mcp-detail-list li {
-  font-size: 12px;
-  padding: 3px 0;
-  border-bottom: 1px solid var(--border);
-  color: var(--fg-dim);
-}
-.mcp-detail-list li:last-child {
-  border-bottom: none;
-}
 
 .admin-action-btn-ghost {
   background: transparent;
@@ -2946,20 +2825,6 @@ h3.skill-spec-heading {
 .admin-action-btn-ghost:hover {
   color: var(--fg);
   background: var(--bg-highlight);
-}
-.mcp-sync-pending {
-  color: var(--yellow) !important;
-  border-color: var(--yellow) !important;
-  animation: mcp-sync-pulse 2s ease-in-out infinite;
-}
-@keyframes mcp-sync-pulse {
-  0%,
-  100% {
-    border-color: var(--yellow);
-  }
-  50% {
-    border-color: rgba(251, 191, 36, 0.3);
-  }
 }
 
 /* -- MCP sub-view toggle -------------------------------------------------- */
@@ -3123,24 +2988,6 @@ h3.skill-spec-heading {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mcp-reg-card-repo {
-  color: var(--fg-dim);
-  text-decoration: none;
-  font-size: 11px;
-  margin-left: 4px;
-  opacity: 0.6;
-  transition: opacity 0.15s;
-}
-.mcp-reg-card-repo:hover {
-  opacity: 1;
-  color: var(--magenta);
-}
-.mcp-reg-card-repo:focus-visible {
-  opacity: 1;
-  color: var(--magenta);
-  outline: 2px solid var(--magenta);
-  outline-offset: 2px;
-}
 .mcp-reg-card-desc {
   font-size: 11px;
   color: var(--fg-dim);
@@ -3198,15 +3045,6 @@ h3.skill-spec-heading {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.mcp-install-btn.mcp-update-btn {
-  background: transparent;
-  color: var(--yellow);
-  border: 1px solid var(--yellow);
-}
-.mcp-install-btn.mcp-update-btn:hover {
-  background: rgba(251, 191, 36, 0.1);
-  filter: none;
-}
 .mcp-installed-badge {
   display: inline-block;
   font-family: var(--font-ui);
@@ -3221,64 +3059,6 @@ h3.skill-spec-heading {
   border: 1px solid rgba(52, 211, 153, 0.2);
 }
 
-#mcp-registry-pagination {
-  display: flex;
-  align-items: center;
-  padding: 12px 0;
-}
-.mcp-registry-count-label {
-  font-size: 11px;
-  color: var(--fg-dim);
-  margin-left: 10px;
-}
-
-/* -- MCP Install modal ---------------------------------------------------- */
-.mcp-install-summary-name {
-  font-family: var(--font-ui);
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--magenta);
-  margin-bottom: 4px;
-}
-.mcp-install-summary-desc {
-  font-size: 12px;
-  color: var(--fg-dim);
-  margin-bottom: 12px;
-  line-height: 1.4;
-}
-.mcp-install-source-group {
-  margin-bottom: 14px;
-}
-/* Doubled with .sh-body — the fourth label-rooted shelf component (after
-   toggle-switch / cap / segmented-option) that must out-rank the hatch.css
-   label micro-cadence at 0,1,1. */
-.sh-body label.mcp-install-source-label,
-.mcp-install-source-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  margin-bottom: 4px;
-  cursor: pointer;
-  transition: border-color 0.15s;
-  font-size: 12px;
-  color: var(--fg);
-}
-.mcp-install-source-label:hover {
-  border-color: var(--magenta);
-}
-.mcp-install-source-label input[type="radio"] {
-  width: auto;
-  margin: 0;
-}
-.mcp-install-source-type {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--fg-dim);
-}
-
 @media (max-width: 700px) {
   .mcp-reg-card {
     grid-template-columns: 1fr;
@@ -3290,15 +3070,6 @@ h3.skill-spec-heading {
   }
   .mcp-registry-search {
     flex-direction: column;
-  }
-  #admin-mcp .admin-toolbar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  #mcp-servers-toolbar {
-    display: flex;
-    gap: 6px;
-    width: 100%;
   }
   #admin-skills .admin-toolbar {
     flex-wrap: wrap;
@@ -3461,27 +3232,17 @@ h3.skill-spec-heading {
   .admin-action-btn {
     transition: none;
   }
-  .mcp-status-dot.connecting {
-    animation: none;
-  }
   .proj-detail-panel,
   .admin-expand-indicator {
     transition: none;
   }
   .mcp-view-btn,
   .mcp-reg-card,
-  .mcp-install-btn,
-  .mcp-install-source-label {
+  .mcp-install-btn {
     transition: none;
   }
   .mcp-registry-search input[type="search"] {
     transition: none;
-  }
-  .mcp-reg-card-repo {
-    transition: none;
-  }
-  .mcp-sync-pending {
-    animation: none;
   }
 }
 

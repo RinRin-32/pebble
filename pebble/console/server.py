@@ -10480,6 +10480,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     from pebble.core.mcp_registry import (
         MCPRegistryClient,
         MCPRegistryError,
+        pick_version,
         resolve_install_config,
         sanitize_registry_name,
     )
@@ -10500,6 +10501,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     if not registry_name:
         return JSONResponse({"error": "registry_name is required"}, status_code=400)
 
+    version = str(body.get("version") or "").strip()
     source = str(body.get("source", "")).strip()
     if source not in ("remote", "package"):
         return JSONResponse({"error": "source must be 'remote' or 'package'"}, status_code=400)
@@ -10542,19 +10544,15 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     registry_url = _get_registry_url(request)
     async with MCPRegistryClient(base_url=registry_url) as client:
         try:
-            result = await client.search(q=registry_name, limit=100)
+            result = await client.search(q=registry_name, limit=100, version=version or "latest")
         except MCPRegistryError as exc:
             return JSONResponse({"error": f"Registry error: {exc}"}, status_code=502)
 
-    # Find the exact server by name
-    server = None
-    for s in result.servers:
-        if s.name == registry_name:
-            server = s
-            break
+    server = pick_version(result.servers, registry_name, version)
     if server is None:
+        which = f"'{registry_name}'" + (f" version '{version}'" if version else "")
         return JSONResponse(
-            {"error": f"Server '{registry_name}' not found in registry"},
+            {"error": f"Server {which} not found in registry"},
             status_code=404,
         )
 
