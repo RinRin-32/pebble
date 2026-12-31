@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from pebble.channels._config import CREATE_LOCK_CAP
+from pebble.core.access import may_auto_approve
 from pebble.core.log import get_logger
 from pebble.sdk._types import TurnstoneAPIError
 from pebble.sdk.console import AsyncTurnstoneConsole
@@ -56,6 +57,12 @@ _CHANNEL_DEFAULT_TTL = 300.0  # cache channel default alias for 5 minutes
 _MODELS_CACHE_TTL = 30.0  # cache model list for autocomplete
 _ROUTE_CACHE_TTL = 30.0  # cache (channel_type, channel_id) → ws_id lookups
 _ROUTE_CACHE_CAP = 4096  # LRU bound on the lookup cache
+
+# On an approval card, with --auto-approve.
+ASKS_NO_RIGHT = (
+    "This asks because the person who wrote last does not have the right “Turn on full access”."
+)
+ASKS_UNKNOWN = "This asks because it is not known who wrote last."
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +151,8 @@ class ChannelRouter:
         self._auto_approve_tools: list[str] = auto_approve_tools or []
         self._skill = skill
         self._create_locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+        # Who wrote last in each chat, for ``auto_approves``.
+        self._writers: OrderedDict[str, str] = OrderedDict()
         # Per-workstream node URLs from console routing responses.
         # Populated when console_url is set and the create response
         # includes node_url.
@@ -296,6 +305,25 @@ class ChannelRouter:
 
     # -- workstream management -----------------------------------------------
 
+    async def auto_approves(self, ws_id: str) -> bool:
+        """Whether --auto-approve counts for who wrote last in this chat.
+
+        After a restart nobody is known until they write again, so it asks.
+        """
+        return self._auto_approve and await asyncio.to_thread(
+            may_auto_approve, self._storage, self._writers.get(ws_id, "")
+        )
+
+    def why_asks(self, ws_id: str) -> str:
+        """For the card, when --auto-approve does not count."""
+        return ASKS_NO_RIGHT if self._writers.get(ws_id) else ASKS_UNKNOWN
+
+    def _wrote(self, ws_id: str, user_id: str) -> None:
+        self._writers[ws_id] = user_id
+        self._writers.move_to_end(ws_id)
+        if len(self._writers) > _ROUTE_CACHE_CAP:
+            self._writers.popitem(last=False)
+
     async def get_or_create_workstream(
         self,
         channel_type: str,
@@ -311,7 +339,9 @@ class ChannelRouter:
         """Look up or create a workstream for a channel.
 
         Returns ``(ws_id, is_new)`` where *is_new* is ``True`` when a new
-        workstream was created.
+        workstream was created.  It never gets ``auto_approve``: the node would
+        then approve for everybody who writes there.  The adapter answers each
+        card itself, see :meth:`auto_approves`.
 
         A per-channel lock prevents duplicate workstreams when concurrent
         messages arrive for the same channel before the first creation
@@ -382,7 +412,6 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=self._auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
@@ -402,7 +431,6 @@ class ChannelRouter:
                     persona=persona,
                     resume_ws=resume_ws,
                     skill=self._skill,
-                    auto_approve=self._auto_approve,
                     auto_approve_tools=_tools_csv,
                     client_type=client_type,
                     kind=kind,
@@ -493,17 +521,32 @@ class ChannelRouter:
     # -- message dispatch ----------------------------------------------------
 
     async def send_message(
-        self, ws_id: str, message: str, *, attachment_ids: list[str] | None = None
+        self,
+        ws_id: str,
+        message: str,
+        *,
+        writer: str | None,
+        attachment_ids: list[str] | None = None,
     ) -> None:
-        """Send a user message to a workstream via the server API."""
-        if self._console:
-            if ws_id in self._coordinator_wss:
-                await self._console.send(message, ws_id, attachment_ids=attachment_ids)
+        """Send a user message to a workstream via the server API.
+
+        *writer* is the pebble user the author linked themselves, or None.
+        Not the account of a whole server: it decides about --auto-approve.
+        """
+        # Before sending, since the first card may come before the answer.
+        self._wrote(ws_id, writer or "")
+        try:
+            if self._console:
+                if ws_id in self._coordinator_wss:
+                    await self._console.send(message, ws_id, attachment_ids=attachment_ids)
+                else:
+                    await self._console.route_send(message, ws_id, attachment_ids=attachment_ids)
             else:
-                await self._console.route_send(message, ws_id, attachment_ids=attachment_ids)
-        else:
-            assert self._server is not None
-            await self._server.send(message, ws_id, attachment_ids=attachment_ids)
+                assert self._server is not None
+                await self._server.send(message, ws_id, attachment_ids=attachment_ids)
+        except BaseException:
+            self._wrote(ws_id, "")  # what runs there now may be somebody else's
+            raise
         log.debug("channel_router.send_message", ws_id=ws_id)
 
     async def evaluate_tool_policies(

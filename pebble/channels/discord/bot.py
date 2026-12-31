@@ -807,7 +807,10 @@ class TurnstoneBot:
             await thread.send("*Tool approved by policy.*")
             policy_handled = True
 
-        if not policy_handled and (self.config.auto_approve or self._should_auto_approve(event)):
+        if not policy_handled and (
+            self._should_auto_approve(event)
+            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await thread.send("*Tool auto-approved.*")
         elif not policy_handled:
@@ -817,6 +820,8 @@ class TurnstoneBot:
                 description=text,
                 color=discord.Color.orange(),
             )
+            if self.config.auto_approve:
+                embed.add_field(name="Why", value=self.router.why_asks(ws_id), inline=False)
             # Include heuristic verdicts from approval items.
             for item in event.items:
                 verdict = item.get("verdict")
@@ -1088,7 +1093,12 @@ class TurnstoneBot:
             self._session_owners[ws_id] = discord_user_id
         await self.subscribe_ws(ws_id, channel)
         if initial_message:
-            await self.router.send_message(ws_id, initial_message, attachment_ids=attachment_ids)
+            await self.router.send_message(
+                ws_id,
+                initial_message,
+                writer=await self.router.resolve_user("discord", discord_user_id),
+                attachment_ids=attachment_ids,
+            )
         return ws_id
 
     async def stop_channel_session(self, channel_id: int) -> None:

@@ -811,6 +811,9 @@ function _renderSchedules(schedules) {
       '<div class="admin-row" role="listitem">' +
       '<span class="admin-col admin-col-sname">' +
       escapeHtml(s.name) +
+      (s.problem
+        ? '<small class="sched-problem">' + escapeHtml(s.problem) + "</small>"
+        : "") +
       "</span>" +
       '<span class="admin-col admin-col-stype"><span class="scope-badge ' +
       typeCls +
