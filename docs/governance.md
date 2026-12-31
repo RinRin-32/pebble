@@ -30,6 +30,19 @@ persona administration; migration `063` seeds all three onto
 `builtin-admin`, and any role can be granted them through the standard
 role and permission-override editors.
 
+**Limits for administrators:**
+- Nobody can give, take away or put into a role a permission they do not hold themselves.
+  Who holds every `admin.*` permission may handle all of them, also `model.skills.write`,
+  which no role has at first
+- An API token or a linked chat account acts as its person. Making one for somebody else
+  needs every permission that person has, and so does removing the person
+- One person always keeps the full administration (every `admin.*` permission). A change
+  that would take it from the last one is refused with `409`. If it is lost another way,
+  `pebble-admin create-admin` on the server gives somebody the Admin role
+- The same command gives the Admin role back every `admin.*` permission that was taken from
+  it, also when the person has the role already. The console cannot do that once nobody
+  holds the permission any more
+
 **Auth flow:**
 1. User logs in (password or API token) → `_load_user_permissions()` aggregates
    permissions from all assigned roles

@@ -1019,7 +1019,13 @@ def test_deleting_a_user_deletes_their_logins(monkeypatch: pytest.MonkeyPatch) -
     from pebble.core import audit, auth, web_helpers
 
     there = True
-    storage = SimpleNamespace(get_user=lambda _id: {}, delete_user=lambda _id: there)
+    storage = SimpleNamespace(
+        get_user=lambda _id: {},
+        delete_user=lambda _id: there,
+        get_user_permissions=lambda _id: set(),
+        role_ids_by_user=dict,
+        list_roles=list,
+    )
     asked: list[str] = []
 
     async def forget_user(_request: Any, user_id: str) -> None:
@@ -1030,7 +1036,10 @@ def test_deleting_a_user_deletes_their_logins(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(audit, "record_audit", lambda *_a: None)
     monkeypatch.setattr(console, "_audit_context", lambda _r: ("admin", ""))
     monkeypatch.setattr(tab, "forget_user", forget_user)
-    request: Any = SimpleNamespace(state=SimpleNamespace(), path_params={"user_id": "bob"})
+    ann = auth.AuthResult("ann", frozenset({"approve"}), "jwt")
+    request: Any = SimpleNamespace(
+        state=SimpleNamespace(auth_result=ann), path_params={"user_id": "bob"}
+    )
     assert asyncio.run(console.admin_delete_user(request)).status_code == 200
     there = False
     assert asyncio.run(console.admin_delete_user(request)).status_code == 404

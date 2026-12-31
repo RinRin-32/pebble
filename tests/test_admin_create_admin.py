@@ -143,6 +143,34 @@ def test_create_admin_already_admin_is_idempotent(
     assert "already an admin" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("person", ["admin", "reader", "new"])
+def test_create_admin_gives_the_role_its_admin_rights_back(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], person: str
+) -> None:
+    """For somebody who is an admin already, a person without the role, and a new one."""
+    db_path = str(tmp_path / "admin.db")
+    storage = _migrated_storage(db_path)
+    _cmd_create_admin(_db_args(db_path, username="admin", password="hunter2!pw"))
+    _cmd_create_user(_db_args(db_path, username="reader", name="R", password="hunter2!pw"))
+    assert "again" not in capsys.readouterr().out  # nothing was taken from it yet
+    storage.set_role_overrides(
+        "builtin-admin", {"model.skills.write"}, {"admin.orgs", "coordinator.trust.send"}
+    )
+
+    with pytest.raises(SystemExit):
+        _cmd_create_admin(_db_args(db_path, username="other", password="short"))
+    assert "admin.orgs" in storage.effective_role_permissions("builtin-admin")["revokes"]
+
+    _cmd_create_admin(_db_args(db_path, username=person, password="hunter2!pw"))
+
+    rights = storage.effective_role_permissions("builtin-admin")
+    assert "admin.orgs" in rights["effective"]
+    # What else was changed in the role stays.
+    assert rights["grants"] == ["model.skills.write"]
+    assert rights["revokes"] == ["coordinator.trust.send"]
+    assert "again: admin.orgs\n" in capsys.readouterr().out
+
+
 def test_create_admin_short_password_rejected(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
