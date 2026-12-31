@@ -17,6 +17,22 @@ With all browsers taken, a chat may take over one that was idle for 2 minutes.
 A browser unused for 10 minutes is closed. Nothing is kept: no logins, cookies
 or downloads.
 
+## Watching it
+
+The chat shows the page live beside the conversation. Pictures go from the
+container through the gateway, a node and the console to the page:
+`WS /v1/{session}/watch` here, `/v1/api/workstreams/{ws_id}/browser` on a node.
+
+- Everyone who may read the chat may watch, nobody else. Login and access are
+  checked when a view opens and again every 2 minutes.
+- Viewers get JPEG frames, the address, the title and where the agent clicked.
+  agent-browser's stream also carries every command with its text; that never
+  leaves the container.
+- Frames are sent only while someone looks and the page changes, at most 5 a
+  second, each after the last one was drawn. Watching does not keep a browser
+  open.
+- The last picture stays in the viewer's own page until it is reloaded.
+
 ## What keeps it shut in
 
 - **Network.** `browser` is only on `browser-net`, which has no route out.

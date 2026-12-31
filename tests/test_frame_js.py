@@ -126,7 +126,7 @@ eq(ws.style["--pb-right-w"], "720px");
 
 def test_shell_wires_frame_and_keeps_preview_fallback() -> None:
     src = _SHELL.read_text(encoding="utf-8")
-    assert 'import { RightPanel, attachRailResize } from "./frame.js";' in src
+    assert 'RightPanel, attachRailResize } from "./frame.js";' in src
     assert 'const workspace = make("div", "pb-workspace");' in src
     assert "rightPanel.hasRoom()" in src
     # The split-cell preview stays as the no-room fallback.

@@ -36,7 +36,8 @@ import { createInteractivePane, getVoiceRoles } from "./interactive.js";
 import { mountHistory } from "./history.js";
 import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
-import { RightPanel, attachRailResize } from "./frame.js";
+import { BrowserView, openBrowserDialog } from "./browser_view.js";
+import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
 
 function make(tag, className, text) {
   const node = document.createElement(tag);
@@ -1197,6 +1198,31 @@ async function mountShell() {
     }
   };
 
+  // The live view of a chat's browser, as a tab of the side panel that exists
+  // from the first use on.  `auto` (the agent just used it) opens it once per
+  // chat and never covers the chat; after that the card in the chat reopens it.
+  let browserView = null;
+  const browserShown = new Set();
+  const openBrowser = (ctx, auto) => {
+    const key = (ctx.base || "") + "/" + ctx.wsId;
+    const wide = window.innerWidth >= FULLSCREEN_BELOW;
+    if (auto) {
+      const showing = rightPanel.isOpen() && rightPanel.active === "browser";
+      if (!wide || !rightPanel.hasRoom()) return;
+      if (browserShown.has(key) && !showing) return;
+    } else if (!rightPanel.hasRoom()) {
+      openBrowserDialog(ctx);
+      return;
+    }
+    browserShown.add(key);
+    if (!browserView) {
+      browserView = new BrowserView();
+      rightPanel.addTab("browser", "Browser").append(browserView.root);
+    }
+    browserView.show(ctx);
+    rightPanel.show("browser");
+  };
+
   // Tier-1 lifecycle → pane signal.  The console's ws_closed handler calls
   // this so an open pane on a CLOSED session closes outright — tab gone, a
   // split cell collapses onto its sibling.  This is the coordinator-closes-
@@ -1241,6 +1267,7 @@ async function mountShell() {
     setRowBadge,
     inEditable,
     openPreview,
+    openBrowser,
   };
 
   // Login fan-out: app.js owns the single window.onLoginSuccess (the Tier-1

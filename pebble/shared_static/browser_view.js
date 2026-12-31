@@ -1,0 +1,320 @@
+// The live view of a chat's browser: a picture with its address, nothing to
+// interact with.
+//
+// One WebSocket per chat (server.py browser_view_socket), open only while a
+// view of it is on screen.  Frames arrive as JPEGs and are drawn on canvases;
+// each is acknowledged once drawn, which asks for the next.  Address and title
+// come from web pages, so they are only ever set as text.
+
+import { redactCredentials } from "./redact_credentials.js";
+
+const RECONNECT_MS = [300, 1000, 3000, 10000];
+const MARK_MS = 1600;
+const KEPT = 6; // chats whose last picture is remembered
+
+const STATE_TEXT = {
+  connecting: "Connecting…",
+  waiting: "Loading…",
+  live: "Live",
+  closed: "Closed",
+  unavailable: "Not available",
+};
+const EMPTY_TEXT = {
+  connecting: "Connecting…",
+  waiting: "Loading…",
+  closed: "The browser is closed.",
+  unavailable: "The live view is not available.",
+};
+
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+/** The part of an address worth reading first. */
+export function hostOf(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/** Where a page position lands on the picture, in percent; null if outside. */
+export function markAt(pointer, size) {
+  if (!pointer || !size || !(size.width > 0) || !(size.height > 0)) return null;
+  const left = (pointer.x / size.width) * 100;
+  const top = (pointer.y / size.height) * 100;
+  if (!(left >= 0 && left <= 100 && top >= 0 && top <= 100)) return null;
+  return { left, top };
+}
+
+class BrowserFeed {
+  constructor(url) {
+    this.url = url;
+    this.views = new Set();
+    this.socket = null;
+    this.state = "connecting";
+    this.page = { url: "", title: "" };
+    this.size = null;
+    this.picture = null; // ImageBitmap, kept after the browser closed
+    this.tries = 0;
+    this.timer = 0;
+  }
+
+  add(view) {
+    this.views.add(view);
+    this.sync();
+    view.render(this);
+    view.draw(this.picture);
+  }
+
+  remove(view) {
+    this.views.delete(view);
+    this.sync();
+  }
+
+  /** Connected exactly while somebody looks. */
+  sync() {
+    const wanted = this.views.size > 0 && !document.hidden;
+    if (wanted && !this.socket && !this.timer) this.connect();
+    if (wanted) return;
+    clearTimeout(this.timer);
+    this.timer = 0;
+    this.tries = 0;
+    if (this.socket) this.socket.close();
+    this.socket = null;
+  }
+
+  connect() {
+    const url = new URL(this.url, location.href);
+    url.protocol = url.protocol.replace("http", "ws");
+    const socket = new WebSocket(url);
+    socket.binaryType = "blob";
+    this.socket = socket;
+    socket.onmessage = async (e) => {
+      if (socket !== this.socket) return;
+      if (typeof e.data === "string") {
+        this.onMessage(JSON.parse(e.data));
+        return;
+      }
+      await this.onFrame(e.data, socket);
+      if (socket.readyState === 1) socket.send('{"type":"ack"}');
+    };
+    socket.onclose = () => {
+      if (socket !== this.socket) return;
+      this.socket = null;
+      const wait = RECONNECT_MS[Math.min(this.tries, RECONNECT_MS.length - 1)];
+      // The server ends a view every few minutes to check access again; only
+      // failing to come back is worth showing.
+      if (this.tries++) this.set("unavailable");
+      this.timer = setTimeout(() => {
+        this.timer = 0;
+        this.sync();
+      }, wait);
+    };
+  }
+
+  set(state) {
+    if (state === this.state) return;
+    this.state = state;
+    this.render();
+  }
+
+  render() {
+    for (const view of this.views) view.render(this);
+  }
+
+  onMessage(msg) {
+    if (msg.type === "unavailable") {
+      this.set("unavailable");
+      return;
+    }
+    this.tries = 0;
+    if (msg.type === "page") {
+      this.page = { url: String(msg.url || ""), title: String(msg.title || "") };
+      if (this.state !== "live") this.state = "waiting";
+      this.render();
+    } else if (msg.type === "size") {
+      this.size = { width: msg.width, height: msg.height };
+    } else if (msg.type === "pointer") {
+      const at = markAt(msg, this.size);
+      if (at) for (const view of this.views) view.mark(at);
+    } else if (msg.type === "closed") {
+      this.set("closed");
+    }
+  }
+
+  async onFrame(blob, socket) {
+    let picture;
+    try {
+      picture = await createImageBitmap(
+        new Blob([blob], { type: "image/jpeg" }),
+      );
+    } catch {
+      return; // not a picture: skip it
+    }
+    if (socket !== this.socket) {
+      picture.close();
+      return;
+    }
+    if (this.picture) this.picture.close();
+    this.picture = picture;
+    for (const view of this.views) view.draw(picture);
+    this.set("live");
+  }
+}
+
+const feeds = new Map(); // socket url -> BrowserFeed, oldest first
+let watchingVisibility = false;
+
+function feedFor(ctx) {
+  const url =
+    (ctx.base || "") +
+    "/v1/api/workstreams/" +
+    encodeURIComponent(ctx.wsId) +
+    "/browser";
+  if (!watchingVisibility) {
+    watchingVisibility = true;
+    document.addEventListener("visibilitychange", () => {
+      for (const feed of feeds.values()) feed.sync();
+    });
+  }
+  const feed = feeds.get(url) || new BrowserFeed(url);
+  feeds.delete(url);
+  feeds.set(url, feed);
+  for (const [key, old] of feeds) {
+    if (feeds.size <= KEPT) break;
+    if (old.views.size || old === feed) continue;
+    if (old.picture) old.picture.close();
+    feeds.delete(key);
+  }
+  return feed;
+}
+
+/**
+ * One place that shows a chat's browser.  It watches only while its picture is
+ * on screen, so a hidden panel, another tab or a scrolled-away card costs
+ * nothing.
+ */
+export class BrowserView {
+  constructor() {
+    this.feed = null;
+    this.visible = false;
+    this.root = make("span", "browser-view");
+    this.root.dataset.state = "connecting";
+    const bar = make("span", "browser-bar");
+    this.stateEl = make("span", "browser-state");
+    this.hostEl = make("span", "browser-host");
+    this.titleEl = make("span", "browser-title");
+    bar.append(this.stateEl, this.hostEl, this.titleEl);
+    this.stage = make("span", "browser-stage");
+    this.frameEl = make("span", "browser-frame");
+    this.canvas = make("canvas", "browser-canvas");
+    this.canvas.setAttribute("role", "img");
+    this.markEl = make("span", "browser-mark");
+    this.markEl.hidden = true;
+    this.emptyEl = make("span", "browser-empty");
+    this.frameEl.append(this.canvas, this.markEl);
+    this.stage.append(this.frameEl, this.emptyEl);
+    this.root.append(bar, this.stage);
+    this.markTimer = 0;
+    // Also reports "gone" when the element is hidden or taken out of the page.
+    new IntersectionObserver((entries) => {
+      this.visible = entries[entries.length - 1].isIntersecting;
+      this.sync();
+    }).observe(this.stage);
+  }
+
+  /** Show the browser of this chat ({base, wsId}). */
+  show(ctx) {
+    const feed = feedFor(ctx);
+    if (feed === this.feed) return;
+    if (this.feed) this.feed.remove(this);
+    this.feed = feed;
+    this.markEl.hidden = true;
+    this.canvas.width = 0;
+    this.render(feed);
+    this.draw(feed.picture);
+    this.sync();
+  }
+
+  sync() {
+    if (!this.feed) return;
+    const watching = this.feed.views.has(this);
+    if (this.visible && !watching) this.feed.add(this);
+    if (!this.visible && watching) this.feed.remove(this);
+  }
+
+  render(feed) {
+    const url = redactCredentials(feed.page.url);
+    this.root.dataset.state = feed.state;
+    this.stateEl.textContent = STATE_TEXT[feed.state];
+    this.hostEl.textContent = hostOf(url);
+    this.hostEl.title = url;
+    this.titleEl.textContent = feed.page.title;
+    this.canvas.setAttribute(
+      "aria-label",
+      "Picture of the browser" + (feed.page.title ? ": " + feed.page.title : ""),
+    );
+    this.emptyEl.textContent = EMPTY_TEXT[feed.state] || "";
+    this.emptyEl.hidden = !!feed.picture;
+    this.frameEl.hidden = !feed.picture;
+  }
+
+  draw(picture) {
+    if (!picture) return;
+    if (
+      this.canvas.width !== picture.width ||
+      this.canvas.height !== picture.height
+    ) {
+      this.canvas.width = picture.width;
+      this.canvas.height = picture.height;
+    }
+    this.canvas.getContext("2d").drawImage(picture, 0, 0);
+    this.emptyEl.hidden = true;
+    this.frameEl.hidden = false;
+  }
+
+  /** A ring where the agent just clicked or typed. */
+  mark(at) {
+    this.markEl.style.left = at.left + "%";
+    this.markEl.style.top = at.top + "%";
+    this.markEl.hidden = true;
+    void this.markEl.offsetWidth; // restarts the animation
+    this.markEl.hidden = false;
+    clearTimeout(this.markTimer);
+    this.markTimer = setTimeout(() => {
+      this.markEl.hidden = true;
+    }, MARK_MS);
+  }
+}
+
+/** The card in the chat: a small live picture on a phone, a button elsewhere. */
+export function buildBrowserCard(ctx, onOpen) {
+  const card = make("button", "browser-card");
+  card.type = "button";
+  card.setAttribute("aria-label", "Show the browser");
+  const view = new BrowserView();
+  view.show(ctx);
+  card.append(make("span", "browser-card-label", "Show browser"), view.root);
+  card.addEventListener("click", () => onOpen());
+  return card;
+}
+
+/** Full screen, for windows with no room for the side panel. */
+export function openBrowserDialog(ctx) {
+  const dialog = make("dialog", "browser-dialog");
+  dialog.setAttribute("aria-label", "Browser");
+  const close = make("button", "browser-close", "Close");
+  close.type = "button";
+  close.addEventListener("click", () => dialog.close());
+  const view = new BrowserView();
+  view.show(ctx);
+  dialog.append(close, view.root);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}

@@ -23,6 +23,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   every bit of typing, naming the button and the page. The browser can reach
   the public internet only, never your own network. Off until you start the
   `browser` profile of the compose stack.
+- **Watch the browser.** When an agent uses the browser, the page appears live
+  beside the chat, with its address and a mark where the agent clicks. On a
+  phone the chat shows a small picture that opens full screen. Rebuild the
+  `browser` and `browser-gateway` containers for it.
 - **Approve tools in voice mode.** The approval card appears there, with the
   call, its safety rating and the buttons, instead of sending you to the chat.
 - **Camera in voice mode.** With a model that watches video (the new "Video
@@ -258,6 +262,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **A closed browser is really closed.** The `browser` container kept Chromium
+  and its cookies running after the agent or the idle timer closed it.
+- The side panel is visible on phones. It opened with no width.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.
