@@ -28,9 +28,11 @@ CAPABILITIES = ("computer", "calendar", "reminders")
 
 # These change nothing.  Any other action needs a grant, also one added later.
 LOOK_ACTIONS = (
-    *("list_apps", "observe", "scroll", "end"),
+    *("list_apps", "observe", "scroll", "end", "check"),
     *("calendar_list", "calendar_events", "reminder_lists", "reminder_items"),
 )
+# Adding something new to the calendar may run in a chat on Auto.
+AUTO_ACTIONS = ("calendar_create", "reminder_create")
 GRANT_SECONDS = 600
 
 _LIST_SECONDS = 15.0
@@ -41,7 +43,7 @@ _REASONS = {
     "locked": "the screen of the device is locked",
     "permission": "the app on the device is missing a system permission, which the person has to grant",
     "blocked": "this app can never be used",
-    "denied": "the person did not allow this on the device",
+    "denied": "the person did not allow this on the device. Ask them before you try again",
     "stale": "it changed in the meantime. Look again",
     "timeout": "the device did not answer in time",
     "busy": "the device was busy with something else and nothing was done",

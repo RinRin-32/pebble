@@ -2909,7 +2909,7 @@ def test_auto_approve_reason_gains_full_access_and_all_stays_complete() -> None:
     members = {v for k, v in vars(AutoApproveReason).items() if k.isupper() and k != "ALL"}
     # Every constant is in ALL and ALL holds nothing else.
     assert members == AutoApproveReason.ALL
-    assert len(AutoApproveReason.ALL) == 8
+    assert len(AutoApproveReason.ALL) == 9
 
 
 def test_full_access_drains_pending_without_a_prompt() -> None:
