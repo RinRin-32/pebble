@@ -1,0 +1,352 @@
+"""Git reaches the remote with a token that it never sees.
+
+Real git on both sides: the "host" is ``git http-backend`` behind a fake
+transport that wants the right token.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import subprocess
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import httpx
+import pytest
+
+from pebble.core import git_proxy, publish, workspace
+from pebble.core.git_identity import ResolvedCredential
+from pebble.core.git_proxy import git_access, repo_base
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+TOKEN = "github_pat_THE_TOKEN_1234"
+CRED = ResolvedCredential(TOKEN, "github.com", "rin", "user")
+URL = "https://github.com/rin/private.git"
+
+
+def _run(*args: str, cwd: Path) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    return subprocess.run(
+        ["git", *who, *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+class Host:
+    """github.com with one private repository."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.name = "/rin/private"
+        self.repo = root / "private.git"
+        self.requests: list[httpx.Request] = []
+        self.redirect: Callable[[httpx.Request], str] = lambda _: ""
+        _run("init", "-q", "--bare", "-b", "main", str(self.repo), cwd=root)
+        _run("config", "http.receivepack", "true", cwd=self.repo)
+        seed = root / "seed"
+        _run("clone", "-q", str(self.repo), str(seed), cwd=root)
+        (seed / "a.txt").write_text("private text\n")
+        _run("add", ".", cwd=seed)
+        _run("commit", "-qm", "one", cwd=seed)
+        _run("push", "-q", "origin", "HEAD:main", cwd=seed)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = request.read()
+        self.requests.append(request)
+        assert request.url.scheme == "https" and request.url.host == "github.com"
+        if to := self.redirect(request):
+            return httpx.Response(301, headers={"Location": to})
+        login = base64.b64encode(f"rin:{TOKEN}".encode()).decode()
+        if request.headers.get("Authorization") != f"Basic {login}":
+            return httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="x"'})
+        path = request.url.path.replace(".git/", "/", 1)
+        if not path.startswith(self.name + "/"):
+            return httpx.Response(404)
+        proc = subprocess.run(
+            ["git", "http-backend"],
+            input=body,
+            capture_output=True,
+            check=True,
+            env={
+                "PATH": os.environ["PATH"],
+                "GIT_PROJECT_ROOT": str(self.root),
+                "GIT_HTTP_EXPORT_ALL": "1",
+                "PATH_INFO": "/private.git" + path.removeprefix(self.name),
+                "QUERY_STRING": request.url.query.decode(),
+                "REQUEST_METHOD": request.method,
+                "CONTENT_TYPE": request.headers.get("Content-Type", ""),
+                "CONTENT_LENGTH": str(len(body)),
+                "HTTP_CONTENT_ENCODING": request.headers.get("Content-Encoding", ""),
+                "GIT_PROTOCOL": request.headers.get("Git-Protocol", ""),
+                "REMOTE_USER": "rin",
+            },
+        )
+        head, _, content = proc.stdout.partition(b"\r\n\r\n")
+        headers = dict(ln.split(": ", 1) for ln in head.decode().split("\r\n"))
+        status = int(headers.pop("Status", "200").split()[0])
+        # An iterator: a real answer is read as it arrives, too.
+        return httpx.Response(status, headers=headers, content=iter([content]))
+
+
+@pytest.fixture
+def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Host:
+    root = tmp_path / "host"
+    root.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PEBBLE_WORKSPACE", str(tmp_path / "workspace"))
+    host = Host(root)
+    monkeypatch.setattr(
+        git_proxy, "_client", lambda: httpx.Client(transport=httpx.MockTransport(host))
+    )
+    return host
+
+
+@pytest.fixture
+def acting(host: Host) -> Iterator[None]:
+    token = workspace._git_cred.set(CRED)
+    yield
+    workspace._git_cred.reset(token)
+
+
+def _worktree() -> Path:
+    workspace.ensure_mirror("r", URL)
+    return workspace.create_worktree("r", "ws1").path
+
+
+def _address(env: dict[str, str]) -> str:
+    text = Path(env["GIT_CONFIG_GLOBAL"]).read_text()
+    return text.split('[url "')[1].split('"')[0]
+
+
+def test_clone_and_push_a_private_repo(host: Host, acting: None) -> None:
+    wt = _worktree()
+    assert (wt / "a.txt").read_text() == "private text\n"
+    # More than git sends in one piece, so this is a chunked request.
+    (wt / "big.bin").write_bytes(os.urandom(3 * 1024 * 1024))
+    publish.commit_all(wt, CRED, "work")
+    branch = publish.current_branch(wt, CRED)
+    publish.push_branch(wt, CRED, branch, URL)
+    assert _run("rev-parse", branch, cwd=host.repo) == _run("rev-parse", "HEAD", cwd=wt)
+    assert any(r.headers.get("Transfer-Encoding") == "chunked" for r in host.requests)
+    # The next fetch goes to the real address, not to a proxy that is gone.
+    assert _run("remote", "get-url", "origin", cwd=wt) == URL
+    workspace.ensure_mirror("r", URL)
+
+
+def test_programs_started_by_the_repo_do_not_see_the_token(
+    host: Host, acting: None, tmp_path: Path
+) -> None:
+    wt = _worktree()
+    seen = tmp_path / "seen"
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "pre-push").write_text(
+        f'#!/bin/sh\nenv > "{seen}"; cat "$GIT_CONFIG_GLOBAL" >> "{seen}"\n'
+    )
+    (hooks / "pre-push").chmod(0o755)
+    _run("config", "core.hooksPath", str(hooks), cwd=wt)
+    publish.push_branch(wt, CRED, "pebble/ws1", URL)
+    text = seen.read_text()
+    assert "insteadOf" in text
+    assert TOKEN not in text
+    assert base64.b64encode(f"rin:{TOKEN}".encode()).decode() not in text
+
+
+def test_the_credential_does_not_follow_an_edited_remote(host: Host, acting: None) -> None:
+    wt = _worktree()
+    before = len(host.requests)
+    with git_access(CRED, URL, push=True) as access:
+        _run("config", "remote.origin.url", "https://github.invalid/rin/private.git", cwd=wt)
+        proc = subprocess.run(["git", "ls-remote"], cwd=wt, env=access.env, capture_output=True)
+    assert proc.returncode != 0
+    assert len(host.requests) == before
+
+
+def test_own_git_config_still_counts(host: Host) -> None:
+    (Path(os.environ["HOME"]) / ".gitconfig").write_text("[alias]\n\tmine = version\n")
+    with git_access(CRED, URL) as access:
+        out = subprocess.run(["git", "mine"], env=access.env, capture_output=True, text=True)
+    assert out.stdout.startswith("git version")
+
+
+class TestWhatTheAddressAllows:
+    def test_only_git_for_this_repo(self, host: Host) -> None:
+        info = "/info/refs?service=git-upload-pack"
+        with git_access(CRED, URL) as access:
+            address = _address(access.env)
+            assert httpx.get(address + info).status_code == 200
+            assert httpx.get(address + ".git" + info).status_code == 200
+            before = len(host.requests)
+            for path in (
+                "",
+                "/settings",
+                "-other" + info,
+                "/../other" + info,
+                "/%2e%2e/other" + info,
+                info + "&x=1",
+                "/info/refs?service=git-receive-pack",  # not opened for pushing
+            ):
+                assert httpx.get(address + path).status_code == 403, path
+            assert httpx.post(address + "/git-receive-pack").status_code == 403
+            root = address.split("/", 3)
+            assert httpx.get(f"http://{root[2]}/guess/repo{info}").status_code == 403
+            assert httpx.get(f"http://{root[2]}/{info}").status_code == 403
+            assert len(host.requests) == before
+
+    def test_nothing_afterwards(self, host: Host) -> None:
+        with git_access(CRED, URL) as access:
+            address = _address(access.env)
+            config = Path(access.env["GIT_CONFIG_GLOBAL"])
+        assert not config.exists()
+        with pytest.raises(httpx.TransportError):
+            httpx.get(address + "/info/refs?service=git-upload-pack")
+
+    def test_a_running_transfer_ends_with_the_operation(self, host: Host) -> None:
+        gate = threading.Event()
+
+        class Slow(httpx.SyncByteStream):
+            def __iter__(self) -> Iterator[bytes]:
+                yield b"first"
+                gate.wait(5)
+                yield b"second"
+
+        host_client = httpx.Client(
+            transport=httpx.MockTransport(lambda _: httpx.Response(200, stream=Slow()))
+        )
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(git_proxy, "_client", lambda: host_client)
+            access_cm = git_access(CRED, URL)
+            access = access_cm.__enter__()
+        url = _address(access.env) + "/info/refs?service=git-upload-pack"
+        with httpx.stream("GET", url) as response:
+            chunks = response.iter_raw()
+            assert next(chunks) == b"first"
+            access_cm.__exit__(None, None, None)
+            gate.set()
+            with pytest.raises(httpx.TransportError):
+                next(chunks)
+
+    def test_other_hosts_get_no_proxy(self) -> None:
+        with git_access(CRED, "https://example.com/rin/private.git") as access:
+            assert "GIT_CONFIG_GLOBAL" not in access.env
+            assert TOKEN not in access.env.values()
+
+
+class TestRedirects:
+    def test_renamed_repo(self, host: Host) -> None:
+        host.name = "/rin/renamed"
+
+        def redirect(request: httpx.Request) -> str:
+            url = str(request.url)
+            return "" if "/renamed" in url else url.replace("/private", "/renamed")
+
+        host.redirect = redirect
+        assert workspace_clone().is_dir()
+
+    def test_not_to_another_host(self, host: Host) -> None:
+        host.redirect = lambda r: str(r.url).replace("github.com", "github.com.evil.net")
+        with pytest.raises(workspace.WorkspaceError):
+            workspace_clone()
+        assert {r.url.host for r in host.requests} == {"github.com"}
+
+
+def workspace_clone() -> Path:
+    token = workspace._git_cred.set(CRED)
+    try:
+        return workspace.ensure_mirror("r", URL)
+    finally:
+        workspace._git_cred.reset(token)
+
+
+def test_refused_token_fails_with_the_real_address(host: Host) -> None:
+    bad = ResolvedCredential("github_pat_OLD_TOKEN_12", "github.com", "rin", "user")
+    token = workspace._git_cred.set(bad)
+    try:
+        with pytest.raises(workspace.WorkspaceError) as err:
+            workspace.ensure_mirror("r", URL)
+    finally:
+        workspace._git_cred.reset(token)
+    assert "github.com/rin/private" in str(err.value)
+    assert "127.0.0.1" not in str(err.value) and "OLD_TOKEN" not in str(err.value)
+
+
+def test_the_token_is_used_in_few_places() -> None:
+    """Everything else goes through ``git_access``."""
+    package = Path(git_proxy.__file__).parent.parent
+    users = {p.name for p in package.rglob("*.py") if "cred.token" in p.read_text("utf-8")}
+    assert users == {"git_identity.py", "git_proxy.py", "publish.py"}
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://github.com/o/r.git", "https://github.com/o/r"),
+        ("https://github.com/o/r/", "https://github.com/o/r"),
+        ("https://GitHub.com/o/r", "https://GitHub.com/o/r"),
+        ("http://github.com/o/r", ""),
+        ("git://github.com/o/r", ""),
+        ("git@github.com:o/r.git", ""),
+        ("https://github.com.evil.net/o/r", ""),
+        ("https://notgithub.com/o/r", ""),
+        ("https://evil.net/github.com/r", ""),
+        ("https://evil.net\\@github.com/o/r", ""),
+        ("https://u:p@github.com/o/r", ""),
+        ("https://github.com:444/o/r", ""),
+        ("https://github.com/o", ""),
+        ("https://github.com/o/../x", ""),
+        ('https://github.com/o/r"]', ""),
+        ("https://github.com/o/r\n[core]", ""),
+        ("/local/path", ""),
+        ("", ""),
+    ],
+)
+def test_repo_base(url: str, expected: str) -> None:
+    assert repo_base(url, "github.com") == expected
+
+
+class TestPullRequest:
+    def _open(self, handler: Callable[[httpx.Request], httpx.Response], url: str = URL) -> str:
+        return publish.open_pull_request(
+            CRED,
+            url,
+            title="T",
+            body="B",
+            base="main",
+            head="pebble/x",
+            transport=httpx.MockTransport(handler),
+        )
+
+    def test_opened(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert str(request.url) == "https://api.github.com/repos/rin/private/pulls"
+            assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+            assert b'"head":"pebble/x"' in request.read().replace(b" ", b"").replace(b"\n", b"")
+            return httpx.Response(201, json={"html_url": "https://github.com/rin/private/pull/1"})
+
+        assert self._open(handler).endswith("/pull/1")
+
+    def test_one_that_is_open_already(self) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "POST":
+                return httpx.Response(422, json={"errors": [{"message": "already exists for x"}]})
+            assert request.url.params["head"] == "rin:pebble/x"
+            return httpx.Response(200, json=[{"html_url": "https://github.com/rin/private/pull/7"}])
+
+        assert self._open(handler).endswith("/pull/7")
+
+    def test_error_does_not_show_the_token(self) -> None:
+        with pytest.raises(publish.PublishError) as err:
+            self._open(lambda _: httpx.Response(403, text=f"no: {TOKEN}"))
+        assert "403" in str(err.value) and TOKEN not in str(err.value)
+
+    def test_other_host_gets_nothing(self) -> None:
+        def handler(_: httpx.Request) -> httpx.Response:
+            raise AssertionError("must not be asked")
+
+        with pytest.raises(publish.PublishError):
+            self._open(handler, "https://evil.net/o/r.git")
