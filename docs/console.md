@@ -583,7 +583,7 @@ Get a single scheduled task. Returns `ScheduleInfo` or `404`.
 
 #### `PUT /v1/api/admin/schedules/{task_id}`
 
-Partial update — only include fields to change. If `schedule_type`, `cron_expr`, or `at_time` change, `next_run` is recomputed automatically.
+Partial update — only include fields to change. If `schedule_type`, `cron_expr`, or `at_time` change, `next_run` is recomputed automatically. For somebody else's schedule see the limits in [governance.md](governance.md); `403` if they do not allow it.
 
 ```json
 {
