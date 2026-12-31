@@ -819,7 +819,9 @@ class TestNotificationTracking:
 
         _run(cog._on_message(msg))
 
-        ts.router.send_message.assert_awaited_once_with("ws-target", "additional context")
+        ts.router.send_message.assert_awaited_once_with(
+            "ws-target", "additional context", writer="u_abc"
+        )
         assert "ws-target" in ts._notify_reply_channels
         dm_chan, target_uid = ts._notify_reply_channels["ws-target"]
         assert target_uid == "12345"
@@ -1901,7 +1903,9 @@ class TestDiscordThreadOwnerCheck:
 
         _run(cog._on_message(msg))
 
-        ts.router.send_message.assert_awaited_once_with("ws-1", msg.content)
+        ts.router.send_message.assert_awaited_once_with(
+            "ws-1", msg.content, writer="turnstone-user-1", attachment_ids=[]
+        )
 
     def test_ask_thread_rejects_other_user_even_when_invoker_registered(self):
         """Registered invoker lock: only that user's follow-ups pass."""

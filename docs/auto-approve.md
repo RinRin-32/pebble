@@ -183,15 +183,47 @@ the owner's Mac and for new calendar entries, see [devices](devices.md).
 
 ---
 
+## Who may start a chat that never asks
+
+Creating a chat with `auto_approve` needs the `full_access` capability ("Turn on
+full access" under Settings, Users, Extra rights). Without it the answer is `403`
+with that right in the text, and no chat is created. The full administration does
+not include it, but can give it, also to oneself.
+
+- It is about the person: the owner of the chat, for a schedule the person who
+  made it, for Discord and Slack the person who writes. A service that names
+  nobody has no right.
+- **Schedules** with `auto_approve` are checked when they are saved and at each
+  run. If the maker does not have the right, the run is not started, the list of
+  runs says why, and the list of schedules marks it.
+- **Discord and Slack** with `--auto-approve`: it counts only while the person who
+  wrote last has the right. For others the bot shows the approval card and says
+  why. The bot answers each approval itself; the chat on the node never gets
+  `auto_approve`. Only an account the person linked themselves counts, not the one
+  of a whole Discord server (`/global-link`). After a restart of the gateway it asks
+  until somebody writes again.
+- Not covered, since they do not come from who creates the chat: the server's
+  `--skip-permissions` and `tools.skip_permissions` (switching that one on needs the
+  full administration), a skill with `auto_approve`,
+  tool policies, and a chat that pebble reopens for a watch.
+
+The switch is `tools.auto_approve_requires_full_access` in the server settings, on
+by default and for all of pebble. It counts at once. Switching it off needs the
+full administration, and each change is in the audit log. Off means: everybody who
+may create chats may create one that never asks.
+
+The right is asked for when the chat is created. Taking it away later does not
+change a chat that is running with `auto_approve`; close it.
+
 ## Full access, and how it differs from blanket
 
-`blanket` already exists and is not changed. Full access was added alongside
+`blanket` already existed. Full access was added alongside
 it as a separate mode, because what `blanket` cannot do is exactly what an
 unattended session needs.
 
 | | `blanket` (`auto_approve`) | `full_access` |
 |---|---|---|
-| Who turns it on | Whoever creates the session, or the server operator | A person holding the `full_access` capability, on a session they own |
+| Who turns it on | Whoever creates the session, with the `full_access` capability, or the server operator | A person holding the `full_access` capability, on a session they own |
 | When | At creation only | At any time, on a live session |
 | Can be turned off at runtime | No | Yes, by the owner or any `full_access` holder |
 | Stored | Memory only. A restart forgets it unless the creation path sets it again. | `workstream_config` (`full_access`, `full_access_by`, `full_access_at`). It survives a restart. |

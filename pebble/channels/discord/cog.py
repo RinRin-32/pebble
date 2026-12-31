@@ -371,7 +371,12 @@ class MessageCog:
             # attribute each message the way channel-wide sessions do.
             if communal:
                 text = f"[{message.author.display_name}]: {text}"
-            await self.ts.router.send_message(ws_id, text, attachment_ids=attachment_ids)
+            await self.ts.router.send_message(
+                ws_id,
+                text,
+                writer=await self._own_account(message.author),
+                attachment_ids=attachment_ids,
+            )
             log.debug(
                 "discord.message_routed",
                 ws_id=ws_id,
@@ -391,7 +396,12 @@ class MessageCog:
                 names = [a.filename for a in message.attachments if a.filename]
                 text = f"[Sent: {', '.join(names[:3])}]" if names else "[Sent attachment]"
             content = f"[{message.author.display_name}]: {text}"
-            await self.ts.router.send_message(ws_id, content, attachment_ids=attachment_ids)
+            await self.ts.router.send_message(
+                ws_id,
+                content,
+                writer=await self._own_account(message.author),
+                attachment_ids=attachment_ids,
+            )
             log.debug(
                 "discord.session_message_routed",
                 ws_id=ws_id,
@@ -432,7 +442,12 @@ class MessageCog:
                 acting_user_id=mention_acting_user or "",
             )
             attachment_ids = await self._upload_discord_attachments(ws_id, message)
-            await self.ts.router.send_message(ws_id, mention_text, attachment_ids=attachment_ids)
+            await self.ts.router.send_message(
+                ws_id,
+                mention_text,
+                writer=await self._own_account(message.author),
+                attachment_ids=attachment_ids,
+            )
             log.info(
                 "discord.mention_session_started",
                 channel_id=channel.id,
@@ -487,7 +502,7 @@ class MessageCog:
 
         # Route the reply to the originating workstream.
         content = message.content[:_DM_REPLY_MAX_LENGTH]
-        await self.ts.router.send_message(ws_id, content)
+        await self.ts.router.send_message(ws_id, content, writer=user_id)
 
         # Register the DM channel for response forwarding.  The bot's
         # _on_ws_event handler will send the next turn's response here,
@@ -738,6 +753,11 @@ class MessageCog:
         entry = await asyncio.to_thread(self.ts.storage.get_channel_user, "guild", str(guild_id))
         return entry is not None
 
+    async def _own_account(self, author: discord.abc.User) -> str | None:
+        """The pebble user this person linked themselves.  Unlike the acting
+        user never the ``/global-link`` one, which everybody there shares."""
+        return await self.ts.router.resolve_user("discord", str(author.id))
+
     async def _resolve_acting_user(self, guild_id: int | None, author_id: int) -> str | None:
         """The turnstone user a Discord action acts as: the member's own
         ``/link`` first, else the server's ``/global-link`` user, else None.
@@ -872,7 +892,9 @@ class MessageCog:
         )
 
         await self.ts.subscribe_ws(ws_id, thread)
-        await self.ts.router.send_message(ws_id, message)
+        await self.ts.router.send_message(
+            ws_id, message, writer=await self._own_account(interaction.user)
+        )
 
         await interaction.followup.send(
             f"Workstream started in {thread.mention}",
@@ -948,7 +970,9 @@ class MessageCog:
         )
 
         await self.ts.subscribe_ws(ws_id, thread)
-        await self.ts.router.send_message(ws_id, task)
+        await self.ts.router.send_message(
+            ws_id, task, writer=await self._own_account(interaction.user)
+        )
 
         await interaction.followup.send(
             f"Orchestrator started in {thread.mention}",

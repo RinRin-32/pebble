@@ -758,7 +758,9 @@ class TurnstoneSlackBot:
                         channel=channel_id,
                         user=user_id,
                     )
-                    await self.router.send_message(origin_ws_id, text)
+                    await self.router.send_message(
+                        origin_ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+                    )
                     log.info("slack.notification_reply_routed", ws_id=origin_ws_id)
                 except TurnstoneAPIError as exc:
                     self._notify_reply_routes.pop(origin_ws_id, None)
@@ -816,7 +818,9 @@ class TurnstoneSlackBot:
             return
 
         try:
-            await self.router.send_message(ws_id, text)
+            await self.router.send_message(
+                ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+            )
             log.info("slack.message_dispatched", ws_id=ws_id, channel=channel_id)
         except Exception:
             log.exception("slack.message_dispatch_failed", channel=channel_id)
@@ -860,7 +864,9 @@ class TurnstoneSlackBot:
             if is_new:
                 await self.subscribe_ws(ws_id, route.to_channel_id())
 
-            await self.router.send_message(ws_id, text)
+            await self.router.send_message(
+                ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+            )
             log.info("slack.dm_dispatched", ws_id=ws_id, user=user_id)
         except Exception:
             log.exception("slack.dm_dispatch_failed", user=user_id)
@@ -1115,7 +1121,10 @@ class TurnstoneSlackBot:
             )
             policy_handled = True
 
-        if not policy_handled and (self.config.auto_approve or self._should_auto_approve(event)):
+        if not policy_handled and (
+            self._should_auto_approve(event)
+            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await self._client.chat_postMessage(
                 channel=slack_channel,
@@ -1264,12 +1273,13 @@ class TurnstoneSlackBot:
         if truncated_items > 0:
             tool_lines.append(f"_…and {truncated_items} more (preview truncated)_")
 
+        why = [f"_{self.router.why_asks(ws_id)}_"] if self.config.auto_approve else []
         blocks = [
             {
                 "type": "section",
                 "text": {
                     "type": "mrkdwn",
-                    "text": "*Tool Approval Required*\n" + "\n".join(tool_lines),
+                    "text": "\n".join(["*Tool Approval Required*", *why, *tool_lines]),
                 },
             },
             {

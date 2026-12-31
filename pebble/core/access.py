@@ -25,8 +25,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol
 
+from pebble.core.log import get_logger
+
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+log = get_logger(__name__)
 
 #: Capability gating whether a user may run a coding agent at all.
 CAPABILITY_CODE_DISPATCH = "code_dispatch"
@@ -210,6 +214,34 @@ def can_grant_full_access(storage: _AccessStore, user_id: str) -> bool:
         return CAPABILITY_FULL_ACCESS in set(storage.list_user_capabilities(user_id))
     except Exception:
         return False
+
+
+#: Whether a chat may only start with ``auto_approve`` for a holder of
+#: ``full_access``.  On unless an administrator switched it off.
+AUTO_APPROVE_SETTING = "tools.auto_approve_requires_full_access"
+
+#: What somebody without the right is told.
+NEEDS_FULL_ACCESS = (
+    "A chat that approves every step by itself (auto_approve) needs the extra right "
+    "“Turn on full access” (full_access)"
+)
+
+
+def may_auto_approve(storage: Any, user_id: str) -> bool:
+    """Whether a chat of *user_id* may start with ``auto_approve``.
+
+    Reads the setting from storage, not from a cache, so that switching it
+    counts at once and on every node.  What cannot be read counts as on.
+    """
+    from pebble.core.settings_registry import deserialize_value
+
+    try:
+        row = storage.get_system_setting(AUTO_APPROVE_SETTING)
+        if row is not None and deserialize_value(AUTO_APPROVE_SETTING, row["value"]) is False:
+            return True
+    except Exception:
+        log.warning("access.auto_approve_setting_unreadable", exc_info=True)
+    return can_grant_full_access(storage, user_id)
 
 
 def can_use_instance_push(storage: _AccessStore, user_id: str) -> bool:

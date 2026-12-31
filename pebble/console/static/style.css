@@ -1131,6 +1131,11 @@
 .sched-expired {
   color: var(--accent);
 }
+.sched-problem {
+  display: block;
+  color: var(--red);
+  white-space: normal;
+}
 
 /* Watches grid: NAME | NODE | COMMAND | INTERVAL | POLL | CONDITION | STATUS | ACTIONS */
 #admin-watches .admin-colheaders,
