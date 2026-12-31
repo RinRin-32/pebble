@@ -1056,8 +1056,8 @@
 /* ===== Dashboard session launcher — kind toggle (coordinator | interactive).
    A console-dashboard control; lives here because the L-shell loads shell.css.
 
-   The active option wears its KIND, not a neutral highlight: amber for
-   coordinator, cyan for interactive — the same vocabulary as the pane-head
+   The active option wears its KIND, not a neutral highlight: orange for
+   chat, amber for coordinator, cyan for interactive, green for dispatcher — the same vocabulary as the pane-head
    .ptag chips and the rail's session rows, so "which kind am I starting"
    reads at a glance.  Tints are 15% (sub-0.10 washes out at chip size) and
    colour is never alone: the kind LED + label weight carry the state too. */
@@ -1110,6 +1110,15 @@
 }
 .kind-btn.active {
   font-weight: 600;
+}
+.kind-btn--chat.active {
+  background: color-mix(in srgb, var(--orange) 15%, transparent);
+  color: var(--orange);
+}
+.kind-btn--chat.active .kind-led {
+  background: var(--orange);
+  opacity: 1;
+  box-shadow: 0 0 6px var(--orange-glow);
 }
 .kind-btn--coord.active {
   background: color-mix(in srgb, var(--accent) 15%, transparent);

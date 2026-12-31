@@ -370,6 +370,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Chat is highlighted on the home page when it is picked,** in orange, as the other three
+  kinds already were in their colours.
 - **Binding a repository no longer deletes unpublished branches of other chats.** The
   refresh of the shared mirror removed every branch the remote did not have. The remote's
   branches are now kept apart, as `origin/<branch>`; existing mirrors are changed when a
