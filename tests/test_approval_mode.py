@@ -75,6 +75,13 @@ class Chat:
     def said(self, *messages: dict[str, Any]) -> None:
         self.session.messages = turns_from_dicts(list(messages))
 
+    def wait_for_judge(self, calls: int) -> None:
+        """A card can be up before the judge's thread has started."""
+        stop = time.monotonic() + 10
+        while len(self.prompts) < calls or len(self.tools) < calls:
+            assert time.monotonic() < stop, "the judge was not asked"
+            time.sleep(0.005)
+
     def switch(self, mode: str) -> None:
         am.set_mode(self.storage, ws_id=self.ws_id, actor="owner", mode=mode, surface="test")
 
@@ -290,6 +297,7 @@ class TestSwitchingWhileItRuns:
             c.switch(mode)
         gate = c.gate(c.call())
         assert gate.wait_for_card()
+        c.wait_for_judge(1)
         time.sleep(0.3)  # many looks at the mode, and the judge says yes
         assert gate.thread.is_alive() and len(c.prompts) == 1
         gate.no()
@@ -298,9 +306,7 @@ class TestSwitchingWhileItRuns:
     @staticmethod
     def _stays(gate: Gate, chat: Chat) -> None:
         """The new verdict came in, and the card is still up."""
-        stop = time.monotonic() + 5
-        while len(chat.prompts) < 2 and time.monotonic() < stop:
-            time.sleep(0.005)
+        chat.wait_for_judge(2)
         time.sleep(0.2)
         assert len(chat.prompts) == 2 and gate.thread.is_alive()
         gate.no()
@@ -353,7 +359,8 @@ class TestSwitchingWhileItRuns:
             time.sleep(0.005)
         assert c.ui._llm_verdicts["c1"]["recommendation"] == "approve"
         c.switch("auto")
-        time.sleep(0.3)
+        c.wait_for_judge(2)
+        time.sleep(0.2)
         assert gate.thread.is_alive() and len(c.prompts) == 2
         gate.no()
         assert gate.result is not None and gate.result[0] is False
@@ -415,6 +422,7 @@ class TestWhatTheJudgeSees:
     def test_it_cannot_fetch_text_either(self, chat: Any) -> None:
         c = chat()
         c.gate(c.call()).asks()
+        c.wait_for_judge(1)
         assert c.tools[-1]
         c.switch("auto")
         c.gate(c.call()).asks()
@@ -935,6 +943,7 @@ class TestFloor:
         c = chat()
         gate = c.gate(c.call("cat .env"))
         assert gate.wait_for_card()
+        c.wait_for_judge(1)
         c.switch("auto")
         time.sleep(0.2)
         assert gate.thread.is_alive() and len(c.prompts) == 1  # the judge is not even asked
@@ -989,7 +998,8 @@ class TestFloor:
         gate = c.gate(c.call("./ok.sh"))
         assert gate.wait_for_card()
         c.switch("auto")
-        time.sleep(0.3)
+        c.wait_for_judge(2 if card_first else 1)
+        time.sleep(0.2)
         assert gate.thread.is_alive()
         assert (folder / "ok.sh").read_text() == "echo changed\n"
         gate.no()
