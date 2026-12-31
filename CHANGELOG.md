@@ -63,9 +63,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   also while a card waits, and set what your new chats start with under
   Approvals. In Auto the judge does not see web pages or files, so their text
   cannot talk it into a yes. Only what the owner wrote in person counts, not
-  messages from a coordinator or another person. Key files, sending data out,
-  `git push`, pebble's own data and scripts the judge cannot read whole always
-  ask. Migration 087. See `docs/auto-approve.md`.
+  messages from a coordinator or another person. The usual commands for key
+  files, sending data out, `git push` and pebble's own data always ask. Migration 087. See `docs/auto-approve.md`.
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
   new `computer` tool opens apps, looks at one window, clicks and types, also
   several steps with one approval. You are asked

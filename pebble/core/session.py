@@ -1530,6 +1530,10 @@ _GH_NOTE = (
 )
 
 
+#: ``typed_by`` of a turn that holds the words of more than one writer.
+_SEVERAL = "?"
+
+
 def _user_meta_json(sender: Any, typed_by: Any) -> str | None:
     """What a stored user turn keeps about its writer."""
     meta = {k: v for k, v in (("sender", sender), ("typed_by", typed_by)) if v}
@@ -8896,6 +8900,8 @@ class ChatSession:
                 writer = said.get("typed_by")
             else:
                 writer = msg.get("_typed_by") if msg.get("role") == "user" else None
+                if owner and writer == _SEVERAL:
+                    writer, msg = owner, {**msg, "content": [{"type": _SEVERAL}]}
             out.append({**msg, "_by_owner": bool(owner) and writer == owner})
         return out
 
@@ -9859,9 +9865,10 @@ class ChatSession:
         else:
             content = queued_text
         # One turn, so one writer: a text with somebody else's part in it, or
-        # with the note from an approval card, is nobody's.
-        writers = set(typed_by)
-        writer = writers.pop() if len(writers) == 1 and not prefix else ""
+        # with the note from an approval card, is nobody's.  Auto then asks
+        # until the owner writes again: the judge must not miss their words.
+        writers = {*typed_by, ""} if prefix else set(typed_by)
+        writer = writers.pop() if len(writers) == 1 else _SEVERAL
         self._append_user_turn(content, (), typed_by=writer)
         return True
 
