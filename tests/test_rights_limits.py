@@ -11,6 +11,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
+from pebble.admin import _restore_admin_role
 from pebble.console import server
 from pebble.console.server import _FULL_ADMIN, _VALID_PERMISSIONS
 from pebble.core.auth import AuthResult
@@ -243,6 +244,15 @@ def test_where_nobody_has_all_of_it_the_next_best_stays(site: _Site, rights: set
     assert site.do("service", "DELETE", "users/chief") == 409
     site.person("second", "chief")
     assert site.do("service", "DELETE", "users/chief") == 200
+
+
+def test_the_way_back_for_an_admin_role_that_was_reduced_earlier(site: _Site) -> None:
+    site.db.set_role_overrides("builtin-admin", set(), {"admin.orgs"})
+    path = "roles/builtin-admin/overrides"
+    assert site.do("ann", "PUT", path, {}) == 403
+    _restore_admin_role(site.db)  # `pebble-admin create-admin`
+    assert site.rights("ann") == _ADMIN
+    assert site.do("ann", "PUT", path, {"grant": ["model.skills.write"]}) == 200
 
 
 def test_who_is_not_there_is_not_found(site: _Site) -> None:

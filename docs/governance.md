@@ -39,6 +39,9 @@ role and permission-override editors.
 - One person always keeps the full administration (every `admin.*` permission). A change
   that would take it from the last one is refused with `409`. If it is lost another way,
   `pebble-admin create-admin` on the server gives somebody the Admin role
+- The same command gives the Admin role back every `admin.*` permission that was taken from
+  it, also when the person has the role already. The console cannot do that once nobody
+  holds the permission any more
 
 **Auth flow:**
 1. User logs in (password or API token) → `_load_user_permissions()` aggregates

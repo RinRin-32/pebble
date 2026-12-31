@@ -101,6 +101,21 @@ def _cmd_create_user(args: argparse.Namespace) -> None:
         print("  (Save this token now — it cannot be retrieved again)")
 
 
+def _restore_admin_role(storage: Any) -> None:
+    """Give the built-in Admin role back the ``admin.*`` rights taken from it.
+
+    The console cannot: there nobody may give a right that nobody holds.
+    """
+    rights = storage.effective_role_permissions("builtin-admin")
+    back = {p for p in rights["revokes"] if p.startswith("admin.")}
+    if back:
+        storage.set_role_overrides(
+            "builtin-admin", set(rights["grants"]), set(rights["revokes"]) - back
+        )
+        print(f"The Admin role has these rights again: {', '.join(sorted(back))}")
+        print("  This holds for everybody with the role. Log out and back in to use them.")
+
+
 def _cmd_create_admin(args: argparse.Namespace) -> None:
     """Create an admin user (or promote an existing one) with full access.
 
@@ -108,7 +123,8 @@ def _cmd_create_admin(args: argparse.Namespace) -> None:
     web UI read-only — this assigns the built-in admin role, mirroring the web
     first-run setup wizard (``POST /api/auth/setup``).  Use it for headless
     installs, or to unstick a ``create-user`` account that logs in only to hit
-    "Forbidden: token lacks 'approve' scope".
+    "Forbidden: token lacks 'approve' scope".  It also gives the role back the
+    ``admin.*`` rights that were taken from it.
     """
     import getpass
 
@@ -138,10 +154,11 @@ def _cmd_create_admin(args: argparse.Namespace) -> None:
         )
         storage.assign_role(user_id, "builtin-admin", "")
         if already_admin:
-            print(f"User '{args.username}' is already an admin (user {user_id}); no change.")
+            print(f"User '{args.username}' is already an admin (user {user_id}).")
         else:
             print(f"Granted the admin role to existing user '{args.username}' (user {user_id}).")
             print("  Log out and back in for the new access to take effect.")
+        _restore_admin_role(storage)
         return
 
     # Create a fresh admin user.
@@ -166,6 +183,7 @@ def _cmd_create_admin(args: argparse.Namespace) -> None:
     print(f"  Username: {args.username}")
     print(f"  Name: {display_name}")
     print("  Role: admin (full access)")
+    _restore_admin_role(storage)
 
 
 def _cmd_create_token(args: argparse.Namespace) -> None:
