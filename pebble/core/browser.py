@@ -183,7 +183,10 @@ _LARGE = frozenset(
 
 
 # "co.jp" and the like: one more label belongs to the ending.
-_SECOND = frozenset("ac co com ed edu gob gouv gov go gr lg mil ne net nom or org sch".split())
+_SECOND = frozenset(
+    ("ac", "co", "com", "ed", "edu", "gob", "gouv", "gov", "go", "gr", "lg", "mil")
+    + ("ne", "net", "nom", "or", "org", "sch")
+)
 
 
 class Opened:
