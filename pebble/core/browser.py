@@ -1,0 +1,79 @@
+"""Client for the sandboxed browser container behind the ``browser`` tool.
+
+The container (``pebble/deploy/browser``) holds one Chromium session per chat.
+Looking around is separate from acting: ``click``, ``fill``, ``select`` and
+``press`` change things on someone's behalf, so they carry the page and element
+that were shown for approval and the container refuses if either changed.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+
+VIEW_ACTIONS = ("open", "look", "read", "scroll", "back", "close")
+ACT_ACTIONS = ("click", "fill", "select", "press")
+ACTIONS = VIEW_ACTIONS + ACT_ACTIONS
+
+_ELEMENTS_CHARS = 8_000
+_TEXT_CHARS = 6_000
+_READ_CHARS = 30_000
+
+
+class BrowserUnavailableError(Exception):
+    """The browser refused or could not be reached; the message is for the model."""
+
+
+class BrowserClient:
+    def __init__(self, base_url: str, session: str, timeout: float = 90) -> None:
+        self._url = f"{base_url.rstrip('/')}/v1/{session}"
+        self._timeout = timeout
+
+    def call(self, action: str, **body: Any) -> dict[str, Any]:
+        try:
+            resp = httpx.post(f"{self._url}/{action}", json=body, timeout=self._timeout)
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise BrowserUnavailableError(
+                f"the browser is not reachable ({type(e).__name__})"
+            ) from e
+        if not isinstance(data, dict):
+            raise BrowserUnavailableError("the browser gave no answer")
+        if resp.status_code != 200:
+            raise BrowserUnavailableError(str(data.get("error") or f"HTTP {resp.status_code}"))
+        return data
+
+
+def _clip(text: str, limit: int, hint: str) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n... [{len(text) - limit} more characters; {hint}]"
+
+
+def describe_element(ref: str, element: dict[str, str]) -> str:
+    """``link "Sign in" (e12)`` — what a person approves instead of a bare ref."""
+    name = element.get("name") or "(no label)"
+    return f'{element.get("role") or "element"} "{name[:80]}" ({ref})'
+
+
+def format_page(page: dict[str, Any], action: str) -> str:
+    """Page as the model sees it: where it is, the text, what can be used."""
+    head = f"Page: {page.get('title') or '(no title)'}\nURL: {page.get('url', '')}"
+    text = str(page.get("text") or "").strip()
+    if action == "read":
+        return f"{head}\n\n{_clip(text, _READ_CHARS, 'the page is longer') or '(no text)'}"
+    elements = str(page.get("elements") or "").strip()
+    return (
+        f"{head}\n\nText:\n{_clip(text, _TEXT_CHARS, 'use action=read') or '(no text)'}"
+        f"\n\nElements (use the ref, e.g. e12):\n"
+        f"{_clip(elements, _ELEMENTS_CHARS, 'use find to filter') or '(none)'}"
+    )
+
+
+def filter_elements(page: dict[str, Any], find: str) -> dict[str, Any]:
+    """Keep only element lines that contain *find*."""
+    needle = find.casefold()
+    lines = str(page.get("elements") or "").splitlines()
+    kept = [ln for ln in lines if needle in ln.casefold()]
+    return {**page, "elements": "\n".join(kept) or f"(nothing matches {find!r})"}

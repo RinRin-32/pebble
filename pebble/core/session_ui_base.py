@@ -2038,6 +2038,10 @@ class SessionUIBase:
         needed = {it.get("call_id", "") for it in candidates if it.get("call_id")}
         if not needed:
             return pending
+        # Calls that act on someone's behalf (a click in the browser) are for
+        # a person to decide, whatever the judge thinks of them.
+        if any(it.get("human_only") for it in pending):
+            return pending
         # The whole batch must be eligible before we pay the verdict wait:
         #   - every pending call must be a judged candidate — an unjudged
         #     sibling or the ``__budget_override__`` pseudo-tool makes

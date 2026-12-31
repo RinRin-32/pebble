@@ -24,6 +24,7 @@ const CATEGORY_BY_NAME = {
   setup_env: "commands",
   web_search: "webSearch",
   web_fetch: "webFetch",
+  browser: "webFetch",
   task_agent: "subagents",
   dispatch_agent: "subagents",
   tasks: "plan",

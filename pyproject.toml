@@ -110,6 +110,7 @@ include = [
   "pebble/deploy/Caddyfile",
   "pebble/deploy/searxng/settings.yml",
   "pebble/deploy/voice-tts/*",
+  "pebble/deploy/browser/*",
 ]
 
 [tool.pytest.ini_options]

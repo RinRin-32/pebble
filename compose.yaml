@@ -66,6 +66,9 @@ name: turnstone
 networks:
   turnstone-net:
     driver: bridge
+  # The sandboxed browser's own network: no route out, see `browser` below.
+  browser-net:
+    internal: true
 
 volumes:
   turnstone-data:
@@ -357,6 +360,74 @@ services:
           memory: 4G
     restart: unless-stopped
 
+  # -------------------------------------------------------------------
+  # browser — sandboxed Chromium for the `browser` tool.  Opt-in:
+  #     docker compose --profile browser up -d --build browser browser-gateway
+  # then set tools.browser_url (or PEBBLE_BROWSER_URL) to
+  # http://browser-gateway:8000 — see pebble/deploy/browser/README.md.
+  #
+  # `browser` has no network of its own beyond browser-net, which has no
+  # route out.  `browser-gateway` is its only neighbour: it lets pages reach
+  # public addresses only, and hands the nodes' API calls in.
+  # Neither is published; there is no auth.
+  # -------------------------------------------------------------------
+  browser:
+    profiles: ["browser"]
+    image: pebble-browser:local
+    build:
+      context: ./pebble/deploy/browser
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+      - /home/browser:size=512m,uid=1000,gid=1000
+    shm_size: 256m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      # Docker's default profile plus the calls Chromium needs to build its
+      # own sandbox.  Do not replace this with `unconfined`.
+      - seccomp:./pebble/deploy/browser/seccomp.json
+    environment:
+      BROWSER_PROXY: http://browser-gateway:3128
+      BROWSER_MAX_SESSIONS: "${BROWSER_MAX_SESSIONS:-1}"
+    networks:
+      - browser-net
+    healthcheck: &browser-health
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          pids: 512
+    restart: unless-stopped
+
+  browser-gateway:
+    profiles: ["browser"]
+    image: pebble-browser:local
+    command: ["python", "gateway.py"]
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      browser:
+        condition: service_healthy
+    networks:
+      - browser-net
+      - turnstone-net
+    healthcheck: *browser-health
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+    restart: unless-stopped
+
   # ===================================================================
   # Server fleet — node-1 … node-10
   #
@@ -409,6 +480,8 @@ services:
       # web_search backend. Defaults to the bundled searxng service; point at an
       # external SearxNG by setting PEBBLE_SEARXNG_URL in .env (empty disables).
       PEBBLE_SEARXNG_URL: ${PEBBLE_SEARXNG_URL:-${TURNSTONE_SEARXNG_URL:-http://searxng:8080}}
+      # Sandboxed browser (`browser` profile). Empty: agents get no browser tool.
+      PEBBLE_BROWSER_URL: ${PEBBLE_BROWSER_URL:-}
       MODEL: ${MODEL:-}
       MCP_CONFIG: ${MCP_CONFIG:-}
       SKIP_PERMISSIONS: ${SKIP_PERMISSIONS:-}

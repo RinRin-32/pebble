@@ -246,6 +246,16 @@ def get_searxng_engines() -> str:
     return _searxng_engines
 
 
+def get_browser_url() -> str:
+    """Address of the browser container for the ``browser`` tool.
+
+    Precedence: config.toml [tools] browser_url -> $PEBBLE_BROWSER_URL -> ""
+    (no browser, and the tool is not offered).
+    """
+    cfg = str(load_config("tools").get("browser_url", "") or "").strip()
+    return cfg or os.environ.get("PEBBLE_BROWSER_URL", "").strip()
+
+
 # -- Rerank query instruction (cached) ----------------------------------------
 # The reranker endpoint itself is a per-model definition (admin Models tab ->
 # Reranker role); only the query instruction is a global knob.
