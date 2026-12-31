@@ -1690,6 +1690,37 @@ async def voice_socket(websocket: WebSocket) -> None:
         await asyncio.to_thread(speaker.join)
 
 
+async def browser_view_socket(websocket: WebSocket) -> None:
+    """WS /v1/api/workstreams/{ws_id}/browser — watch this chat's browser.
+
+    For anyone who may read the chat.  Messages: ``pebble.core.browser_view``.
+    """
+    from pebble.core.auth import authenticate_websocket
+    from pebble.core.browser import browser_url
+    from pebble.core.browser_view import relay
+    from pebble.core.web_helpers import auth_user_id
+
+    if not authenticate_websocket(
+        websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
+    ):
+        await websocket.close(1008)
+        return
+    ws_id = websocket.path_params["ws_id"]
+    state = websocket.app.state
+    _owner, err = await asyncio.to_thread(
+        _require_ws_access,
+        websocket,  # type: ignore[arg-type]
+        ws_id,
+        mgr=state.workstreams,
+    )
+    base = browser_url(getattr(state, "config_store", None))
+    if err or not base:
+        await websocket.close(1008)
+        return
+    await websocket.accept()
+    await relay(websocket, base, ws_id, auth_user_id(websocket))  # type: ignore[arg-type]
+
+
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
     """Count workstream states for health/metrics endpoints."""
     counts = dict.fromkeys(("idle", "thinking", "running", "attention", "error"), 0)
@@ -4952,6 +4983,7 @@ def create_app(
     )
     v1_routes.append(Route("/api/tts", text_to_speech, methods=["POST"]))
     v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/voice", voice_socket))
+    v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/browser", browser_view_socket))
     # Full access: arm/disarm/read on a live session.  The interactive pane
     # calls this through its transport base, so the console reaches it via
     # the /node/{id} proxy with the user's identity re-minted.  Authority

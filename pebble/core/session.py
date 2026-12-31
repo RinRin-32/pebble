@@ -64,11 +64,12 @@ from pebble.core.browser import (
     ACTIONS,
     BrowserClient,
     BrowserUnavailableError,
+    browser_url,
     describe_element,
     filter_elements,
     format_page,
 )
-from pebble.core.config import get_browser_url, get_searxng_engines, get_searxng_url
+from pebble.core.config import get_searxng_engines, get_searxng_url
 from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
@@ -2219,10 +2220,7 @@ class ChatSession:
 
     def _browser_url(self) -> str:
         """Address of the browser container, or "" when there is none."""
-        cs = getattr(self, "_config_store", None)
-        if cs is not None and "tools.browser_url" in cs.stored_keys():
-            return str(cs.get("tools.browser_url") or "").strip()
-        return get_browser_url()
+        return browser_url(getattr(self, "_config_store", None))
 
     def _devices(self) -> DeviceClient | None:
         """The owner's devices, or None unless the owner wrote this turn."""

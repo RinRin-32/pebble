@@ -7,6 +7,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -154,6 +155,20 @@ def test_one_chat_at_a_time(box: tuple[TestClient, _Fake], monkeypatch: pytest.M
     monkeypatch.setattr(server, "YIELD_SECONDS", 0)
     assert _open(client, "two").status_code == 200
     assert list(server.sessions) == ["two"]
+
+
+def test_closing_ends_the_browser_itself(
+    box: tuple[TestClient, _Fake], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # policy.json denies agent-browser's own close command.
+    browser = subprocess.Popen(["sleep", "60"])
+    threading.Thread(target=browser.wait, daemon=True).start()
+    (tmp_path / "one.pid").write_text(str(browser.pid))
+    monkeypatch.setattr(server, "state_file", lambda name, kind: tmp_path / f"{name}.{kind}")
+    client, _ = box
+    _open(client)
+    assert client.post("/v1/one/close", json={}).json() == {"closed": True}
+    assert browser.poll() is not None and not server.sessions
 
 
 def test_refuses_to_run_without_the_sandbox(
