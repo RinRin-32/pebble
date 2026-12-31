@@ -625,7 +625,10 @@
    no hover/focus affordance because it isn't interactive (a per-session
    model picker is a separate, deferred task). */
 .composer-model-chip {
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 3ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-4);
   font-family: var(--font-mono);
@@ -633,6 +636,49 @@
   padding: 2px 7px;
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
+}
+/* Ask / Auto / Full access (approval_mode.js).  Always readable: in a narrow
+   row the model's name gets shorter instead. */
+.composer-approval {
+  flex: none;
+  field-sizing: content;
+  padding: 2px 4px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-4);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.composer-approval[hidden] {
+  display: none;
+}
+.composer-approval:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.composer-approval[data-mode="auto"] {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.composer-approval[data-mode="full_access"],
+.composer-approval[data-mode="unknown"] {
+  border-color: var(--red);
+  color: var(--red);
+}
+/* Large enough to touch, and iOS zooms the page for smaller text. */
+@media (hover: none) and (pointer: coarse) {
+  .composer-approval {
+    min-height: 40px;
+    font-family: var(--font-ui);
+    font-size: 16px;
+  }
+}
+.composer--chat .composer-send,
+.composer--chat .composer-stop,
+.composer--chat .composer-mic-btn,
+.composer--chat .composer-voice-btn {
+  flex-shrink: 0;
 }
 /* "Has a project" badge — sits right of the model chip.  Accent border + ink
    (vs the model chip's recessive --hair / --ink-4) plus the ▣ glyph in the

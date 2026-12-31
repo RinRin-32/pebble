@@ -285,6 +285,7 @@ class CoordinatorAdapter:
         attachments: list[Attachment] | None = None,
         send_id: str | None = None,
         acting_user_id: str = "",
+        person: str = "",
     ) -> bool:
         """Queue a message onto a coordinator session's ChatSession.
 
@@ -301,6 +302,8 @@ class CoordinatorAdapter:
         the same cross-user protection the interactive surface has. Empty on
         internal / unauthenticated dispatch (the create-time initial message
         passes the creator's id; no rebind, no block, on a single sender).
+
+        ``person`` is the user who wrote the message in person, if anybody did.
 
         Worker spawn / reuse mechanics live in
         :func:`pebble.core.session_worker.send`; the closures below
@@ -345,6 +348,7 @@ class CoordinatorAdapter:
                     bind = getattr(session, "bind_acting_user", None)
                     if callable(bind):
                         bind(acting_user_id)
+                session.person_writing = person
                 session.send(message, attachments=_attachments, send_id=_send_id)
             except Exception:
                 # Attachments were resolved (peeked) from the per-node upload
@@ -389,6 +393,7 @@ class CoordinatorAdapter:
                 attachment_ids=att_ids,
                 queue_msg_id=_send_id,
                 interjector_user_id=acting_user_id,
+                typed_by=person,
             )
 
         # Order-barrier yield, mirroring the /send route's pre-check: once

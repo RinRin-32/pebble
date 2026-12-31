@@ -47,6 +47,7 @@ from pebble.console.coordinator_client import load_task_envelope
 from pebble.console.history import list_history, set_pin
 from pebble.console.metrics import ConsoleMetrics
 from pebble.console.router import ConsoleRouter
+from pebble.core import approval_mode
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -95,6 +96,7 @@ from pebble.core.skill_kind import SkillKind
 from pebble.core.skill_parser import MAX_SKILL_DESCRIPTION_LEN
 from pebble.core.web_helpers import (
     UIFiles,
+    person_id,
     read_json_or_400,
     require_storage_or_503,
 )
@@ -2678,6 +2680,11 @@ def _make_route_full_access() -> Any:
 #: able to disarm.
 route_full_access = _make_route_full_access()
 
+#: ``…/approval-mode``: handled here for the same reason.
+route_approval_mode = approval_mode.make_http_handler(
+    surface="console", ws_access=_full_access_ws_access
+)
+
 
 async def route_proxy(request: Request) -> Response:
     """Generic routing proxy for send/approve/cancel/command/close.
@@ -4018,6 +4025,7 @@ async def _coord_create_post_install(
         attachments=resolved_atts or None,
         send_id=send_id if resolved_atts else None,
         acting_user_id=uid,
+        person=person_id(request),
     )
     return {}
 
@@ -15224,6 +15232,16 @@ def create_app(
                         "/api/route/workstreams/{ws_id}/full-access",
                         route_full_access,
                         methods=["GET", "POST"],
+                    ),
+                    Route(
+                        "/api/route/workstreams/{ws_id}/approval-mode",
+                        route_approval_mode,
+                        methods=["GET", "POST"],
+                    ),
+                    Route(
+                        "/api/approval-default",
+                        approval_mode.default_handler,
+                        methods=["GET", "PUT"],
                     ),
                     Route(
                         "/api/route/workstreams/{ws_id}/cancel",

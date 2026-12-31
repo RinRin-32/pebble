@@ -352,6 +352,7 @@ class _SendSession:
         attachment_ids: Any = None,
         queue_msg_id: str | None = None,
         interjector_user_id: str = "",
+        typed_by: str = "",
     ) -> None:
         if self._queue_full:
             raise queue.Full

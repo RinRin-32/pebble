@@ -1122,13 +1122,14 @@ def reconstruct_turns(
                     meta.extra["effect_status"] = raw_meta["effect_status"]
                 if "preview" in raw_meta:
                     meta.extra["preview"] = raw_meta["preview"]
-            elif role == "user" and "sender" in raw_meta:
+            elif role == "user" and ("sender" in raw_meta or "typed_by" in raw_meta):
                 # Per-message sender identity (shared-workstream attribution).
-                # A USER row's meta blob carries only ``{"sender": ...}`` — route
-                # it to its own key so history replay re-attributes each turn to
+                # A USER row's meta blob carries ``sender`` and ``typed_by`` (who
+                # wrote it in person, for Auto) — route
+                # them to their own keys so history replay re-attributes each turn to
                 # the human who sent it (source_meta rides SYSTEM turns, never
                 # user turns, so there is no collision).
-                meta.extra["sender"] = raw_meta["sender"]
+                meta.extra.update({k: raw_meta[k] for k in ("sender", "typed_by") if k in raw_meta})
             else:
                 meta.extra["source_meta"] = raw_meta
         src = str(source) if source else None
