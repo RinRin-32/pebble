@@ -90,11 +90,17 @@
 
   /** Names the nodes that did not do it. */
   async function onNodes(url, done) {
-    const { results } = await ask(url, "POST");
-    const bad = Object.keys(results || {}).filter(
+    const { results = {} } = await ask(url, "POST");
+    if (!Object.keys(results).length) throw new Error("No node answered");
+    const bad = Object.keys(results).filter(
       (n) => results[n].error || results[n].status === "error",
     );
     if (bad.length) throw new Error("This did not work on " + bad.join(", "));
+    const busy = Object.keys(results).filter(
+      (n) => results[n].status === "skipped",
+    );
+    if (busy.length)
+      throw new Error("Busy with it already: " + busy.join(", "));
     showToast(done);
   }
 
@@ -734,7 +740,7 @@
   const programsOf = (found) =>
     (found.packages || [])
       .map((p, index) => ({ ...p, index }))
-      .filter((p) => RUNNERS[p.registry_type]);
+      .filter((p) => RUNNERS[p.registry_type] && !p.problem);
   const kindsOf = (found) => [
     ...(found.remotes?.length ? ["remote"] : []),
     ...programsOf(found).map((p) => p.registry_type),
@@ -752,6 +758,7 @@
     count.setAttribute("role", "status");
     const more = button("Show more", () => load(true));
     let all = [];
+    let without = 0; // found, but pebble cannot start them
     let next = null;
     let asked = "";
     let turn = 0;
@@ -767,6 +774,9 @@
       count.textContent = fit.length
         ? fit.length + (kind.value ? " of " + all.length : "") + " shown"
         : "Nothing found";
+      if (without)
+        count.textContent +=
+          ". Left out: " + without + " that pebble cannot start from here";
     }
 
     async function load(further) {
@@ -784,6 +794,8 @@
           (f) => f.installed || kindsOf(f).length,
         );
         all = further ? [...all, ...usable] : usable;
+        without =
+          (further ? without : 0) + found.servers.length - usable.length;
         next = found.next_cursor || null;
         draw();
       } catch (err) {
@@ -941,6 +953,7 @@
               note(
                 "This downloads " +
                   pack.identifier +
+                  (pack.version ? " " + pack.version : "") +
                   " and runs it with " +
                   RUNNERS[pack.registry_type] +
                   " on all nodes. Only add it if you trust where it comes from.",
@@ -993,6 +1006,7 @@
   ) {
     const s = await ask(REGISTRY + "/install", "POST", {
       registry_name: found.name,
+      version: found.version, // the one shown, no other
       source,
       index,
       variables,

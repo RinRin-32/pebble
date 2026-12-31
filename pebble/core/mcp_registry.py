@@ -77,6 +77,7 @@ class RegistryPackage:
     version: str = ""
     transport_type: str = "stdio"
     environment_variables: list[RegistryEnvVar] = field(default_factory=list)
+    needs_arguments: bool = False  # does not start with its name alone
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,6 +180,20 @@ def _parse_env_var(raw: dict[str, Any]) -> RegistryEnvVar:
     )
 
 
+def _needs_arguments(raw: dict[str, Any]) -> bool:
+    """True when a package lists arguments that must be given to start it.
+
+    pebble starts a package with its name alone.  ``-y`` it always passes.
+    """
+    given = [*(raw.get("packageArguments") or []), *(raw.get("runtimeArguments") or [])]
+    return any(
+        (a.get("isRequired") or a.get("value"))
+        and not {a.get("name"), a.get("value")} & {"-y", "--yes"}
+        for a in given
+        if isinstance(a, dict)
+    )
+
+
 def _parse_package(raw: dict[str, Any]) -> RegistryPackage:
     transport = raw.get("transport") or {}
     env_vars_raw = raw.get("environmentVariables") or []
@@ -190,6 +205,7 @@ def _parse_package(raw: dict[str, Any]) -> RegistryPackage:
         if isinstance(transport, dict)
         else "stdio",
         environment_variables=[_parse_env_var(e) for e in env_vars_raw if isinstance(e, dict)],
+        needs_arguments=_needs_arguments(raw),
     )
 
 
@@ -266,6 +282,7 @@ class MCPRegistryClient:
         q: str = "",
         limit: int = 20,
         cursor: str | None = None,
+        version: str = "latest",
     ) -> RegistrySearchResult:
         """Search the registry for MCP servers.
 
@@ -273,6 +290,7 @@ class MCPRegistryClient:
             q: Search query string (empty returns all).
             limit: Max results per page (1-100).
             cursor: Opaque cursor for pagination.
+            version: Only entries of this version.  A registry may ignore it.
 
         Returns:
             RegistrySearchResult with parsed server entries.
@@ -280,7 +298,7 @@ class MCPRegistryClient:
         Raises:
             MCPRegistryError: On HTTP errors or response parse failures.
         """
-        params: dict[str, str] = {"latest": "true"}
+        params: dict[str, str] = {"version": version}
         if q:
             params["search"] = q
         params["limit"] = str(min(max(1, limit), _MAX_LIMIT))
@@ -335,6 +353,32 @@ _PACKAGE_COMMANDS: dict[str, tuple[str, list[str]]] = {
     "npm": ("npx", ["-y"]),
     "pypi": ("uvx", []),
 }
+
+
+def package_problem(pkg: RegistryPackage) -> str:
+    """Why pebble cannot run this package; empty if it can."""
+    if pkg.registry_type not in _PACKAGE_COMMANDS:
+        return (
+            f"Unsupported package type: {pkg.registry_type!r}. "
+            f"Supported types: {', '.join(sorted(_PACKAGE_COMMANDS))}"
+        )
+    if pkg.transport_type != "stdio":
+        return f"Package does not talk over stdio but {pkg.transport_type!r}"
+    if pkg.needs_arguments:
+        return "Package needs arguments to start; add the server by hand"
+    return ""
+
+
+def pick_version(
+    servers: list[RegistryServer], name: str, version: str = ""
+) -> RegistryServer | None:
+    """The entry with this name and exactly this version, or the latest without one."""
+    for s in servers:
+        if s.name == name and (
+            s.version == version if version else s.meta is None or s.meta.is_latest
+        ):
+            return s
+    return None
 
 
 def resolve_install_config(
@@ -433,14 +477,10 @@ def resolve_install_config(
             raise IndexError(f"Package index {index} out of range (0-{len(server.packages) - 1})")
 
         pkg = server.packages[index]
-        cmd_info = _PACKAGE_COMMANDS.get(pkg.registry_type)
-        if cmd_info is None:
-            raise MCPRegistryError(
-                f"Unsupported package type: {pkg.registry_type!r}. "
-                f"Supported types: {', '.join(sorted(_PACKAGE_COMMANDS))}"
-            )
+        if problem := package_problem(pkg):
+            raise MCPRegistryError(problem)
 
-        command, base_args = cmd_info
+        command, base_args = _PACKAGE_COMMANDS[pkg.registry_type]
         identifier = pkg.identifier
         if pkg.version and pkg.registry_type == "npm":
             # npm: npx -y @scope/pkg@version
@@ -536,6 +576,7 @@ def registry_server_to_dict(server: RegistryServer) -> dict[str, Any]:
                 "identifier": p.identifier,
                 "version": p.version,
                 "transport_type": p.transport_type,
+                "problem": package_problem(p),
                 "environment_variables": [
                     {
                         "name": ev.name,

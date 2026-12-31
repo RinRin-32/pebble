@@ -138,6 +138,7 @@
   gap: 16px;
 }
 .set-head h2 {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 24px;
   font-weight: 650;
