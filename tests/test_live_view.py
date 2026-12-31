@@ -236,6 +236,7 @@ sessionStorage.setItem("ts.user_id", "bob"); signOut();
 eq([w.form, w.root.open, w.view.computer.img.hasAttribute("src"), w.chat.computer.shot], ["none", false, false, null], "closed, without the Mac's picture");
 eq([closed, feed.picture, feed.owner, feed.held.on, w.view.browser.canvas.width], [1, null, false, false, 0], "nor the browser's");
 ok(!w.view.root.textContent.includes("bank"), "nor its address");
+eq(w.view.browser.root.dataset.blank, "false", "nothing said yet about whose it is");
 let answer; const slow = globalThis.fetch; globalThis.fetch = () => new Promise((r) => { answer = () => r({ status: 200, ok: true, headers: { get: () => null }, json: async () => shot() }); });
 const late = w.computerMoved(); w.forget(); answer(); await late;
 eq([w.form, w.chat.computer.shot], ["none", null], "a picture still on its way is dropped");

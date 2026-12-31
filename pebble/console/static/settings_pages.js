@@ -74,7 +74,7 @@
     return data;
   }
 
-  window.SettingsUI = { el, card, row, button, radios, note, ask };
+  window.SettingsUI = { el, card, row, button, radios, note, ask, holds };
 
   // ----- General -----
   const LOOKS = [
@@ -444,6 +444,13 @@
           ({ devices }) =>
             String(devices.filter((d) => d.connected).length || ""),
         ),
+    },
+    {
+      id: "browser-logins",
+      label: "Browser logins",
+      lead: "Sites the agents' browser stays signed in to for you.",
+      icon: "M12 15a4 4 0 1 1-8 0a4 4 0 1 1 8 0M10.800 12.200L20 3M16 7l3 3",
+      render: (root) => window.loadBrowserLogins(root),
     },
     {
       id: "github",
