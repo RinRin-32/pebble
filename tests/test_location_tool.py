@@ -174,6 +174,12 @@ def test_the_console_has_the_last_word(session: Any) -> None:
     assert _prepare(session, **WHERE)["needs_approval"]
 
 
+def test_a_yes_that_came_too_late_is_none(session: Any) -> None:
+    session._device_client.answers["location_get"] = DeviceError("not_approved", undone=True)
+    _run(session, **WHERE)
+    assert _prepare(session, **WHERE)["needs_approval"]
+
+
 def test_another_chat_in_the_same_session_starts_anew(session: Any, tmp_db: Any) -> None:
     _run(session, **WHERE)
     from pebble.core.storage._registry import get_storage
@@ -370,3 +376,22 @@ def test_a_reloaded_chat_still_knows(session: Any) -> None:
         ]
     )
     assert other._known_positions() == [(35.68124, 139.76712)]
+
+
+def test_a_compacted_chat_still_knows(session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    text = _run(session, **WHERE)
+    session._positions = None  # loaded again, and not looked up yet
+    call = {"id": "c", "type": "function", "function": {"name": "location", "arguments": "{}"}}
+    session.messages = turns_from_dicts(
+        [
+            {"role": "user", "content": "where am I?"},
+            {"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c", "content": text},
+            {"role": "assistant", "content": "in Chiyoda"},
+        ]
+    )
+    session._msg_tokens = [10] * 4
+    monkeypatch.setattr(session, "_summarize_blocks", lambda *a, **k: "They are in Chiyoda.")
+    assert session._compact_messages()
+    assert "Position:" not in str(session.messages)
+    assert session._known_positions() == [(35.68124, 139.76712)]
