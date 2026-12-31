@@ -258,6 +258,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **pebble starts faster, above all in Safari and on iPhones.** The page took a
+  normal start for a failed one there, fetched every file again and reloaded.
+  It now waits a moment before it decides. Files whose address names their
+  content are kept by the browser instead of being asked for at every start.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.
