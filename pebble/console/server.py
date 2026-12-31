@@ -6626,6 +6626,19 @@ async def admin_update_schedule(request: Request) -> JSONResponse:
     if isinstance(body, JSONResponse):
         return body
 
+    # A schedule runs as its maker, so changing it is acting for them.  Anybody
+    # with the right for schedules may still switch one off.
+    editor = request.state.auth_result.user_id
+    owner = existing.get("created_by") or ""
+    only_off = set(body) == {"enabled"} and not body["enabled"]
+    if owner != editor and not only_off:
+        if owner and storage.get_user(owner) is not None:
+            err = _refuse_acting_for(request, storage, owner)
+            if err:
+                return err
+        else:
+            owner = editor  # nobody is there to run it as
+
     updates: dict[str, Any] = {}
     if "name" in body:
         updates["name"] = str(body["name"]).strip()[:256]
@@ -6670,29 +6683,12 @@ async def admin_update_schedule(request: Request) -> JSONResponse:
         # Re-gate only when the project actually changes: the edit shelf
         # resends the current value, and membership churn (or a project the
         # editing admin can't see) must not block unrelated edits — the node
-        # re-gates against the owner at dispatch. On an actual change, the
-        # schedule dispatches under created_by and the node gates the attach
-        # against it, so a schedule created before the created_by fix ("")
-        # could never attach. When a project is assigned to such an orphaned
-        # schedule, adopt the editing admin as its owner (never overriding a
-        # real created_by) and persist it so the create-time check and the
-        # dispatch identity agree.
+        # re-gates against the owner at dispatch.
         if project_val != (existing.get("project_id") or ""):
-            editing_admin = (
-                getattr(
-                    getattr(getattr(request, "state", None), "auth_result", None),
-                    "user_id",
-                    "",
-                )
-                or ""
-            )
-            owner = existing.get("created_by", "") or editing_admin
             project_denied = _validate_schedule_project(storage, owner, project_val)
             if project_denied is not None:
                 status_code, message = project_denied
                 return JSONResponse({"error": message}, status_code=status_code)
-            if project_val and not existing.get("created_by", ""):
-                updates["created_by"] = owner
         updates["project_id"] = project_val
     if "enabled" in body:
         updates["enabled"] = bool(body["enabled"])
@@ -6734,6 +6730,8 @@ async def admin_update_schedule(request: Request) -> JSONResponse:
         else:
             updates["next_run"] = ""
 
+    if owner != (existing.get("created_by") or ""):
+        updates["created_by"] = owner
     storage.update_scheduled_task(task_id, **updates)
     task = storage.get_scheduled_task(task_id)
     if task:
