@@ -457,6 +457,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Models in the settings:** a stored key is only used for its stored address. Trying or
+  saving another address or provider asks for the key. A deleted model that is still on the nodes is called that, and deleting
+  a model says what it is used for.
 - **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
   when a skill is saved, which could also change its safety check. "Check again" keeps what
   you typed, and a text that is too long is refused instead of cut.
