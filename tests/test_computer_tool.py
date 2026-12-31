@@ -593,6 +593,30 @@ def test_the_app_list_does_not_say_how_an_app_is_set(session: Any) -> None:
     assert _run(session, action="list_apps") == text
 
 
+@pytest.mark.parametrize(
+    "code", ["failed", "stale", "stopped", "off", "locked", "permission", "blocked"]
+)
+def test_a_click_that_was_sent_stays_unclear(session: Any, storage: Any, code: str) -> None:
+    """Unlike a calendar app, the Mac says these also after it did something."""
+    for undone in (False, True):
+        _look(session)
+        session._device_client.answer = DeviceError(code, undone=undone)
+        said = "may or may not" in _run(session, action="click", ref="e2")
+        assert said is not undone
+        session._device_client.answer = VIEW
+        item = _steps(session, _click("e1"), _click("e2"))
+        session._device_client.answer = DeviceError(code, undone=undone)
+        output = session._exec_steps(item)[1]
+        assert ("Unclear: 1." in output) is not undone
+        session._device_client.answer = VIEW
+
+
+def test_a_refused_click_was_not_done(session: Any) -> None:
+    _look(session)
+    session._device_client.answer = DeviceError("denied")
+    assert "may or may not" not in _run(session, action="click", ref="e2")
+
+
 # -- several steps in one approval ---------------------------------------------
 
 

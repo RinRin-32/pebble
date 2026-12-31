@@ -1531,6 +1531,10 @@ _GH_NOTE = (
 )
 
 
+#: ``typed_by`` of a turn that holds the words of more than one writer.
+_SEVERAL = "?"
+
+
 def _user_meta_json(sender: Any, typed_by: Any) -> str | None:
     """What a stored user turn keeps about its writer."""
     meta = {k: v for k, v in (("sender", sender), ("typed_by", typed_by)) if v}
@@ -6736,6 +6740,8 @@ class ChatSession:
                     if tool_preview is not None:
                         tool_msg["_preview"] = tool_preview[0]
                     self.messages.append(turn_from_dict(tool_msg))
+                    if isinstance(output, str):
+                        self._agenda_seen.delivered(tc_id, output)
 
                     # Token estimation — image content uses a fixed heuristic
                     if isinstance(output, list):
@@ -8895,6 +8901,8 @@ class ChatSession:
                 writer = said.get("typed_by")
             else:
                 writer = msg.get("_typed_by") if msg.get("role") == "user" else None
+                if owner and writer == _SEVERAL:
+                    writer, msg = owner, {**msg, "content": [{"type": _SEVERAL}]}
             out.append({**msg, "_by_owner": bool(owner) and writer == owner})
         return out
 
@@ -9858,9 +9866,10 @@ class ChatSession:
         else:
             content = queued_text
         # One turn, so one writer: a text with somebody else's part in it, or
-        # with the note from an approval card, is nobody's.
-        writers = set(typed_by)
-        writer = writers.pop() if len(writers) == 1 and not prefix else ""
+        # with the note from an approval card, is nobody's.  Auto then asks
+        # until the owner writes again: the judge must not miss their words.
+        writers = {*typed_by, ""} if prefix else set(typed_by)
+        writer = writers.pop() if len(writers) == 1 else _SEVERAL
         self._append_user_turn(content, (), typed_by=writer)
         return True
 
@@ -19714,22 +19723,30 @@ class ChatSession:
         call_id, plan = item["call_id"], item["plan"]
         seen = self._agenda_seen
 
-        def fit(text: str) -> str:
-            return self._truncate_output(text, self._remaining_token_budget())
+        def failed(why: str) -> tuple[str, str]:
+            self._report_tool_result(call_id, item["func_name"], f"Error: {why}", is_error=True)
+            return call_id, f"Error: {why}"
 
         if plan.entry is not None:
+            if self._devices() is None:
+                return failed(f"only the owner of this chat can use their {item['func_name']}")
             try:
-                output = agenda.read(plan, seen, fit)
+                output = agenda.read(plan, seen, call_id)
             except ValueError as e:  # changed or dropped since the call was prepared
-                output = f"Error: {e}"
-                self._report_tool_result(call_id, item["func_name"], output, is_error=True)
-                return call_id, output
+                return failed(str(e))
         else:
+            if time.monotonic() > plan.until:
+                drop_grants(self._ws_id, [item])
+                return failed(
+                    "the approval came too long after you read this event, and its text may"
+                    " have changed. Nothing was done. List the events again and ask once more"
+                )
             # A calendar app refuses only before it changes anything.
             data = self._ask_device(item, plan.action, acting=plan.changes, refusal_is_no=True)
             if isinstance(data, str):
                 return call_id, data
-            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)
+            output = agenda.answer(plan, data, item["device_id"], item["device"], seen, call_id)
+        output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)
         return call_id, output
 

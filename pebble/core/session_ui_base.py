@@ -36,7 +36,7 @@ import time
 import uuid
 from typing import Any
 
-from pebble.core import approval_mode
+from pebble.core import approval_mode, auto_floor
 from pebble.core.log import get_logger
 
 log = get_logger(__name__)
@@ -1747,7 +1747,7 @@ class SessionUIBase:
         if pending and not blanket_active and not full_access_active:
             choice = self._chosen_mode()
             if choice == approval_mode.AUTO:
-                if auto_possible:
+                if auto_possible and not any(map(auto_floor.needs_person, pending)):
                     pending = self._apply_smart_approvals(pending, auto_mode=True)
             elif choice != approval_mode.ASK and self.smart_approvals_enabled and not must_ask:
                 pending = self._apply_smart_approvals(pending)
@@ -2039,6 +2039,9 @@ class SessionUIBase:
                 reason = AutoApproveReason.FULL_ACCESS
             elif for_auto and self.auto_mode():
                 if verdicts is None:
+                    if any(map(auto_floor.needs_person, for_auto)):
+                        for_auto = []
+                        continue
                     try:
                         verdicts = for_auto[0]["_judge_again"]()
                     except Exception:

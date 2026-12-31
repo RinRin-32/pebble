@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, format_approval_request
-from pebble.core import approval_mode, browser
+from pebble.core import approval_mode, auto_floor, browser
 from pebble.core import session as session_mod
 from pebble.core.session_ui_base import SessionUIBase
 from tests._session_helpers import make_session
@@ -351,7 +351,7 @@ ODD = [
 def test_an_address_with_data_in_it_is_asked_in_auto(url: str) -> None:
     for name, args in (("browser", {"action": "open"}), ("web_fetch", {"question": "What?"})):
         item = {"func_name": name, "func_args": {**args, "url": url}}
-        assert approval_mode.may_run_in_auto(item) is (url in PLAIN), name
+        assert auto_floor.needs_person(item) is (url in ODD), name
 
 
 def test_the_model_is_told_when_it_lands_on_another_site(

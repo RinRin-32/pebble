@@ -41,26 +41,46 @@ _KEYS = re.compile(
     re.IGNORECASE,
 )
 
-_PUSH = re.compile(r"\bgit\b[^\n;|&]*?(?<!stash)\s(?:push|send-pack|send-email)\b")
+# A program and what may follow it on its line.  Two steps instead of one
+# ``program.*argument``, which takes seconds on a long line of repeated words.
+_CURL_SENDS = re.compile(
+    r"\s(?:-[a-zA-Z]*[FdTK]|--(?:data|form|upload-file|json|config|url-query)\b)"
+    r"|\s(?:-[a-zA-Z]*X\s*|--request[\s=]+)(?!GET\b|HEAD\b)\w|[$`]"
+)
+_SENDS_WITH = [
+    (re.compile(r"\bcurl\b"), _CURL_SENDS),
+    (re.compile(r"\bwget\b"), re.compile(r"\s--(?:post|body|method|config)|[$`]")),
+    (re.compile(r"\b(?:https?|xh)\s"), re.compile(r"\b(?:POST|PUT|PATCH|DELETE)\b")),
+    (re.compile(r"\brsync\b"), re.compile(r"\w:|rsync://")),
+    (re.compile(r"\burlopen\("), re.compile(r"data")),
+]
+_GIT = re.compile(r"\bgit\b")
+_GIT_ASKS = re.compile(
+    r"(?<!stash)\s(?:push|send-pack|send-email)\b"
+    # Settings that make git run a command, or send elsewhere.
+    r"|\balias\.|\bcredential\.|\bpager\.|\binclude(?:if)?\.|\bsequence\.editor|\bdiff\.external"
+    r"|\bcore\.(?:hookspath|sshcommand|editor|pager|fsmonitor|askpass|gitproxy)"
+    r"|\.(?:textconv|command|cmd|driver|process|clean|smudge|program|helper|(?:push)?insteadof)\b",
+    re.IGNORECASE,
+)
+_GIT_FILES = re.compile(
+    r"\.git/(?:hooks|config)\b|\.gitconfig\b"
+    r"|\bGIT_(?:SSH|CONFIG|EDITOR|PAGER|EXTERNAL|ASKPASS|SEQUENCE|PROXY)\w*="
+)
 
 _SEND = re.compile(
-    # curl and wget: a body, a file, another method, or anything computed.
-    r"\bcurl\b[^\n]*\s(?:-[a-zA-Z]*[FdTK]|--(?:data|form|upload-file|json|config|url-query)\b)"
-    r"|\bcurl\b[^\n]*\s(?:-[a-zA-Z]*X\s*|--request[\s=]+)['\"]?(?!GET\b|HEAD\b)\w"
-    r"|\bwget\b[^\n]*\s--(?:post|body|method|config)|\b(?:curl|wget)\b[^\n]*[$`]"
-    r"|\b(?:https?|xh)\s+(?:-\S+\s+)*(?:POST|PUT|PATCH|DELETE)\b"
     # Programs that talk to another computer.
-    r"|(?:^|[\s;|&(`/])(?:scp|sftp|ftp|lftp|ssh|nc|ncat|netcat|socat|telnet|rclone|gsutil|s3cmd"
+    r"(?:^|[\s;|&(`/])(?:scp|sftp|ftp|lftp|ssh|nc|ncat|netcat|socat|telnet|rclone|gsutil|s3cmd"
     r"|sendmail|mailx|mutt|swaks|ngrok|cloudflared|croc|wormhole)\s+\S"
-    r"|\brsync\b[^\n]*(?:\w:|rsync://)|/dev/(?:tcp|udp)/|\bopenssl\s+s_client"
+    r"|/dev/(?:tcp|udp)/|\bopenssl\s+s_client"
     r"|\baws\s+s3|\b(?:docker|podman|gem|helm)\s+push\b|\btwine\s+upload"
     r"|\b(?:npm|yarn|pnpm|cargo|poetry|uv|flit|hatch)\s+publish\b"
     r"|\bgh\s+(?:pr|issue|release|repo|gist|api|secret|variable|workflow|run|ssh-key)\b"
     r"(?!\s+(?:view|list|status|diff|checks|clone)\b)"
     # The same from a script.
-    r"|\b(?:requests|httpx|session|client)\.(?:post|put|patch)\(|\burlopen\([^)\n]*data"
+    r"|\b(?:requests|httpx|session|client)\.(?:post|put|patch)\("
     r"|\bsmtplib\b|\bsocket\.(?:socket|create_connection)|\bparamiko\b"
-    r"|method['\"]?\s*[:=]\s*['\"](?:POST|PUT|PATCH|DELETE)",
+    r"|\bmethod['\"]?\s*[:=]\s*['\"]?(?:POST|PUT|PATCH|DELETE)",
     re.MULTILINE,
 )
 
@@ -82,10 +102,34 @@ _OPENS = frozenset({"browser", "web_fetch"})
 _ALWAYS = frozenset({"publish_work"})
 
 
+#: Longer texts are not searched, they ask.
+_MAX_CHARS = 10_000
+
+
+def _follows(program: re.Pattern[str], what: re.Pattern[str], line: str) -> bool:
+    first = program.search(line)
+    return first is not None and what.search(line, first.end()) is not None
+
+
 def _touches(text: str, *, command: bool) -> bool:
+    if len(text) > _MAX_CHARS or _PEBBLE_CODE in text:
+        return True
     text = text.replace("\\\n", " ")
-    found = _KEYS.search(text) or _PUSH.search(text) or _PEBBLE.search(text)
-    return bool(found or _PEBBLE_CODE in text or (command and _SEND.search(text)))
+    # A shell drops quotes and backslashes: g"i"t is git.
+    return any(_found(t, command) for t in {text, re.sub(r"['\"\\]", "", text)})
+
+
+def _found(text: str, command: bool) -> bool:
+    if any(p.search(text) for p in (_KEYS, _PEBBLE, _GIT_FILES)):
+        return True
+    if any(_follows(_GIT, _GIT_ASKS, part) for part in re.split(r"[\n;|&]", text)):
+        return True
+    if not command:
+        return False
+    lines = text.split("\n")
+    return bool(_SEND.search(text)) or any(
+        _follows(program, what, line) for line in lines for program, what in _SENDS_WITH
+    )
 
 
 def _strings(value: Any) -> list[str]:
@@ -97,7 +141,10 @@ def _strings(value: Any) -> list[str]:
 
 
 def needs_person(item: dict[str, Any]) -> bool:
-    """Whether this call is one of those a person always decides."""
+    """Whether this call is one of those a person always decides.
+
+    Only asked in a chat on Auto.
+    """
     name = item.get("func_name")
     if name in _ALWAYS:
         return True
@@ -106,7 +153,10 @@ def needs_person(item: dict[str, Any]) -> bool:
         return True
     if name in _ONLY_PATH and isinstance(args, dict):
         args = args.get("path")
-    return any(_touches(s, command=name in _RUNS_COMMANDS) for s in _strings(args))
+    texts = _strings(args)
+    if sum(map(len, texts)) > _MAX_CHARS:
+        return True
+    return any(_touches(s, command=name in _RUNS_COMMANDS) for s in texts)
 
 
 # ---------------------------------------------------------------------------
@@ -245,8 +295,9 @@ class _Scripts:
         for word in words:
             if _LOADS_CODE.match(word):
                 raise _CannotTellError
-            for inner in re.findall(r"\$\((.*)\)", word, re.DOTALL):  # inside quotes
-                self.scan(inner)
+            start, end = word.find("$("), word.rfind(")")
+            if 0 <= start < end:  # inside quotes
+                self.scan(word[start + 2 : end])
         while words and (words[0] in _KEYWORDS or re.match(r"\w+=", words[0])):
             words = words[1:]
         if not words:
@@ -257,7 +308,8 @@ class _Scripts:
             target = words[1] if only_cd and len(words) == 2 else ""
             self.cwd = str(self._path(target)) if target and target != "-" else None
             return
-        wraps = name in _WRAPPERS or (name == "find" and {"-exec", "-execdir", "-ok"} & {*words})
+        base = name.rsplit("/", 1)[-1]
+        wraps = base in _WRAPPERS or (base == "find" and {"-exec", "-execdir", "-ok"} & {*words})
         if wraps:
             for i in range(1, len(words)):
                 self._command(words[i:], sure=False)

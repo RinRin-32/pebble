@@ -68,9 +68,9 @@ def may_run_in_auto(item: dict[str, Any]) -> bool:
     to be harmless sets ``routine=True`` next to them when it prepares the
     call.  It must decide that by itself, never from what the model or a page
     says.  The judge still has to agree, and :mod:`pebble.core.auto_floor`
-    comes first.
+    (asked only in Auto) comes before both.
     """
-    if item.get("func_name") in _ALWAYS_ASKED or auto_floor.needs_person(item):
+    if item.get("func_name") in _ALWAYS_ASKED:
         return False
     return item.get("routine") is True or not (item.get("human_only") or item.get("every_time"))
 
