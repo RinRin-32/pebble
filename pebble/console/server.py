@@ -1966,7 +1966,7 @@ async def mcp_oauth_clear_all_pending(request: Request) -> Response:
 
 
 async def list_available_models(request: Request) -> JSONResponse:
-    """GET /v1/api/models — enabled model aliases for workstream creation."""
+    """GET /v1/api/models — enabled chat models for workstream creation."""
     from pebble.core.web_helpers import require_storage_or_503
 
     storage, err = require_storage_or_503(request)
@@ -1976,6 +1976,9 @@ async def list_available_models(request: Request) -> JSONResponse:
     rows = storage.list_model_definitions(enabled_only=True)
     # Only expose alias/model/provider (+ the derived effort ladder) —
     # rows also contain api_key, base_url, etc.
+    from types import SimpleNamespace
+
+    from pebble.core.audio import can_chat
     from pebble.core.providers.effort_ladder import effort_ladder_for_model
 
     models = []
@@ -1989,13 +1992,13 @@ async def list_available_models(request: Request) -> JSONResponse:
             "provider": r["provider"],
             "effort_ladder": [],
         }
+        caps: dict[str, Any] = {}
         try:
             # ``capabilities`` is a JSON string (sa.Text column) with
             # ``server_compat`` namespaced inside — parse it the same way
             # the model_registry loader does.  Read (don't pop) the
             # namespace: the ladder's field filter drops non-capability
             # keys, so the parsed dict can stay unmutated.
-            caps: dict[str, Any] = {}
             raw_caps = r.get("capabilities")
             if raw_caps:
                 parsed = json.loads(raw_caps)
@@ -2012,7 +2015,8 @@ async def list_available_models(request: Request) -> JSONResponse:
             # Unknown provider string / malformed capabilities row must
             # not take down the picker — the ladder is an annotation.
             log.debug("models.effort_ladder_failed alias=%s", r.get("alias"), exc_info=True)
-        models.append(entry)
+        if can_chat(SimpleNamespace(provider=r["provider"], model=r["model"], capabilities=caps)):
+            models.append(entry)
 
     # Include effective defaults for clients (web UI, channel gateway).
     default_alias = ""

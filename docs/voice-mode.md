@@ -48,7 +48,9 @@ One WebSocket, `/v1/api/workstreams/{ws_id}/voice` on the node, relayed by the c
 
 The browser sends the recording through the ordinary `/send` route, as an attachment with no text: any label beside it makes some models answer in the label's language too. The recordings stay in the history, and the latest 8 are sent again with each turn, so the model server must allow that many (vLLM: `--limit-mm-per-prompt '{"audio":8}'`). Camera pictures become one MP4 attachment (made by `ffmpeg`), offered when the model has the `supports_video_input` capability. Only the latest clip is sent again; earlier ones become a short note. A model that cannot hear sees only a note in their place, unless a speech-to-text role is set.
 
-The session's system prompt gains a voice section while voice mode is open. It asks for short spoken replies that begin with a language tag, `[[lang:ja]]`, repeated where the language changes. The tag picks the voice and is hidden from the chat. Because the system prompt changes, the first reply after opening or closing voice mode re-reads the conversation.
+The session's system prompt gains a voice section while voice mode is open, which asks for short spoken replies. Because the system prompt changes, the first reply after opening or closing voice mode re-reads the conversation.
+
+The language of each sentence, which picks the voice, is worked out from its words. A sentence that gives no clue keeps the language before it. The model is not asked to mark languages: having to begin with a tag made MiniCPM-o say it would search and then stop. A reply that has `[[lang:ja]]` tags anyway is still read by them, and they are hidden.
 
 A server that accepts a `language` field in speech requests gets it when its model has the `speech_language` capability (implied for the bundled engines).
 

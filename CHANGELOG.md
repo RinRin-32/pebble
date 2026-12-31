@@ -251,6 +251,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Voice mode uses its tools again.** The model was asked to begin every reply
+  with a language tag, so it said it would search and stopped there. The language
+  now comes from the words themselves.
+- Speech, transcription and reranking models are no longer offered as chat models.
 - **Resizing the window.** A conversation keeps its place, at the bottom or at
   the message being read. The side panel comes back when the window is wide
   enough again, a wide table scrolls by itself, names no longer vanish

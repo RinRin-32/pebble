@@ -175,6 +175,25 @@ def model_supports_role(cfg: Any, role: str) -> bool:
     return _infer_audio_capability(getattr(cfg, "model", ""), role)
 
 
+def can_chat(cfg: Any) -> bool:
+    """Whether a model can hold a conversation, so belongs in a model picker.
+
+    Speech, transcription and reranking models cannot, unless they also have a
+    capability that only means something in chat (omni models).
+    """
+    caps = getattr(cfg, "capabilities", None) or {}
+    if any(caps.get(f"supports_{x}") for x in ("tools", "vision", "audio_input", "video_input")):
+        return True
+    media = caps.get("supports_rerank") or any(
+        model_supports_role(cfg, r) for r in _ROLE_CAPABILITY
+    )
+    return not media
+
+
+def chat_aliases(registry: Any) -> list[str]:
+    return [a for a in registry.list_aliases() if can_chat(registry.get_config(a))]
+
+
 def hears_audio(cfg: Any) -> bool:
     """Whether a model can be spoken to: it takes audio in chat, untranscribed."""
     caps = getattr(cfg, "capabilities", None) or {}

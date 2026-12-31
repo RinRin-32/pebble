@@ -48,6 +48,7 @@ from pebble.core.attachments import (
     safe_attachment_label,
     unreadable_placeholder,
 )
+from pebble.core.audio import chat_aliases
 from pebble.core.background_shells import (
     _FILTER_MAX_LINE_CHARS,
     BackgroundShell,
@@ -2845,7 +2846,7 @@ class ChatSession:
         # invites the bypass.
         aliases: list[str] = []
         if self._registry is not None:
-            aliases = sorted(a for a in self._registry.list_aliases() if a != "default")
+            aliases = sorted(a for a in chat_aliases(self._registry) if a != "default")
         aliases_str = ", ".join(f"`{a}`" for a in aliases)
         persona_line = self._persona_catalog_line()
         persona_base: dict[str, str] = {}
@@ -11213,7 +11214,7 @@ class ChatSession:
             if self._registry is None:
                 available_str = "(no registry configured)"
             else:
-                available = sorted(a for a in self._registry.list_aliases() if a != "default")
+                available = sorted(a for a in chat_aliases(self._registry) if a != "default")
                 available_str = (
                     ", ".join(available)
                     if available
@@ -19183,7 +19184,7 @@ class ChatSession:
                 if self._model_alias:
                     info += f" ({self._model_alias})"
                 if self._registry and self._registry.count > 1:
-                    avail = ", ".join(self._registry.list_aliases())
+                    avail = ", ".join(chat_aliases(self._registry))
                     info += f"\nAvailable: {avail}"
                     if self._registry.fallback:
                         info += f"\nFallback: {', '.join(self._registry.fallback)}"
@@ -19230,7 +19231,7 @@ class ChatSession:
             else:
                 available = ""
                 if self._registry:
-                    available = f" Available: {', '.join(self._registry.list_aliases())}"
+                    available = f" Available: {', '.join(chat_aliases(self._registry))}"
                 self.ui.on_info(f"Unknown model alias: {arg}.{available}")
 
         elif cmd == "/raw":
