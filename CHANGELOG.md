@@ -119,6 +119,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Skills in the settings**, under "Skills and MCP servers": the list, a page for each skill
+  with its text, how it runs, its files and its safety check, and finding one in the public
+  list or on GitHub. Of an installed skill only how it runs is sent when you save. The old
+  page is gone; the map of skills still opens it.
 - **MCP servers in the settings**, under "Skills and MCP servers": the list, a page for each
   server with its state on every node, adding one by hand, from the public list or from the
   settings of another program. Stored keys are loaded only by "Show the values". The old page

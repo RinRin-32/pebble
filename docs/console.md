@@ -397,9 +397,9 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 
 Reached through your icon → Settings → Administration, which lists what you
 have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back. Provides user, API token, channel link, MCP server,
-and skill management with tabs that include Users, API Tokens, Channels,
-Schedules, Watches, Personas, Roles, Policies, Prompts, Judge, Skills,
+older screen, with "‹ Settings" to go back. Provides user, API token, and channel link
+management with tabs that include Users, API Tokens, Channels,
+Schedules, Watches, Personas, Roles, Policies, Prompts, Judge,
 Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 [Governance](governance.md) for the Roles, Policies, Skills, Usage, and
 Audit tabs, and [Settings](settings.md) for the database-backed
@@ -431,7 +431,19 @@ live; edits apply without restart.
 - The default model, and which model is used for what (coordinators, sub-agents,
   safety check, voice, files, sorting), need the right `admin.settings` as well
 
-**MCP servers** are in the settings under "Skills and tools" (right `admin.mcp`):
+**Skills** are in the settings under "Skills and MCP servers" (right `admin.skills`):
+
+- The list says what is special about each: a risk the check found, that it is in
+  every new chat, installed or switched off. From nine skills on it has a search
+- A skill's own page has its text, when it is used, how it runs, its files and
+  the result of the safety check. Files are added once the skill is saved
+- A whole `SKILL.md` can be pasted into the text of a new skill; its head fills in
+  what is still empty
+- Of an installed skill only how it runs can be changed. "Change it" makes it your own
+- "Find one" searches the public list, or takes an address on GitHub. Nobody of
+  pebble has checked those skills
+
+**MCP servers** are in the settings under "Skills and MCP servers" (right `admin.mcp`):
 
 - The list says for each server whether it is connected and what it gives. Servers
   from a config file are listed, but can only be changed in that file

@@ -526,7 +526,7 @@ Review scan report in admin panel before enabling in production.
 ```
 
 This ensures operators see a warning even if they missed the scan badge in
-the admin skills tab.
+the list of skills.
 
 ---
 

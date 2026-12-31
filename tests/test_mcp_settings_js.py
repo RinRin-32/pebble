@@ -80,9 +80,16 @@ def test_the_tabs_of_the_entry_are_those_one_may_open() -> None:
     assert "|MCP servers|" not in _run("mcp")["text"]  # one alone needs no tabs
 
 
-def test_the_entry_itself_opens_its_first_tab() -> None:
+def test_the_entry_itself_opens_the_first_tab_one_may_open() -> None:
     assert "Add a server" in _run("tools")["text"]
-    assert "Add a server" not in _run("tools", rights="admin.mcp,admin.skills")["text"]
+    steps = """
+        window.loadSkills = (box) => box.append(new El("p"));
+        root.replaceChildren();
+        TS_SETTINGS.find("tools").render(root);
+        out.now = root.all().filter((e) => e.attrs["aria-current"]).map((e) => e.own);
+    """
+    run = _run("mcp", steps, rights="admin.mcp,admin.skills")
+    assert run["now"] == ["Skills"] and "Add a server" not in run["text"]
 
 
 @pytest.mark.parametrize("page", ["mcp", "mcp-new", "mcp-files1", "mcp-find", "mcp-import"])

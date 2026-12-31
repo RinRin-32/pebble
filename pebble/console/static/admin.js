@@ -267,7 +267,6 @@ function switchAdminTab(tab) {
   if (tab === "projects") loadAdminProjects();
   if (tab === "personas") loadAdminPersonas();
   if (tab === "policies") loadGovPolicies();
-  if (tab === "skills") loadGovSkills();
   if (tab === "usage") loadGovUsage();
   if (tab === "audit") {
     _populateAuditUserFilter();
@@ -3721,8 +3720,8 @@ function _showModalError(el, msg) {
    lives in the tooltip.  Never label a position after a sibling that
    shares its token — that rendered "Max (= minimal)", implying a
    downgrade the wire doesn't contain.  Defined here and shared as a
-   page global with governance.js (skill launch config) and
-   model_settings.js, which load after this file. */
+   page global with model_settings.js and skill_settings.js, which load
+   after this file. */
 function _annotateEffortSelect(sel, ladder) {
   if (!sel) return;
   const byVal = {};

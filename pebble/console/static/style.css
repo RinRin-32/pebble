@@ -833,16 +833,6 @@
   font-size: 11px;
   color: var(--fg-dim);
 }
-.admin-col-subtitle {
-  display: block;
-  font-size: 11px;
-  color: var(--fg-dim);
-  font-weight: 400;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Users grid: USERNAME | NAME | CREATED | ACTIONS */
 #admin-users .admin-colheaders,
@@ -907,10 +897,6 @@
   color: var(--magenta);
   border-color: var(--magenta-glow);
 }
-.scope-mcp {
-  color: var(--magenta);
-  border-color: rgba(192, 132, 252, 0.25);
-}
 .scope-deny {
   color: var(--red);
   border-color: rgba(255, 80, 80, 0.25);
@@ -918,67 +904,6 @@
 .scope-scan-safe {
   color: var(--green);
   border-color: var(--green-glow);
-}
-.scope-scan-low {
-  color: var(--fg-dim);
-  border-color: var(--border);
-}
-.scope-scan-medium {
-  color: var(--yellow);
-  border-color: var(--yellow-glow);
-}
-.scope-scan-high {
-  color: var(--red);
-  border-color: var(--red-glow);
-}
-.scope-scan-critical {
-  color: var(--red);
-  border-color: var(--red-glow);
-  background: rgba(248, 113, 113, 0.08);
-}
-
-.admin-field {
-  margin-top: 16px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-.admin-field-heading {
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--fg-dim);
-  margin-bottom: 8px;
-  display: block;
-}
-
-.scan-composite {
-  font-size: 11px;
-  color: var(--fg-dim);
-  margin-left: 6px;
-}
-.scan-version {
-  font-size: 10px;
-  color: var(--fg-dim);
-  margin-left: 6px;
-}
-.scan-axis {
-  font-size: 11px;
-  padding: 2px 0;
-  color: var(--fg-dim);
-}
-.scan-axis-name {
-  text-transform: capitalize;
-  display: inline-block;
-  min-width: 100px;
-}
-.scan-axis-score {
-  font-family: var(--font-mono);
-}
-.scan-axis-flags {
-  color: var(--yellow);
-  font-size: 10px;
 }
 
 /* Action buttons */
@@ -1622,117 +1547,6 @@ label.toggle-switch.toggle--flush {
   }
 }
 
-/* ==========================================================================
-   Skill shelf — two-column spec body
-   Left: Identity / Manifest / Deployment  |  Right: Skill Content
-   ========================================================================== */
-.skill-spec-body {
-  display: grid;
-  grid-template-columns: 1fr 1.55fr;
-  gap: 0;
-  margin-bottom: 12px;
-}
-
-.skill-spec-col-meta {
-  border-right: 1px solid var(--border);
-  padding-right: 22px;
-}
-
-.skill-spec-col-content {
-  padding-left: 22px;
-  display: flex;
-  flex-direction: column;
-  /* The body is the scroll container; pinning the content column keeps the
-     SKILL.md pane visible while the (taller) meta column scrolls — the whole
-     point of the two-column split. */
-  position: sticky;
-  top: 0;
-  align-self: start;
-  max-height: 100%;
-}
-
-.skill-spec-section {
-  margin-bottom: 14px;
-}
-.skill-spec-section:last-child {
-  margin-bottom: 0;
-}
-
-/* h3 used for screen-reader heading structure; reset UA defaults.  We only
-   reset margin-block (the `margin` shorthand on .skill-spec-heading sets
-   physical margins but UA h3 uses logical margin-block-start/end); font-size
-   is left alone — .skill-spec-heading's font-size: 10px already beats the UA
-   h3 default on specificity, and an `inherit` here at (0,1,1) would silently
-   outrank the bare class at (0,1,0). */
-h3.skill-spec-heading {
-  margin-block: 0;
-}
-.skill-spec-heading {
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--accent);
-  padding-bottom: 5px;
-  margin: 14px 0 6px;
-  border-bottom: 1px solid var(--accent-dim);
-}
-.skill-spec-section:first-child .skill-spec-heading {
-  margin-top: 0;
-}
-.skill-spec-heading .label-hint {
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 400;
-  font-size: 10px;
-  opacity: 1;
-}
-
-/* Tip line above the Skill Content textarea announcing the paste-to-fill
-   affordance.  Sized to match the dim hint on the heading rather than the
-   default body text, so it doesn't out-shout the rest of the modal. */
-.skill-paste-hint {
-  font-size: 11px;
-  color: var(--fg-dim);
-  margin: -2px 0 6px;
-  line-height: 1.5;
-}
-.skill-paste-hint code {
-  font-size: 10.5px;
-  padding: 0 4px;
-  background: var(--code-bg);
-  border-radius: 2px;
-  color: var(--fg);
-}
-
-.skill-spec-section-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-}
-
-/* Scoped under `.sh-body` so the rule beats hatch.css's `.sh-body textarea`
-   (0,1,1, later in source) — without that bump, the shelf's `font: inherit`
-   + min-height: 64px would flatten the mono face and the 220px floor. */
-.sh-body textarea.skill-content-area {
-  flex: 1;
-  min-height: 220px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.65;
-}
-
-.skill-config-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 8px 14px;
-  margin: 4px 0 2px;
-}
-.skill-config-grid > div {
-  min-width: 0;
-}
-
 /* Light theme: the off-state track's --bg fill is the same near-white as
    the panel (~1.2:1) — give it real ink so on/off reads without hunting the
    thumb. Dark keeps the recessed --bg + inset ring (visible there). */
@@ -1789,27 +1603,6 @@ h3.skill-spec-heading {
 .sh-btn.sh-btn--quiet-danger:hover {
   background: color-mix(in srgb, var(--err) 10%, transparent);
   color: var(--err);
-}
-
-/* Narrow pane (mobile OR a tight split): single column, matching the
-   shelf's own bottom-sheet container breakpoint in hatch.css. */
-@container pane (max-width: 700px) {
-  .skill-spec-body {
-    grid-template-columns: 1fr;
-  }
-  .skill-spec-col-meta {
-    border-right: none;
-    padding-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 16px;
-    margin-bottom: 16px;
-  }
-  .skill-spec-col-content {
-    padding-left: 0;
-  }
-  .skill-config-grid {
-    grid-template-columns: 1fr 1fr;
-  }
 }
 
 /* The narrow layouts follow the panel, not the window: the side menu and a
@@ -1920,14 +1713,6 @@ h3.skill-spec-heading {
   color: var(--yellow);
   background: var(--yellow-glow);
   border: 1px solid var(--yellow-glow);
-}
-
-/* ==========================================================================
-   Governance: Prompt Templates grid
-   ========================================================================== */
-#admin-skills .admin-colheaders,
-#admin-skills .admin-row {
-  grid-template-columns: 80px 1.5fr 80px 120px;
 }
 /* ==========================================================================
    Governance: Audit grid
@@ -2300,14 +2085,6 @@ h3.skill-spec-heading {
   #admin-prompt-policies .admin-colheaders,
   #admin-prompt-policies .admin-row {
     grid-template-columns: 1fr 70px 100px;
-  }
-  #admin-skills .admin-colheaders,
-  #admin-skills .admin-row {
-    grid-template-columns: 1fr 100px;
-  }
-  .admin-col-tmcat,
-  .admin-col-tmrisk {
-    display: none;
   }
   #admin-audit .admin-colheaders,
   #admin-audit .admin-row {
@@ -2750,62 +2527,12 @@ h3.skill-spec-heading {
     opacity: 1;
   }
 }
-.mcp-transport-http {
-  color: var(--magenta);
-  border-color: rgba(192, 132, 252, 0.25);
-}
 
 .admin-col-mtools,
 .admin-col-mres,
 .admin-col-mprompts {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-.admin-action-btn-ghost {
-  background: transparent;
-  color: var(--fg-dim);
-  border: 1px solid var(--border-strong);
-}
-.admin-action-btn-ghost:hover {
-  color: var(--fg);
-  background: var(--bg-highlight);
-}
-
-/* -- MCP sub-view toggle -------------------------------------------------- */
-.mcp-view-toggle {
-  display: flex;
-  gap: 2px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-.mcp-view-btn {
-  background: var(--bg);
-  color: var(--fg-dim);
-  border: none;
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 5px 12px;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.mcp-view-btn:hover {
-  background: var(--bg-highlight);
-  color: var(--fg);
-}
-.mcp-view-btn.active {
-  background: rgba(192, 132, 252, 0.15);
-  color: var(--magenta);
-}
-.mcp-view-btn:focus-visible {
-  outline: 2px solid var(--magenta);
-  outline-offset: -2px;
 }
 
 /* -- MCP source badges ---------------------------------------------------- */
@@ -2824,207 +2551,6 @@ h3.skill-spec-heading {
 .scope-registry {
   color: var(--green);
   border-color: rgba(52, 211, 153, 0.2);
-}
-
-/* -- MCP Registry notice -------------------------------------------------- */
-.mcp-registry-notice {
-  padding: 10px 14px;
-  margin-bottom: 12px;
-  background: rgba(251, 191, 36, 0.06);
-  border: 1px solid rgba(251, 191, 36, 0.15);
-  border-left: 3px solid var(--yellow);
-  border-radius: var(--radius-sm);
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--fg-dim);
-}
-.mcp-registry-notice-icon {
-  color: var(--yellow);
-  font-size: 13px;
-  margin-right: 6px;
-}
-.mcp-registry-notice a {
-  color: var(--yellow);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-.mcp-registry-notice a:hover {
-  color: var(--fg-bright);
-}
-
-/* -- MCP Registry search -------------------------------------------------- */
-.mcp-registry-search {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 16px;
-}
-.mcp-registry-search input[type="search"] {
-  flex: 1;
-  padding: 9px 14px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--fg);
-  font: inherit;
-  font-size: 13px;
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
-}
-.mcp-registry-search input[type="search"]:focus {
-  border-color: var(--magenta);
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(192, 132, 252, 0.15);
-}
-.mcp-registry-search input[type="search"]::placeholder {
-  color: var(--fg-dim);
-  opacity: 0.8;
-}
-.mcp-registry-search select {
-  padding: 9px 30px 9px 10px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  color: var(--fg);
-  font: inherit;
-  font-size: 12px;
-  min-width: 110px;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%238a93ad' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 10px center;
-}
-.mcp-registry-search select:focus {
-  border-color: var(--magenta);
-  outline: none;
-  box-shadow: 0 0 0 3px rgba(192, 132, 252, 0.15);
-}
-
-/* -- MCP Registry result cards -------------------------------------------- */
-.mcp-reg-card {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 12px;
-  align-items: start;
-  padding: 14px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--border);
-  border-radius: var(--radius-sm);
-  margin-bottom: 6px;
-  transition: border-color 0.15s;
-}
-.mcp-reg-card:hover {
-  border-color: var(--border-strong);
-  border-left-color: var(--magenta);
-}
-.mcp-reg-card-info {
-  min-width: 0;
-}
-.mcp-reg-card-name {
-  font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--fg-bright);
-  margin-bottom: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mcp-reg-card-desc {
-  font-size: 11px;
-  color: var(--fg-dim);
-  line-height: 1.4;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin-bottom: 4px;
-}
-.mcp-reg-card-meta {
-  display: flex;
-  gap: 6px;
-  margin-top: 4px;
-  flex-wrap: wrap;
-}
-.mcp-reg-card-meta .scope-badge {
-  font-size: 9px;
-}
-.mcp-reg-card-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.mcp-reg-card-version {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--fg-dim);
-}
-
-.mcp-install-btn {
-  background: var(--magenta);
-  color: var(--bg);
-  border: none;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-ui);
-  font-size: 10px;
-  font-weight: 600;
-  padding: 5px 14px;
-  cursor: pointer;
-  letter-spacing: 0.02em;
-  transition: filter 0.15s;
-  white-space: nowrap;
-}
-.mcp-install-btn:hover {
-  filter: brightness(1.15);
-}
-.mcp-install-btn:focus-visible {
-  outline: 2px solid var(--fg-bright);
-  outline-offset: 2px;
-}
-.mcp-install-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.mcp-installed-badge {
-  display: inline-block;
-  font-family: var(--font-ui);
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 3px 8px;
-  border-radius: 2px;
-  background: rgba(52, 211, 153, 0.1);
-  color: var(--green);
-  border: 1px solid rgba(52, 211, 153, 0.2);
-}
-
-@media (max-width: 700px) {
-  .mcp-reg-card {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
-  .mcp-reg-card-actions {
-    flex-direction: row;
-    align-items: center;
-  }
-  .mcp-registry-search {
-    flex-direction: column;
-  }
-  #admin-skills .admin-toolbar {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  #skill-installed-toolbar {
-    display: flex;
-    gap: 6px;
-    width: 100%;
-  }
 }
 
 /* ==========================================================================
@@ -3179,14 +2705,6 @@ h3.skill-spec-heading {
   }
   .proj-detail-panel,
   .admin-expand-indicator {
-    transition: none;
-  }
-  .mcp-view-btn,
-  .mcp-reg-card,
-  .mcp-install-btn {
-    transition: none;
-  }
-  .mcp-registry-search input[type="search"] {
     transition: none;
   }
 }

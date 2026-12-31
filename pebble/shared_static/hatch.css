@@ -114,9 +114,6 @@
 .hatch--shelf.hatch--lg {
   width: min(680px, 100%);
 }
-.hatch--shelf.hatch--xl {
-  width: min(920px, 100%);
-}
 [data-theme="light"] .hatch--shelf {
   box-shadow: -24px 0 48px -12px rgba(15, 23, 42, 0.25);
 }
@@ -137,8 +134,7 @@
 /* Narrow pane (mobile OR a tight split): the shelf becomes a bottom sheet. */
 @container pane (max-width: 700px) {
   .hatch--shelf,
-  .hatch--shelf.hatch--lg,
-  .hatch--shelf.hatch--xl {
+  .hatch--shelf.hatch--lg {
     inset: auto 0 0 0;
     width: 100%;
     height: 96%;
@@ -865,42 +861,6 @@
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   padding: 2px 7px;
-}
-
-/* raw escape hatch — collapsed details */
-details.rawhatch {
-  margin-top: 18px;
-  border: 1px dashed var(--border-strong);
-  border-radius: var(--r-sm);
-}
-details.rawhatch summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--ink-3);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-weight: 600;
-  user-select: none;
-}
-details.rawhatch summary:hover {
-  color: var(--ink-2);
-}
-details.rawhatch summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-details.rawhatch[open] summary {
-  border-bottom: 1px dashed var(--border-strong);
-}
-details.rawhatch .rawhatch-body {
-  padding: 12px;
-}
-.sh-body details.rawhatch textarea,
-.sh-body details.rawhatch input:not([type="checkbox"]) {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
 }
 
 /* ---- reduced motion ------------------------------------------------------ */
