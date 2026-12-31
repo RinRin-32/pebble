@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 
 from pebble.console import browser_logins as tab
 from pebble.core import browser, secret_cipher
+from pebble.core.approval_mode import may_run_in_auto
 from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.workstream import WorkstreamKind
 from tests._session_helpers import make_session
@@ -386,12 +387,41 @@ def test_acting_with_a_login_asks_the_owner_every_time(
     assert ("saved login" in item["preview"]) is login
 
 
+@pytest.mark.parametrize(
+    ("saved", "asks"),
+    [
+        ({"on": True, "sites": [{"site": "a.example", "saved": 1}]}, True),
+        ({"on": True, "sites": []}, False),
+        ({"on": False, "sites": []}, False),
+        (None, True),  # no answer
+    ],
+)
+def test_opening_a_page_with_saved_logins_is_not_left_to_the_judge(
+    monkeypatch: pytest.MonkeyPatch, saved: dict[str, Any] | None, asks: bool
+) -> None:
+    def post(url: str, json: Any, **_: Any) -> Any:
+        assert url == "http://gw:8000/logins/status"  # before the first page too
+        return SimpleNamespace(status_code=200 if saved else 503, json=lambda: saved or {})
+
+    monkeypatch.setattr(browser.httpx, "post", post)
+    monkeypatch.setattr(browser, "get_browser_url", lambda: "http://gw:8000")
+    chat = make_session(user_id="alice")
+    monkeypatch.setattr(chat, "_browser_logins", lambda: ALICE)
+    step = {"action": "open", "url": "https://a.example/logout"}
+    item = chat._prepare_browser("c", step)
+    assert item["needs_approval"] and may_run_in_auto(item) is not asks
+    # A chat without them does not even ask the container.
+    monkeypatch.setattr(chat, "_browser_logins", lambda: None)
+    monkeypatch.setattr(browser.httpx, "post", None)
+    assert may_run_in_auto(chat._prepare_browser("c", step))
+
+
 def test_always_and_full_access_do_not_answer_for_a_login(monkeypatch: pytest.MonkeyPatch) -> None:
     ui = SessionUIBase(ws_id="w", user_id="alice")
     ui.auto_approve = True
     ui.auto_approve_tools = {"browser_act"}
     monkeypatch.setattr(ui, "_full_access_armed", lambda: True)
-    monkeypatch.setattr(ui, "_wait_for_decision", lambda cycle, must_ask: (asked.append(must_ask) or False, False))  # fmt: skip
+    monkeypatch.setattr(ui, "_wait_for_decision", lambda cycle, must_ask, for_auto: (asked.append(must_ask) or False, False))  # fmt: skip
     asked: list[bool] = []
     item = {
         "call_id": "c", "func_name": "browser", "approval_label": "browser_act",

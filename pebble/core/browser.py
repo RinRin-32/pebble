@@ -77,12 +77,26 @@ class BrowserClient:
         timeout: float = 90,
         logins: dict[str, str] | None = None,
     ) -> None:
+        self._base = base_url
         self._url = f"{base_url.rstrip('/')}/v1/{session}"
         self._timeout = timeout
         self._logins = {"logins": logins} if logins else {}
 
     def call(self, action: str, **body: Any) -> dict[str, Any]:
         return _post(f"{self._url}/{action}", {**body, **self._logins}, self._timeout)
+
+    def signed_in(self) -> bool:
+        """Whether this browser has saved logins, also before its first page.
+
+        When that cannot be told, it has.
+        """
+        if not self._logins:
+            return False
+        try:
+            saved = call_logins(self._base, self._logins["logins"], "status", "")
+        except BrowserUnavailableError:
+            return True
+        return bool(saved.get("on") and saved.get("sites"))
 
 
 def _clip(text: str, limit: int, hint: str) -> str:

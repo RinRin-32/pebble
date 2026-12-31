@@ -86,6 +86,7 @@ Whatever the judge says, you are asked about the usual spelling of these command
 - writing into `.git/hooks`, and git settings that run a command (`alias`,
   `core.sshCommand` and similar)
 - anything on pebble's own database, settings or files
+- opening a page in a browser that has your saved logins
 - a call with more than 10,000 characters
 
 Scripts a command starts directly (`bash x.sh`, `./x.sh`) are shown to the judge

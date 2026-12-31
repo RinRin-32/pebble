@@ -11400,6 +11400,8 @@ class ChatSession:
                 needs_approval=True,
                 approval_label="browser",
                 body={"url": url},
+                # Signed in, an address alone can do something ("/logout").
+                human_only=client.signed_in(),
                 judge_args={"action": action, "url": url},
             )
         elif action == "scroll":
