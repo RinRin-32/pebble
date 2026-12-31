@@ -5909,9 +5909,20 @@ async def admin_delete_user(request: Request) -> JSONResponse:
         return err
     # Look up username for the audit trail before deleting
     target_user = storage.get_user(user_id)
+    schedules = [
+        t["task_id"]
+        for t in storage.list_scheduled_tasks()
+        if t.get("created_by") == user_id and t.get("enabled")
+    ]
     if storage.delete_user(user_id):
+        from datetime import UTC, datetime
+
+        from pebble.console.scheduler import MAKER_GONE, record_failed_run
         from pebble.core.audit import record_audit
 
+        now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+        for task_id in schedules:
+            record_failed_run(storage, task_id, now, MAKER_GONE)
         audit_uid, ip = _audit_context(request)
         record_audit(
             storage,
@@ -5919,7 +5930,10 @@ async def admin_delete_user(request: Request) -> JSONResponse:
             "user.delete",
             "user",
             user_id,
-            {"username": target_user.get("username", "") if target_user else ""},
+            {
+                "username": target_user.get("username", "") if target_user else "",
+                "schedules_off": schedules,
+            },
             ip,
         )
         await browser_logins.forget_user(request, user_id)
@@ -10260,10 +10274,12 @@ async def admin_update_setting(request: Request) -> JSONResponse:
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
-    # With only the right for settings this would be a way around the extra right.
-    if key == AUTO_APPROVE_SETTING and not typed_value and not _is_full_admin(request):
+    # With only the right for settings these would be ways around the extra right.
+    never_asks = {AUTO_APPROVE_SETTING: False, "tools.skip_permissions": True}
+    if key in never_asks and typed_value == never_asks[key] and not _is_full_admin(request):
+        how = "on" if typed_value else "off"
         return JSONResponse(
-            {"error": "Only somebody with the full administration can switch this off"},
+            {"error": f"Only somebody with the full administration can switch this {how}"},
             status_code=403,
         )
 

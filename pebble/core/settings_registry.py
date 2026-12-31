@@ -197,7 +197,8 @@ def _build_registry() -> dict[str, SettingDef]:
             "tools",
             help="When enabled, all tool calls are auto-approved without asking the user. "
             "Use with caution \u2014 the model will be able to run commands, write files, "
-            "and take actions without human review.",
+            "and take actions without human review. Only somebody with the full "
+            "administration can switch it on.",
         ),
         SettingDef(
             "tools.auto_approve_requires_full_access",

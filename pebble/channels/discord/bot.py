@@ -23,7 +23,7 @@ import httpx
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import chunk_message
-from pebble.channels._routing import ASKS_BECAUSE, ChannelRouter, pop_cycle_entry, pop_ws_entries
+from pebble.channels._routing import ChannelRouter, pop_cycle_entry, pop_ws_entries
 from pebble.channels._sse import run_sse_stream
 from pebble.core.log import get_logger
 from pebble.sdk.events import (
@@ -821,7 +821,7 @@ class TurnstoneBot:
                 color=discord.Color.orange(),
             )
             if self.config.auto_approve:
-                embed.add_field(name="Why", value=ASKS_BECAUSE, inline=False)
+                embed.add_field(name="Why", value=self.router.why_asks(ws_id), inline=False)
             # Include heuristic verdicts from approval items.
             for item in event.items:
                 verdict = item.get("verdict")
@@ -1093,7 +1093,12 @@ class TurnstoneBot:
             self._session_owners[ws_id] = discord_user_id
         await self.subscribe_ws(ws_id, channel)
         if initial_message:
-            await self.router.send_message(ws_id, initial_message, attachment_ids=attachment_ids)
+            await self.router.send_message(
+                ws_id,
+                initial_message,
+                writer=await self.router.resolve_user("discord", discord_user_id),
+                attachment_ids=attachment_ids,
+            )
         return ws_id
 
     async def stop_channel_session(self, channel_id: int) -> None:

@@ -48,6 +48,11 @@ role and permission-override editors.
   the tokens and chat accounts then, but not when a permission is added to a role that
   people already have. If somebody
   else chose the password, add a new account instead
+- Removing a person also deletes their extra rights and their stored GitHub token, and
+  switches off their schedules. A schedule whose maker was removed earlier does not run: the
+  scheduler switches it off when it is due. The reason is in its run history
+- `admin.skills` can change the text of a skill. It then works in every chat and schedule
+  that uses the skill, with the rights of the person it runs as
 - `admin.mcp` can add servers that are started by a command. Give it only to people you
   trust like a full administrator
 - One person always keeps the full administration (every `admin.*` permission). A change

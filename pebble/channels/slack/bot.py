@@ -37,7 +37,6 @@ from slack_sdk.web.async_client import AsyncWebClient
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message
 from pebble.channels._routing import (
-    ASKS_BECAUSE,
     ChannelRouter,
     get_cycle_entry,
     pop_cycle_entry,
@@ -468,7 +467,6 @@ class TurnstoneSlackBot:
             channel_id=route.to_channel_id(),
             name=f"slack-{slack_channel[:8]}",
             client_type="chat",
-            writer_user_id=await self.router.resolve_user("slack", user_id) or "",
         )
         await self.subscribe_ws(ws_id, route.to_channel_id())
         self._channel_sessions[(slack_channel, user_id)] = (ws_id, opener_ts)
@@ -760,7 +758,9 @@ class TurnstoneSlackBot:
                         channel=channel_id,
                         user=user_id,
                     )
-                    await self.router.send_message(origin_ws_id, text)
+                    await self.router.send_message(
+                        origin_ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+                    )
                     log.info("slack.notification_reply_routed", ws_id=origin_ws_id)
                 except TurnstoneAPIError as exc:
                     self._notify_reply_routes.pop(origin_ws_id, None)
@@ -818,7 +818,9 @@ class TurnstoneSlackBot:
             return
 
         try:
-            await self.router.send_message(ws_id, text)
+            await self.router.send_message(
+                ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+            )
             log.info("slack.message_dispatched", ws_id=ws_id, channel=channel_id)
         except Exception:
             log.exception("slack.message_dispatch_failed", channel=channel_id)
@@ -858,12 +860,13 @@ class TurnstoneSlackBot:
                 channel_id=route.to_channel_id(),
                 name=f"slack-dm-{user_id[:8]}",
                 client_type="chat",
-                writer_user_id=await self.router.resolve_user("slack", user_id) or "",
             )
             if is_new:
                 await self.subscribe_ws(ws_id, route.to_channel_id())
 
-            await self.router.send_message(ws_id, text)
+            await self.router.send_message(
+                ws_id, text, writer=await self.router.resolve_user("slack", user_id)
+            )
             log.info("slack.dm_dispatched", ws_id=ws_id, user=user_id)
         except Exception:
             log.exception("slack.dm_dispatch_failed", user=user_id)
@@ -1270,7 +1273,7 @@ class TurnstoneSlackBot:
         if truncated_items > 0:
             tool_lines.append(f"_…and {truncated_items} more (preview truncated)_")
 
-        why = [f"_{ASKS_BECAUSE}_"] if self.config.auto_approve else []
+        why = [f"_{self.router.why_asks(ws_id)}_"] if self.config.auto_approve else []
         blocks = [
             {
                 "type": "section",

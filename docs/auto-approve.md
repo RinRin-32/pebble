@@ -198,9 +198,13 @@ not include it, but can give it, also to oneself.
   runs says why, and the list of schedules marks it.
 - **Discord and Slack** with `--auto-approve`: it counts only while the person who
   wrote last has the right. For others the bot shows the approval card and says
-  why. After a restart of the gateway it asks until somebody writes again.
+  why. The bot answers each approval itself; the chat on the node never gets
+  `auto_approve`. Only an account the person linked themselves counts, not the one
+  of a whole Discord server (`/global-link`). After a restart of the gateway it asks
+  until somebody writes again.
 - Not covered, since they do not come from who creates the chat: the server's
-  `--skip-permissions` and `tools.skip_permissions`, a skill with `auto_approve`,
+  `--skip-permissions` and `tools.skip_permissions` (switching that one on needs the
+  full administration), a skill with `auto_approve`,
   tool policies, and a chat that pebble reopens for a watch.
 
 The switch is `tools.auto_approve_requires_full_access` in the server settings, on

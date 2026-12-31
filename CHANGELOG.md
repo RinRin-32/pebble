@@ -23,7 +23,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   "Auto-approve tool calls" stop running until the person who made them has the right (the
   list marks them), also for administrators. The Discord and Slack bots with
   `--auto-approve` ask people without the right. Scripts need a token of somebody with it.
-  An administrator can switch this off: `tools.auto_approve_requires_full_access`.
+  A one-time schedule that is refused is used up and needs a new time. An administrator
+  can switch this off: `tools.auto_approve_requires_full_access`. Switching on
+  `tools.skip_permissions` in the settings now needs the full administration.
+- **Removing a person also ends what runs in their name.** Their schedules are switched off,
+  and their extra rights and stored GitHub token are deleted. Schedules of people who were
+  removed earlier are switched off when they are due, with the reason in the run history.
+- **Watches on a node are only for the chat's owner** and for people with `admin.watches`.
+  Before, everybody who may write could list them and cancel any of them.
 - **Changing or switching on somebody else's schedule** needs every right that person has,
   since it runs as them. Everybody with the right for schedules can still switch it off or
   delete it.
