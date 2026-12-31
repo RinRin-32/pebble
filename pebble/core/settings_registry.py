@@ -197,7 +197,19 @@ def _build_registry() -> dict[str, SettingDef]:
             "tools",
             help="When enabled, all tool calls are auto-approved without asking the user. "
             "Use with caution \u2014 the model will be able to run commands, write files, "
-            "and take actions without human review.",
+            "and take actions without human review. Only somebody with the full "
+            "administration can switch it on.",
+        ),
+        SettingDef(
+            "tools.auto_approve_requires_full_access",
+            "bool",
+            True,
+            "Chats that never ask need the right for full access",
+            "tools",
+            help="When enabled, a chat or a schedule can only start with every step approved in "
+            "advance (auto_approve) for a person with the extra right 'Turn on full access' "
+            "(Settings, Users). Switched off, everybody who may start chats can do that, also "
+            "without the right. Only somebody with the full administration can switch it off.",
         ),
         SettingDef(
             "tools.allow_private_network",
@@ -418,7 +430,7 @@ def _build_registry() -> dict[str, SettingDef]:
             restart_required=True,
             help="Model Context Protocol (MCP) lets the AI connect to external tool servers. "
             "This points to a JSON file listing which MCP servers to connect to on startup. "
-            "Tip: use the MCP Servers tab to manage servers via the database instead.",
+            "Tip: add servers under Skills and tools in the settings instead.",
             reference_url="https://modelcontextprotocol.io",
         ),
         SettingDef(

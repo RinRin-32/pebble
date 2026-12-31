@@ -157,7 +157,10 @@ class RewindRequest(BaseModel):
 class CreateWorkstreamRequest(BaseModel):
     name: str = Field(default="", description="Workstream display name (auto-generated if empty)")
     model: str = Field(default="", description="Model alias from registry")
-    auto_approve: bool = Field(default=False, description="Auto-approve all tool calls")
+    auto_approve: bool = Field(
+        default=False,
+        description="Auto-approve all tool calls. Needs the full_access capability, else 403",
+    )
     resume_ws: str = Field(
         default="",
         description="Workstream ID to resume atomically during creation (empty = fresh start)",

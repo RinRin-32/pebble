@@ -567,6 +567,24 @@ def test_create_returns_ws_id_and_records_audit(storage):
     assert "coordinator.create" in actions
 
 
+def test_create_with_auto_approve_needs_the_right(storage):
+    from pebble.core.access import NEEDS_FULL_ACCESS
+
+    client = _make_client(storage, coord_mgr=_build_mgr(storage), registry=_fake_registry())
+
+    def start():
+        body = {"name": "c", "auto_approve": True}
+        return client.post("/v1/api/workstreams/new", json=body, headers=_COORD_HEADERS)
+
+    refused = start()
+    assert refused.status_code == 403 and refused.json()["error"] == NEEDS_FULL_ACCESS
+    storage.set_user_capabilities("user-1", ["full_access"])
+    assert start().status_code == 200
+    storage.set_user_capabilities("user-1", [])
+    storage.upsert_system_setting(key="tools.auto_approve_requires_full_access", value="false")
+    assert start().status_code == 200
+
+
 def _capture_factory_pair():
     """Return ``(factory, captured)`` — factory records model_alias +
     judge_model into the captured dict on every call so tests can assert

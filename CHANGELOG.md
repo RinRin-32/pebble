@@ -18,6 +18,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
+  full access".** Without it the answer is 403. **Check after the update:** schedules with
+  "Auto-approve tool calls" stop running until the person who made them has the right (the
+  list marks them), also for administrators. The Discord and Slack bots with
+  `--auto-approve` ask people without the right. Scripts need a token of somebody with it.
+  A one-time schedule that is refused is used up and needs a new time. An administrator
+  can switch this off: `tools.auto_approve_requires_full_access`. Switching on
+  `tools.skip_permissions` in the settings now needs the full administration.
 - **Removing a person also ends what runs in their name.** Their schedules and the
   watches in their chats are switched off, and their extra rights and stored GitHub token are
   deleted. Schedules of people who were
@@ -106,6 +114,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **MCP servers in the settings**, under "Skills and MCP servers": the list, a page for each
+  server with its state on every node, adding one by hand, from the public list or from the
+  settings of another program. Stored keys are loaded only by "Show the values". The old page
+  is gone.
 - **Models in the settings.** The list, a page for each model and what each is used for are
   in the settings now, in plain words, also on a phone; the old page is gone. New: xAI can be
   chosen as the provider, the page names the nodes that did not take a change, and values the
@@ -420,6 +432,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
+  list, because pebble looked for them in the wrong place of its answer.
+- **Adding an MCP server from the public list takes the version shown.** Before, it took the
+  first one of that name, often an old one. The API has a `version` for this; without it the
+  latest is taken. Packages that need arguments or do not talk over stdio are not offered.
 - **Chat is highlighted on the home page when it is picked,** in orange, as the other three
   kinds already were in their colours.
 - **Binding a repository no longer deletes unpublished branches of other chats.** The
