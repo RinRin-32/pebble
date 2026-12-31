@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -289,7 +290,7 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         name = binary = "sh"
 
         def build_command(self, prompt: str, **_: object) -> list[str]:
-            return ["sh", "-c", f"env > '{tmp_path}/seen'; echo ok"]
+            return ["sh", "-c", f"(env; cat $GIT_CONFIG_GLOBAL) > '{tmp_path}/seen'; echo ok"]
 
         def parse_line(self, line: str) -> list[AgentEvent]:
             return [AgentEvent(kind="text", text=line.strip())]
@@ -308,6 +309,90 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     _assert_clean(seen)
     assert "GIT_AUTHOR_NAME=someone" in seen and "GIT_CONFIG_GLOBAL=" in seen
     assert "instance-token" not in seen and "users-token" not in seen
+    assert "insteadOf = https://github.com/o/r\n" in seen
+
+    # A lookup that fails means no login, not the instance's.
+    def broken(self: ChatSession) -> ResolvedCredential:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ChatSession, "_publish_credential", broken)
+    item = session._prepare_dispatch_agent("c2", {"task": "go", "agent": "sh"})
+    item["execute"](item)
+    seen = (tmp_path / "seen").read_text()
+    assert "PATH=" in seen and "GIT_CONFIG_GLOBAL=" not in seen
+    assert "instance-token" not in seen
+
+
+def test_no_dispatch_into_files_of_another_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pebble.core import workspace
+    from pebble.core.session import ChatSession
+    from tests.test_session import _make_session
+
+    monkeypatch.setenv("PEBBLE_WORKSPACE", str(tmp_path))
+    monkeypatch.setattr(ChatSession, "_code_dispatch_denied", lambda self: "")
+    monkeypatch.setattr(ChatSession, "_bound_repo_id", lambda self: "b")
+    session = _make_session()
+    wt = workspace.worktree_path(session.ws_id)
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text(f"gitdir: {tmp_path}/repos/a.git/worktrees/x\n")
+    item = session._prepare_dispatch_agent("c1", {"task": "go", "agent": "claude"})
+    assert "another repository" in item["execute"](item)[1]
+
+
+class TestPublishWork:
+    """Only the branch on the card is pushed."""
+
+    @pytest.fixture
+    def session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from pebble.core import publish, workspace
+        from pebble.core.session import ChatSession
+        from tests.test_session import _make_session
+
+        self.branch, self.pushed = "pebble/x", []
+        cred = ResolvedCredential("users-token", "github.com", "someone", "user")
+        monkeypatch.setattr(ChatSession, "_publish_credential", lambda self: cred)
+        monkeypatch.setattr(ChatSession, "_workspace_cwd", lambda self: str(tmp_path))
+        monkeypatch.setattr(workspace, "default_branch", lambda _id: "main")
+        monkeypatch.setattr(workspace, "check_worktree", lambda *_: None)
+        self.repo = "repo-a"
+        monkeypatch.setattr(ChatSession, "_bound_repo_id", lambda _s: self.repo)
+        monkeypatch.setattr(
+            ChatSession, "_bound_repo_url", lambda _s: f"https://github.com/o/{self.repo}"
+        )
+        monkeypatch.setattr(publish, "current_branch", lambda *_: self.branch)
+        monkeypatch.setattr(publish, "pending_changes", lambda *_: "")
+        monkeypatch.setattr(publish, "push_branch", lambda *a: self.pushed.append(a[2:]))
+        return _make_session()
+
+    def test_the_card_names_the_branch(self, session: Any) -> None:
+        item = session._prepare_publish_work("c1", {"action": "push"})
+        assert item["needs_approval"]
+        assert "pebble/x to https://github.com/o/repo-a" in item["header"]
+        item["execute"](item)
+        assert self.pushed == [("pebble/x", "https://github.com/o/repo-a")]
+
+    def test_a_branch_changed_after_the_approval(self, session: Any) -> None:
+        item = session._prepare_publish_work("c1", {"action": "push"})
+        self.branch = "release"
+        assert "Nothing was pushed" in item["execute"](item)[1]
+        assert not self.pushed
+
+    def test_another_repository_after_the_approval(self, session: Any) -> None:
+        item = session._prepare_publish_work("c1", {"action": "push"})
+        self.repo = "repo-b"
+        assert "Nothing was pushed" in item["execute"](item)[1]
+        assert not self.pushed
+
+    def test_an_unknown_repository(self, session: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(type(session), "_bound_repo_url", lambda _s: "")
+        assert "not registered" in session._prepare_publish_work("c1", {"action": "push"})["error"]
+
+    @pytest.mark.parametrize("branch", ["main", "HEAD"])
+    def test_not_the_default_branch(self, session: Any, branch: str) -> None:
+        self.branch = branch
+        assert "not pushed" in session._prepare_publish_work("c1", {"action": "pr"})["error"]
 
 
 def test_filter_helper_does_not_import_from_the_working_directory(
