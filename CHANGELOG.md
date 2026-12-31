@@ -33,6 +33,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
   agents a folder of their own (`docs/coding-dispatch.md`, "Authentication").
   `pebble-doctor` and the preflight warn about it.
+- **You see exactly what the browser types.** The approval card masked anything
+  that looked like a key or password, while the full text was typed. It now
+  shows the page first and then every line as it is, with hidden characters
+  spelled out. Discord and Slack show the text as well, or say that it is too
+  long. Text over 50 lines is refused.
 
 ### Added
 
@@ -276,6 +281,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Other sites can no longer show pebble in a frame** and trick you into
+  clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply
   with a language tag, so it said it would search and stopped there. The language
   now comes from the words themselves.

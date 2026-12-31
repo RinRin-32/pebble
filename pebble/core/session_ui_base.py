@@ -2576,6 +2576,7 @@ class SessionUIBase:
                         "call_id": cid,
                         "header": item.get("header", ""),
                         "preview": item.get("preview", ""),
+                        "exact": bool(item.get("exact")),
                         "func_name": item.get("func_name", ""),
                         "approval_label": item.get("approval_label", ""),
                         "needs_approval": item.get("needs_approval", False),
@@ -2659,6 +2660,9 @@ class SessionUIBase:
                 "needs_approval": it.get("needs_approval", False),
                 "error": it.get("denial_msg") if denied else it.get("error"),
             }
+            if it.get("exact"):
+                # The person approves this very text: show all of it, unredacted.
+                entry["exact"] = True
             if "_heuristic_verdict" in it:
                 entry["heuristic_verdict"] = it["_heuristic_verdict"]
             if it.get("_llm_verdict"):
