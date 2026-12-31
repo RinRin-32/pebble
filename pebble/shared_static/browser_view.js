@@ -1,18 +1,24 @@
-// The live view of a chat's browser: a picture with its address, nothing to
-// interact with.
+// The live view of a chat's browser: a picture with its address.  The chat's
+// owner can take it over and use the page themselves (browser_input.js); the
+// agent waits until they hand it back.
 //
 // One WebSocket per chat (server.py browser_view_socket), open only while a
 // view of it is on screen.  Frames arrive as JPEGs and are drawn on canvases;
 // each is acknowledged once drawn, which asks for the next.  Address and title
 // come from web pages, so they are only ever set as text.
 
+import { BrowserInput } from "./browser_input.js";
 import { redactCredentials } from "./redact_credentials.js";
 
 const RECONNECT_MS = [300, 1000, 3000, 10000];
 const MARK_MS = 1600;
 const KEPT = 6; // chats whose last picture is remembered
+// The connection is renewed now and then; what is typed meanwhile waits.
+const WAITING_INPUT = 200;
+const WAITING_MS = 5000;
 
 const STATE_TEXT = {
+  none: "No browser",
   connecting: "Connecting…",
   waiting: "Loading…",
   live: "Live",
@@ -20,6 +26,7 @@ const STATE_TEXT = {
   unavailable: "Not available",
 };
 const EMPTY_TEXT = {
+  none: "This chat has no browser.",
   connecting: "Connecting…",
   waiting: "Loading…",
   closed: "The browser is closed.",
@@ -35,16 +42,20 @@ function make(tag, className, text) {
 
 /**
  * The part of an address to show: the host, with the scheme unless it is
- * https.  Never empty for a page, or its title could pass for the address.
+ * https.  Never empty for a page, or its title could pass for the address; and
+ * without a host never more than the scheme, as the rest can name any site.
  */
 export function addressOf(url) {
+  let parsed;
   try {
-    const { protocol, host } = new URL(url);
-    if (host) return protocol === "https:" ? host : protocol + "//" + host;
+    parsed = new URL(url);
   } catch {
-    // shown as it is
+    return "(no address)";
   }
-  return redactCredentials(url).slice(0, 200) || "(no address)";
+  const { protocol, host, origin } = parsed;
+  if (host) return protocol === "https:" ? host : protocol + "//" + host;
+  if (protocol === "blob:" && origin !== "null") return addressOf(origin);
+  return url === "about:blank" ? url : protocol;
 }
 
 /** Where a page position lands on the picture, in percent; null if outside. */
@@ -68,6 +79,38 @@ class BrowserFeed {
     this.picture = null; // ImageBitmap, kept after the browser closed
     this.tries = 0;
     this.timer = 0;
+    this.owner = false;
+    this.held = { on: false, ready: false };
+    this.windows = 1; // open ones
+    this.refused = false; // taking over is not set up
+    this.waiting = []; // input for the next connection
+  }
+
+  /** The server wants to check access again: a new connection, right away. */
+  renew() {
+    const old = this.socket;
+    this.socket = null;
+    old.close(); // what was sent before this still arrives
+    this.sync();
+  }
+
+  /** Input for the page, in order, across a renewed connection. */
+  send(message) {
+    if (this.socket && this.socket.readyState === 1 && !this.waiting.length) {
+      this.socket.send(JSON.stringify(message));
+    } else if (this.waiting.length < WAITING_INPUT) {
+      this.waiting.push({ at: Date.now(), message });
+    }
+  }
+
+  sendWaiting() {
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const { at, message } of waiting) {
+      const always = message.type === "take" || message.type === "release";
+      if ((this.held.ready || always) && Date.now() - at < WAITING_MS)
+        this.send(message);
+    }
   }
 
   add(view) {
@@ -92,6 +135,7 @@ class BrowserFeed {
     this.tries = 0;
     if (this.socket) this.socket.close();
     this.socket = null;
+    this.waiting = [];
   }
 
   connect() {
@@ -100,6 +144,7 @@ class BrowserFeed {
     const socket = new WebSocket(url);
     socket.binaryType = "blob";
     this.socket = socket;
+    this.windows = 1; // it says so if there are more
     socket.onmessage = async (e) => {
       if (socket !== this.socket) return;
       if (typeof e.data === "string") {
@@ -139,7 +184,15 @@ class BrowserFeed {
       return;
     }
     this.tries = 0;
-    if (msg.type === "page") {
+    if (msg.type === "renew") {
+      this.renew();
+    } else if (msg.type === "windows") {
+      this.windows = msg.count;
+      this.render();
+    } else if (msg.type === "refused") {
+      this.refused = true;
+      this.render();
+    } else if (msg.type === "page") {
       this.page = { url: String(msg.url || ""), title: String(msg.title || "") };
       if (this.state !== "live") this.state = "waiting";
       this.render();
@@ -148,8 +201,17 @@ class BrowserFeed {
     } else if (msg.type === "pointer") {
       const at = markAt(msg, this.size);
       if (at) for (const view of this.views) view.mark(at);
+    } else if (msg.type === "owner") {
+      this.owner = true;
+      this.render();
+    } else if (msg.type === "held") {
+      this.held = { on: !!msg.on, ready: !!msg.ready };
+      this.render();
+      this.sendWaiting();
     } else if (msg.type === "closed") {
+      this.held = { on: false, ready: false };
       this.set("closed");
+      this.render();
     }
   }
 
@@ -172,6 +234,17 @@ class BrowserFeed {
     this.set("live");
   }
 }
+
+// Shown beside something that has no browser.
+const NO_FEED = {
+  state: "none",
+  page: { url: "", title: "" },
+  picture: null,
+  owner: false,
+  windows: 1,
+  refused: false,
+  held: { on: false, ready: false },
+};
 
 const feeds = new Map(); // socket url -> BrowserFeed, oldest first
 let watchingVisibility = false;
@@ -240,15 +313,72 @@ export class BrowserView {
     this.markEl = make("span", "browser-mark");
     this.markEl.hidden = true;
     this.emptyEl = make("span", "browser-empty");
+    this.noteEl = make("span", "browser-note");
+    this.noteEl.setAttribute("role", "status");
     this.frameEl.append(this.canvas, this.markEl);
     this.stage.append(this.frameEl, this.emptyEl);
-    this.root.append(bar, this.stage);
+    this.root.append(bar, this.noteEl, this.stage);
+    if (!small) this.addControls(bar);
     this.markTimer = 0;
     // Also reports "gone" when the element is hidden or taken out of the page.
     new IntersectionObserver((entries) => {
       this.visible = entries[entries.length - 1].isIntersecting;
       this.sync();
     }).observe(this.stage);
+  }
+
+  addControls(bar) {
+    const button = (label, onClick) => {
+      const node = make("button", "browser-button", label);
+      node.type = "button";
+      node.hidden = true;
+      node.addEventListener("click", onClick);
+      bar.append(node);
+      return node;
+    };
+    const send = (message) => this.feed && this.feed.send(message);
+    this.keysBtn = button("Keyboard", () =>
+      this.input.field.focus({ preventScroll: true }),
+    );
+    this.windowBtn = button("Other window", () => send({ type: "window" }));
+    this.takeBtn = button("Take over", () => {
+      send({ type: this.feed.held.on ? "release" : "take" });
+    });
+    this.input = new BrowserInput({
+      stage: this.stage,
+      frame: this.frameEl,
+      canvas: this.canvas,
+      size: () => this.feed && this.feed.size,
+      send,
+      leave: () => this.takeBtn.focus(),
+    });
+    this.input.field.hidden = true;
+    this.root.insertBefore(this.input.field, this.stage);
+  }
+
+  renderControls(feed) {
+    const { on, ready } = feed.held;
+    const live = feed.state === "live" || feed.state === "waiting";
+    this.noteEl.textContent = !on
+      ? feed.refused
+        ? "Taking over is not set up: PEBBLE_BROWSER_TOKEN is missing."
+        : ""
+      : !feed.owner
+        ? "The owner of this chat is using the browser."
+        : ready
+          ? "You are using the browser. The agent waits."
+          : "Waiting for the agent to finish its step…";
+    this.noteEl.hidden = !on && !feed.refused;
+    // Somebody else's view stays blank while the owner is at it.
+    this.root.dataset.blank = String(on && !feed.owner);
+    if (!this.input) return;
+    this.takeBtn.hidden = !(feed.owner && (live || on));
+    this.takeBtn.textContent = on ? "Hand back" : "Take over";
+    this.keysBtn.hidden =
+      !(feed.owner && ready) || !matchMedia("(pointer: coarse)").matches;
+    this.windowBtn.hidden = !(feed.owner && ready && feed.windows > 1);
+    this.root.dataset.using = String(feed.owner && ready);
+    this.input.setActive(feed.owner && ready);
   }
 
   /** Show the browser of this chat ({base, wsId}); `name` returns its title. */
@@ -267,6 +397,15 @@ export class BrowserView {
     this.render(feed);
     this.draw(feed.picture);
     this.sync();
+  }
+
+  /** Show no chat's browser. */
+  clear() {
+    this.release();
+    this.name = null;
+    this.markEl.hidden = true;
+    this.canvas.width = 0;
+    this.render(NO_FEED);
   }
 
   /** Stop using the chat's feed, before showing another or for good. */
@@ -305,6 +444,7 @@ export class BrowserView {
     this.emptyEl.textContent = EMPTY_TEXT[feed.state] || "";
     this.emptyEl.hidden = !!feed.picture;
     this.frameEl.hidden = !feed.picture;
+    this.renderControls(feed);
   }
 
   draw(picture) {
@@ -362,6 +502,7 @@ export class BrowserPanel {
     this.opts = opts;
     this.view = null;
     this.shown = new Set(); // chats that opened it by themselves
+    this.wsId = null; // the chat it stands beside
   }
 
   /** `auto` (the agent uses it) opens it once per chat and never covers the chat. */
@@ -387,7 +528,30 @@ export class BrowserPanel {
 
   /** This chat has the focus now. */
   follow(ctx) {
+    this.wsId = ctx.wsId;
     if (this.view) this.view.show(ctx, () => this.opts.nameOf(ctx.wsId));
+  }
+
+  /**
+   * The focus moved to the pane `active` ({type, rawId} or null).  Beside
+   * settings or a preview the last chat's browser stays, unless it was closed.
+   */
+  focusOn(active, paneOf) {
+    const type = active && active.type;
+    if (type === "interactive") {
+      const ctl = paneOf(type, active.rawId)?._ctl;
+      if (ctl) {
+        this.follow({ base: ctl.base, wsId: active.rawId });
+        return;
+      }
+    } else if (
+      type !== "coordinator" &&
+      (!this.wsId || paneOf("interactive", this.wsId))
+    ) {
+      return;
+    }
+    this.wsId = null;
+    if (this.view) this.view.clear();
   }
 }
 

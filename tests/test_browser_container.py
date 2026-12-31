@@ -15,6 +15,8 @@ import pytest
 import yaml
 from starlette.testclient import TestClient
 
+from pebble.core.browser import ACTIONS
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -200,5 +202,18 @@ def test_compose_keeps_the_browser_shut_in() -> None:
     assert box["cap_drop"] == ["ALL"] and box["read_only"] is True
     assert "ports" not in box and "ports" not in compose["services"]["browser-gateway"]
     assert not any("unconfined" in o for o in box["security_opt"])
-    assert json.loads((DIR / "policy.json").read_text())["default"] == "deny"
+    policy = json.loads((DIR / "policy.json").read_text())
+    assert policy["default"] == "deny" and set(policy) == {"default", "allow"}
+    # For the server alone, see the next test.  No other tab command.
+    assert [a for a in policy["allow"] if a.startswith("tab")] == ["tab_switch"]
     assert json.loads((DIR / "seccomp.json").read_text())["defaultAction"] == "SCMP_ACT_ERRNO"
+
+
+@pytest.mark.parametrize("action", ["tab", "tab_switch", "tab_new", "tab_close", "window"])
+def test_an_agent_cannot_switch_windows(box: tuple[TestClient, _Fake], action: str) -> None:
+    client, fake = box
+    _open(client)
+    for body in ({"value": "t2"}, {"ref": "t2"}, {**BUY, "value": "t2"}):
+        assert client.post(f"/v1/one/{action}", json=body).status_code == 404
+    assert not any(entry[1].startswith("tab") for entry in fake.log)
+    assert action not in ACTIONS  # nor does the tool offer it

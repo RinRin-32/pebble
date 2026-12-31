@@ -11254,7 +11254,11 @@ class ChatSession:
             target = approval_text.visible(target)
             page_url = str(state.get("url", ""))
             shown = "" if action == "click" else "\n" + approval_text.typed(value)
-            body: dict[str, Any] = {"url": page_url, "value": value}
+            body: dict[str, Any] = {
+                "url": page_url,
+                "value": value,
+                "turn": state.get("turn", 0),
+            }
             if element:
                 body.update(ref=ref, expect=element)
             item.update(
