@@ -146,6 +146,7 @@ _IDS = {
             rf"(?<=/)[0-9a-f]{{32}}(?=[/?#]|$)|{_COMMIT}",
         ),
         ("git.kernel.org", rf"(?<=[?&;]id=)[0-9a-f]{{40}}(?=[&;#]|$)|{_COMMIT}"),
+        ("news.yahoo.co.jp", r"(?<=/articles/)[0-9a-f]{40}(?=[/?#]|$)"),
         ("semanticscholar.org api.semanticscholar.org", _COMMIT),
         ("files.pythonhosted.org", r"(?<=/packages/)[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{60}(?=/)"),
         (
@@ -192,6 +193,28 @@ def carries_data(url: str) -> bool:
         or _RUN.search(rest)
         or _NUMBER_IN_PATH.search(path)
         or _NUMBER.search(rest)
+    )
+
+
+# What looks like data in a search, but is not: react@18.2.0, and years or dates in a row.
+_VERSION = re.compile(r"@v?\d+(?:\.\d+)+(?![\w.])")
+_DATE = r"(?:19|20)\d\d(?:[-.]\d\d?){0,2}"
+_DATES = re.compile(rf"{_DATE}(?:[ .-]+{_DATE})*")
+_MAX_SEARCH = 300
+
+
+def search_carries_data(query: str) -> bool:
+    """Whether a web search is long or odd enough to carry something out of the chat.
+
+    Looser than :func:`carries_data`: long names of classes and years are ordinary here.
+    """
+    if len(query) > _MAX_SEARCH:
+        return True
+    query = _VERSION.sub(" ", query)
+    return bool(
+        _DATA.search(query)
+        or _RUN_IN_PATH.search(query)
+        or any(not _DATES.fullmatch(found[0]) for found in _NUMBER.finditer(query))
     )
 
 

@@ -419,6 +419,13 @@ class AutoApproveReason:
     )
 
 
+#: What the model is told then.
+NOBODY_THERE = (
+    "Not run: this call needs a person's yes, and nobody is there to give it. "
+    "Go on without it, and say in your answer what you left out."
+)
+
+
 class SessionUIBase:
     """SSE listener fan-out + approval event machinery.
 
@@ -1804,6 +1811,16 @@ class SessionUIBase:
             self._persist_auto_approved_heuristic_verdicts(items)
             self._enqueue({"type": "tool_info", "items": self._serialize_approval_items(items)})
             return True, None
+
+        # A sub-agent's call that needs a person, and nobody is there to ask.
+        if any(it.get("nobody_there") for it in pending):
+            for it in pending:
+                it["denied"] = True
+                it["denial_msg"] = NOBODY_THERE
+            self._record_auto_approves(items)
+            self._persist_auto_approved_heuristic_verdicts(items)
+            self._enqueue({"type": "tool_info", "items": self._serialize_approval_items(items)})
+            return False, NOBODY_THERE
 
         # Track pending approval activity
         first_pending = pending[0]

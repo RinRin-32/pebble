@@ -115,6 +115,25 @@ For those there is only the judge, or for the last, nobody. In doubt it asks, so
 some harmless commands will ask too. The rules are in
 [`auto_floor.py`](../pebble/core/auto_floor.py).
 
+### Sub-agents
+
+What a sub-agent (`task_agent`) writes or runs goes through the same gate. Its web
+searches and `web_fetch` do not, so that research does not ask all the time. In a chat on
+**Ask** or **Auto**, these ask all the same:
+
+- an address that is long or carries unusual data, and more than 10 addresses of one site
+  in one turn, as above. They count together for the chat and its sub-agents
+- a search with such data in it, or with more than 300 characters
+
+Words alone do not ask here, unlike in the chat itself: a sub-agent may search for
+"session cookies". Full access does not ask.
+
+If a watch, a schedule or a coordinator started the turn, nobody is there to answer.
+Such a call of a sub-agent is then refused at once, and the model is told to go on
+without it: a scheduled chat gets at most 10 pages of one site in a turn from its
+sub-agents, except of the large ones. In the terminal it asks. The same happens in a Discord or Slack chat that was loaded again, after a
+restart for example: pebble no longer knows then that people write there.
+
 ### What the judge sees
 
 Text from a web page or a file could try to talk the judge into a yes. So in

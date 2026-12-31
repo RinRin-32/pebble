@@ -30,6 +30,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **The last person with the full administration cannot be removed**, also not by changing
   or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
   If one was taken out earlier, `pebble-admin create-admin` on the server gives it back.
+- **A sub-agent asks before it opens an address or searches for something with data in
+  it**, such as a key or a mail address, and before it opens more than 10 pages of one site
+  in a turn. Before, `web_fetch` and web searches of sub-agents never asked. If nobody is
+  there to answer, the call is refused: a scheduled chat that reads more than 10 pages of
+  one news site gets only the first 10.
 - **A node's admin routes ask for the admin right.** Its settings and the routes that reload
   or show settings, MCP servers and models were open to everybody who may approve, some to
   everybody signed in, also through the console's `/node/{id}/`. Scripts that call them need
