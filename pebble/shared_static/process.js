@@ -26,6 +26,8 @@ const CATEGORY_BY_NAME = {
   web_fetch: "webFetch",
   browser: "webFetch",
   computer: "computer",
+  calendar: "agenda",
+  reminders: "agenda",
   task_agent: "subagents",
   dispatch_agent: "subagents",
   tasks: "plan",
@@ -55,6 +57,7 @@ export const RUNNING_LABEL = {
   webSearch: "Searching the web",
   webFetch: "Visiting web pages",
   computer: "Using your computer",
+  agenda: "Checking your calendar",
   subagents: "Coordinating agents",
   plan: "Updating the plan",
   tools: "Calling tools",
@@ -69,6 +72,7 @@ export const DONE_LABEL = {
   webSearch: "Searched the web",
   webFetch: "Visited web pages",
   computer: "Used your computer",
+  agenda: "Used your calendar",
   subagents: "Coordinated agents",
   plan: "Updated the plan",
   tools: "Called tools",
@@ -85,6 +89,7 @@ export const CATEGORY_GLYPH = {
   webSearch: "◍", // ◍
   webFetch: "◍",
   computer: "▣", // ▣
+  agenda: "▦", // ▦
   subagents: "⑂", // ⑂
   plan: "☰", // ☰
   tools: "⚙", // ⚙
