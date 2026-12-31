@@ -1,0 +1,260 @@
+"""Nobody gives or uses rights beyond their own, and somebody keeps the administration."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from pebble.admin import _restore_admin_role
+from pebble.console import server
+from pebble.console.server import _FULL_ADMIN, _VALID_PERMISSIONS
+from pebble.core.auth import AuthResult
+
+if TYPE_CHECKING:
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+_ADMIN = _VALID_PERMISSIONS - {"model.skills.write"}  # as the built-in role
+_USERS = "/admin/users/{user_id}"
+_ROLES = "/admin/roles/{role_id}"
+
+
+class _AsUser(BaseHTTPMiddleware):
+    """Signs in who the header names, with the rights they have now."""
+
+    async def dispatch(self, request: Request, call_next: Any) -> Response:
+        user = request.headers["as-user"]
+        rights = request.app.state.auth_storage.get_user_permissions(user)
+        request.state.auth_result = AuthResult(
+            user_id=user,
+            scopes=frozenset({"service"} if user == "service" else {"approve"}),
+            token_source="database",
+            permissions=frozenset(rights),
+        )
+        return await call_next(request)
+
+
+class _Site:
+    """`people` has admin.users, `roles` has admin.roles, `ann` has everything."""
+
+    def __init__(self, db: Any) -> None:
+        self.db = db
+        app = Starlette(
+            routes=[
+                Route(_USERS, server.admin_delete_user, methods=["DELETE"]),
+                Route(_USERS + "/tokens", server.admin_create_token, methods=["POST"]),
+                Route(_USERS + "/channels", server.admin_create_channel, methods=["POST"]),
+                Route(_USERS + "/roles", server.admin_assign_role, methods=["POST"]),
+                Route(_USERS + "/roles/{role_id}", server.admin_unassign_role, methods=["DELETE"]),
+                Route("/admin/roles", server.admin_create_role, methods=["POST"]),
+                Route(_ROLES, server.admin_update_role, methods=["PUT"]),
+                Route(_ROLES, server.admin_delete_role, methods=["DELETE"]),
+                Route(_ROLES + "/overrides", server.admin_role_overrides, methods=["PUT"]),
+            ],
+            middleware=[Middleware(_AsUser)],
+        )
+        app.state.auth_storage = db
+        self.client = TestClient(app)
+        self.role("builtin-admin", _ADMIN, builtin=True)
+        self.role("builtin-viewer", {"read"}, builtin=True)
+        self.role("people", {"read", "admin.users"})
+        self.role("roles", {"read", "admin.roles"})
+        self.person("ann", "builtin-admin")
+        self.person("people", "people")
+        self.person("roles", "roles")
+        self.person("vic", "builtin-viewer")
+
+    def role(self, name: str, rights: Any, *, builtin: bool = False) -> None:
+        self.db.create_role(name, name, name, ",".join(sorted(rights)), builtin=builtin, org_id="")
+
+    def person(self, name: str, *roles: str) -> None:
+        self.db.create_user(name, name, name, "hash")
+        for role in roles:
+            self.db.assign_role(name, role)
+
+    def do(self, who: str, method: str, path: str, body: Any = None) -> int:
+        headers = {"as-user": who}
+        answer = self.client.request(method, "/admin/" + path, json=body, headers=headers)
+        self.error = answer.json().get("error", "")
+        return answer.status_code
+
+    def rights(self, who: str) -> set[str]:
+        return self.db.get_user_permissions(who)  # type: ignore[no-any-return]
+
+
+@pytest.fixture
+def site(db: Any) -> _Site:
+    return _Site(db)
+
+
+_CHAT = {"channel_type": "discord", "channel_user_id": "1"}
+
+
+# ----- acting as somebody else -----
+def test_no_token_for_somebody_with_more_rights(site: _Site) -> None:
+    assert site.do("people", "POST", "users/ann/tokens", {}) == 403
+    assert "do not hold" in site.error
+    assert site.db.list_api_tokens("ann") == []
+
+
+def test_no_chat_account_for_somebody_with_more_rights(site: _Site) -> None:
+    assert site.do("people", "POST", "users/ann/channels", _CHAT) == 403
+    assert site.db.list_channel_users_by_user("ann") == []
+
+
+@pytest.mark.parametrize("target", ["vic", "people"])
+def test_tokens_and_chat_accounts_within_ones_rights(site: _Site, target: str) -> None:
+    assert site.do("people", "POST", f"users/{target}/tokens", {}) == 200
+    assert site.do("people", "POST", f"users/{target}/channels", _CHAT) == 200
+
+
+def test_ones_own_token_also_after_ones_rights_grew(site: _Site) -> None:
+    """The rights of a session may be older than the stored ones."""
+    site.db.assign_role("people", "roles")
+    site.client.app.state.auth_storage = _Older(site.db)
+    assert site.do("people", "POST", "users/people/tokens", {}) == 200
+
+
+class _Older:
+    """Storage whose first answer about rights, for the session, is an old one."""
+
+    def __init__(self, db: Any) -> None:
+        self._db = db
+        self._asked = False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._db, name)
+
+    def get_user_permissions(self, user_id: str) -> set[str]:
+        if self._asked:
+            return self._db.get_user_permissions(user_id)  # type: ignore[no-any-return]
+        self._asked = True
+        return {"read", "admin.users"}
+
+
+# ----- giving and taking rights -----
+def test_a_new_role_has_only_rights_one_holds(site: _Site) -> None:
+    more = {"name": "new", "permissions": "read,admin.settings"}
+    assert site.do("roles", "POST", "roles", more) == 403
+    assert "admin.settings" in site.error and site.db.get_role_by_name("new") is None
+    assert site.do("roles", "POST", "roles", {"name": "new", "permissions": "read"}) == 200
+
+
+def test_no_right_beyond_ones_own_into_or_out_of_a_role(site: _Site) -> None:
+    site.role("other", {"read", "admin.settings"})
+    for role, wanted in (("roles", "read,admin.roles,admin.users"), ("other", "read")):
+        before = site.db.get_role(role)["permissions"]
+        assert site.do("roles", "PUT", f"roles/{role}", {"permissions": wanted}) == 403
+        assert site.db.get_role(role)["permissions"] == before
+
+
+def test_a_role_with_more_rights_can_still_be_changed_in_ones_own(site: _Site) -> None:
+    site.role("other", {"admin.settings"})
+    wanted = {"permissions": "admin.settings,read", "display_name": "Other"}
+    assert site.do("roles", "PUT", "roles/other", wanted) == 200
+
+
+def test_no_right_beyond_ones_own_into_or_out_of_a_built_in_role(site: _Site) -> None:
+    viewer = "roles/builtin-viewer/overrides"
+    assert site.do("roles", "PUT", viewer, {"grant": ["admin.users"]}) == 403
+    assert site.do("roles", "PUT", viewer, {"grant": ["admin.roles"]}) == 200
+    revoke = {"revoke": ["admin.settings"]}
+    assert site.do("roles", "PUT", "roles/builtin-admin/overrides", revoke) == 403
+    site.db.set_role_overrides("builtin-viewer", {"admin.users"}, set())
+    assert site.do("roles", "PUT", viewer, {}) == 403
+    assert site.rights("vic") == {"read", "admin.users"}
+
+
+def test_no_role_with_more_rights_is_given_taken_or_deleted(site: _Site) -> None:
+    site.role("other", {"admin.settings"})
+    site.db.assign_role("vic", "other")
+    assert site.do("people", "POST", "users/roles/roles", {"role_id": "other"}) == 403
+    assert site.do("people", "DELETE", "users/vic/roles/other") == 403
+    assert site.do("roles", "DELETE", "roles/other") == 403
+    assert site.do("people", "DELETE", "users/vic") == 403
+    assert site.rights("vic") == {"read", "admin.settings"}
+    assert site.do("people", "DELETE", "users/vic/roles/builtin-viewer") == 200
+
+
+@pytest.mark.parametrize("who", ["ann", "service"])
+def test_the_full_administration_may_give_every_right(site: _Site, who: str) -> None:
+    """``model.skills.write`` is in no role until somebody adds it."""
+    assert "model.skills.write" not in site.rights("ann")
+    new = {"name": "new", "permissions": "model.skills.write"}
+    assert site.do(who, "POST", "roles", new) == 200
+
+
+# ----- the last one -----
+def _boss(site: _Site) -> None:
+    """The administration comes from a custom role that only `boss` has."""
+    site.role("boss", _ADMIN)
+    site.person("boss", "boss")
+    site.db.unassign_role("ann", "builtin-admin")
+
+
+_WAYS = {
+    "delete the person": ("DELETE", "users/boss", None),
+    "take the role": ("DELETE", "users/boss/roles/boss", None),
+    "empty the role": ("PUT", "roles/boss", {"permissions": "read"}),
+    "one right less": (
+        "PUT",
+        "roles/boss",
+        {"permissions": ",".join(sorted(_ADMIN - {"admin.settings"}))},
+    ),
+    "delete the role": ("DELETE", "roles/boss", None),
+}
+
+
+@pytest.mark.parametrize("way", _WAYS)
+def test_somebody_keeps_the_full_administration(site: _Site, way: str) -> None:
+    _boss(site)
+    # Not a person: a person who may do this would be a second administrator.
+    assert site.do("service", *_WAYS[way]) == 409
+    assert site.rights("boss") == _ADMIN
+    site.db.assign_role("ann", "builtin-admin")
+    assert site.do("service", *_WAYS[way]) == 200
+
+
+@pytest.mark.parametrize("right", sorted(_FULL_ADMIN))
+def test_the_built_in_role_keeps_it_too(site: _Site, right: str) -> None:
+    path = "roles/builtin-admin/overrides"
+    assert site.do("ann", "PUT", path, {"revoke": [right]}) == 409
+    assert site.rights("ann") == _ADMIN
+
+
+def test_other_rights_may_go(site: _Site) -> None:
+    path = "roles/builtin-admin/overrides"
+    assert site.do("ann", "PUT", path, {"revoke": ["coordinator.trust.send"]}) == 200
+    assert site.do("ann", "PUT", path, {}) == 200
+
+
+@pytest.mark.parametrize("rights", [{"admin.users", "admin.roles"}, {"admin.roles"}])
+def test_where_nobody_has_all_of_it_the_next_best_stays(site: _Site, rights: set[str]) -> None:
+    site.db.unassign_role("ann", "builtin-admin")
+    if len(rights) == 1:  # else one person for people and one for roles do not count
+        site.db.unassign_role("roles", "roles")
+    site.role("chief", rights)
+    site.person("chief", "chief")
+    assert site.do("service", "DELETE", "users/chief") == 409
+    site.person("second", "chief")
+    assert site.do("service", "DELETE", "users/chief") == 200
+
+
+def test_the_way_back_for_an_admin_role_that_was_reduced_earlier(site: _Site) -> None:
+    site.db.set_role_overrides("builtin-admin", set(), {"admin.orgs"})
+    path = "roles/builtin-admin/overrides"
+    assert site.do("ann", "PUT", path, {}) == 403
+    _restore_admin_role(site.db)  # `pebble-admin create-admin`
+    assert site.rights("ann") == _ADMIN
+    assert site.do("ann", "PUT", path, {"grant": ["model.skills.write"]}) == 200
+
+
+def test_who_is_not_there_is_not_found(site: _Site) -> None:
+    assert site.do("ann", "DELETE", "users/nobody") == 404
+    assert site.do("ann", "DELETE", "users/vic/roles/nothing") == 404

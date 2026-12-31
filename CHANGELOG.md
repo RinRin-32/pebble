@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Administrators can only pass on rights they hold themselves**, in roles, in API tokens
+  and in linked chat accounts of other people. Who holds every `admin.*` right may give all.
+- **The last person with the full administration cannot be removed**, also not by changing
+  or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
+  If one was taken out earlier, `pebble-admin create-admin` on the server gives it back.
 - **What always asks in Auto asks for a sub-agent too.** Its web searches and `web_fetch`
   ran without a question, whatever the address. Ordinary links and searches still do. If
   nobody is there to answer, the call is refused.

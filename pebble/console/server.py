@@ -108,6 +108,7 @@ if TYPE_CHECKING:
     from starlette.requests import Request
     from starlette.websockets import WebSocket
 
+    from pebble.core.auth import AuthResult
     from pebble.core.session import ChatSession
     from pebble.core.session_manager import SessionManager
     from pebble.core.storage._protocol import StorageBackend
@@ -5892,6 +5893,12 @@ async def admin_delete_user(request: Request) -> JSONResponse:
     auth_result = getattr(request.state, "auth_result", None)
     if auth_result and auth_result.user_id == user_id:
         return JSONResponse({"error": "Cannot delete your own account"}, status_code=400)
+    err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+    if err:
+        return err
+    err = _check_admin_lockout(storage, lambda roles_of, _: roles_of.pop(user_id, None))
+    if err:
+        return err
     # Look up username for the audit trail before deleting
     target_user = storage.get_user(user_id)
     if storage.delete_user(user_id):
@@ -5971,6 +5978,12 @@ async def admin_create_token(request: Request) -> JSONResponse:
         expires = (datetime.now(UTC) + timedelta(days=int(expires_days))).strftime(
             "%Y-%m-%dT%H:%M:%S"
         )
+
+    # A token acts as its person.
+    if request.state.auth_result.user_id != user_id:
+        err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+        if err:
+            return err
 
     raw = generate_token()
     tid = uuid.uuid4().hex
@@ -6089,6 +6102,12 @@ async def admin_create_channel(request: Request) -> JSONResponse:
     # Verify user exists
     if storage.get_user(user_id) is None:
         return JSONResponse({"error": "User not found"}, status_code=404)
+
+    # Who writes from the linked account acts as this person.
+    if request.state.auth_result.user_id != user_id:
+        err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+        if err:
+            return err
 
     # Check for existing mapping
     existing = storage.get_channel_user(channel_type, channel_user_id)
@@ -7053,6 +7072,10 @@ async def admin_create_role(request: Request) -> JSONResponse:
                 status_code=400,
             )
 
+    err = _refuse_beyond_own(request, _split_permissions(permissions))
+    if err:
+        return err
+
     # Check for duplicate name
     if storage.get_role_by_name(name) is not None:
         return JSONResponse({"error": f"Role '{name}' already exists"}, status_code=409)
@@ -7115,6 +7138,14 @@ async def admin_update_role(request: Request) -> JSONResponse:
                 )
         updates["permissions"] = raw_perms
 
+        old = set(storage.effective_role_permissions(role_id)["effective"])
+        new = _split_permissions(raw_perms)
+        err = _refuse_beyond_own(request, old ^ new) or _check_admin_lockout(
+            storage, lambda _, rights_of: rights_of.update({role_id: new})
+        )
+        if err:
+            return err
+
     storage.update_role(role_id, **updates)
 
     audit_uid, ip = _audit_context(request)
@@ -7143,6 +7174,13 @@ async def admin_delete_role(request: Request) -> JSONResponse:
         return JSONResponse({"error": "Role not found"}, status_code=404)
     if existing.get("builtin"):
         return JSONResponse({"error": "Cannot delete builtin role"}, status_code=400)
+
+    rights = set(storage.effective_role_permissions(role_id)["effective"])
+    err = _refuse_beyond_own(request, rights) or _check_admin_lockout(
+        storage, lambda _, rights_of: rights_of.pop(role_id, None)
+    )
+    if err:
+        return err
 
     storage.delete_role(role_id)
 
@@ -7178,53 +7216,62 @@ async def admin_role_effective(request: Request) -> JSONResponse:
     return JSONResponse(storage.effective_role_permissions(role_id))
 
 
-def _check_admin_lockout(
-    storage: Any,
-    role_id: str,
-    grants: set[str],
-    revokes: set[str],
-) -> JSONResponse | None:
-    """Refuse override changes that would leave nobody with admin.roles.
+_FULL_ADMIN = frozenset(p for p in _VALID_PERMISSIONS if p.startswith("admin."))
 
-    ``admin.roles`` is the only permission whose loss is self-locking —
-    without it, no user can reach the Roles tab to undo the change.  Other
-    revoked permissions (``model.skills.write``, ``admin.skills``, etc.)
-    can always be restored by an admin, so they don't get this guard.
 
-    PUT-replace semantics on ``set_role_overrides`` mean the lockout
-    surface isn't just "did the new payload revoke admin.roles" — it's
-    also "did the new payload omit a previously-granted admin.roles
-    override."  Either path lands at the same effective state, so the
-    check computes the post-PUT effective set on the target role and
-    falls through to a bulk users_with_permission query for any user
-    who retains the perm via another role.
+def _split_permissions(text: str | None) -> set[str]:
+    return {p.strip() for p in (text or "").split(",") if p.strip()}
 
-    Two queries total (one ``get_role`` for the target's baseline, one
-    join over ``user_roles ⋈ roles`` plus IN-fetch on overrides for the
-    builtin role ids), regardless of cluster user/role count.  Caller
-    is expected to wrap this in ``asyncio.to_thread`` since both
-    SQLite and asyncpg-via-sync-wrapper open new connections.
+
+def _refuse_beyond_own(request: Request, rights: set[str]) -> JSONResponse | None:
+    """Refuse to give, take or act with rights the caller does not hold.
+
+    Who has the full administration may handle all of them: ``model.skills.write``
+    is in no role until an administrator adds it.
     """
-    role = storage.get_role(role_id)
-    if role is None:
-        return None  # caller already validated existence; defensive no-op
-    baseline = {p.strip() for p in (role.get("permissions") or "").split(",") if p.strip()}
-    # Simulate the proposed PUT on the target role.  If admin.roles
-    # survives there, every user assigned to the target keeps it; we're
-    # done.
-    target_effective = (baseline | grants) - revokes
-    if "admin.roles" in target_effective:
+    auth: AuthResult = request.state.auth_result
+    if auth.has_scope("service") or auth.permissions >= _FULL_ADMIN:
         return None
-    # admin.roles is leaving the target role.  Only need a single user
-    # who still holds it through some OTHER role to keep the cluster
-    # recoverable.  ``exclude_role_id`` makes that one SQL question
-    # instead of N+M round-trips.
-    if storage.users_with_permission("admin.roles", exclude_role_id=role_id):
+    missing = rights - auth.permissions
+    if not missing:
         return None
     return JSONResponse(
-        {"error": "Then nobody could change roles any more"},
-        status_code=409,
+        {"error": f"This includes permissions you do not hold: {', '.join(sorted(missing))}"},
+        status_code=403,
     )
+
+
+def _check_admin_lockout(
+    storage: Any, change: Callable[[dict[str, set[str]], dict[str, set[str]]], object]
+) -> JSONResponse | None:
+    """Refuse a change that takes the full administration from its last holder.
+
+    ``change`` gets the role ids of each person and the rights of each role, and
+    does to them what is about to be stored.  Nobody can give a right that nobody
+    holds, so a lost one would stay lost.  Where nobody has all of it (rights were
+    taken from the Admin role), those who can still manage people and roles count.
+
+    Callers store the change without an ``await`` in between, or two changes at
+    once could each rely on the other person.
+    """
+    roles_of = storage.role_ids_by_user()
+    rights_of = {
+        role["role_id"]: set(storage.effective_role_permissions(role["role_id"])["effective"])
+        for role in storage.list_roles()
+    }
+
+    def held() -> list[set[str]]:
+        return [set().union(*(rights_of.get(r, set()) for r in ids)) for ids in roles_of.values()]
+
+    before = held()
+    change(roles_of, rights_of)
+    after = held()
+    for rights in (_FULL_ADMIN, {"admin.users", "admin.roles"}, {"admin.roles"}):
+        if any(h >= rights for h in before) and not any(h >= rights for h in after):
+            return JSONResponse(
+                {"error": "Somebody has to keep the full administration"}, status_code=409
+            )
+    return None
 
 
 async def admin_role_overrides(request: Request) -> JSONResponse:
@@ -7276,16 +7323,17 @@ async def admin_role_overrides(request: Request) -> JSONResponse:
     # Strip no-ops: grants already in baseline and revokes not in baseline both
     # have zero effect on the merged set. Storing them wastes rows and clutters
     # the audit detail without changing behavior.
-    baseline = {p.strip() for p in (existing.get("permissions") or "").split(",") if p.strip()}
+    baseline = _split_permissions(existing.get("permissions"))
     grants = grants - baseline
     revokes = revokes & baseline
 
-    # Block in a worker thread — even bulk-querying the lockout state
-    # touches sync DB connections (SQLite open, asyncpg sync wrapper)
-    # and should never run inline on the asyncio event loop.
-    lockout = await asyncio.to_thread(_check_admin_lockout, storage, role_id, grants, revokes)
-    if lockout is not None:
-        return lockout
+    old = set(storage.effective_role_permissions(role_id)["effective"])
+    new = (baseline | grants) - revokes
+    err = _refuse_beyond_own(request, old ^ new) or _check_admin_lockout(
+        storage, lambda _, rights_of: rights_of.update({role_id: new})
+    )
+    if err:
+        return err
 
     audit_uid, ip = _audit_context(request)
     storage.set_role_overrides(role_id, grants, revokes, created_by=audit_uid)
@@ -7365,15 +7413,9 @@ async def admin_assign_role(request: Request) -> JSONResponse:
     # silently bypass the subset gate by granting a perm to e.g.
     # builtin-operator before assigning that role to a new user.
     target_perms = set(storage.effective_role_permissions(role_id)["effective"])
-    if (
-        auth_result
-        and auth_result.permissions
-        and not target_perms.issubset(auth_result.permissions)
-    ):
-        return JSONResponse(
-            {"error": "Cannot assign role with permissions you do not hold"},
-            status_code=403,
-        )
+    err = _refuse_beyond_own(request, target_perms)
+    if err:
+        return err
 
     storage.assign_role(user_id, role_id, assigned_by=audit_uid)
     record_audit(
@@ -7410,6 +7452,14 @@ async def admin_unassign_role(request: Request) -> JSONResponse:
     # Prevent self-modification
     if audit_uid and audit_uid == user_id:
         return JSONResponse({"error": "Cannot modify own role assignments"}, status_code=403)
+
+    if storage.get_role(role_id) is not None:
+        rights = set(storage.effective_role_permissions(role_id)["effective"])
+        err = _refuse_beyond_own(request, rights) or _check_admin_lockout(
+            storage, lambda roles_of, _: roles_of.get(user_id, set()).discard(role_id)
+        )
+        if err:
+            return err
 
     if storage.unassign_role(user_id, role_id):
         record_audit(
