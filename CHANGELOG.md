@@ -21,7 +21,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Agents no longer get the server's secrets handed to them.** Experiments, coding
   agents, and git in an agent's repository were started with the server's whole
   environment. They now get one without secrets; coding agents keep their login
-  variables (`PEBBLE_AGENT_ENV` adds more) and the git token of the person who asked.
+  variables (`PEBBLE_AGENT_ENV` adds more).
+- **Agents can no longer read the git token.** Git reaches the bound repository
+  through the server, which adds the token. `gh` inside a coding agent has no login any
+  more: agents commit and push, and `publish_work` opens the pull request. Private
+  submodules and other private repositories are not available during a run.
 - **A coding agent uses the git token of the person who asked, or none.** Before, git
   inside it used the instance's token, also for people without the `code_push`
   permission.

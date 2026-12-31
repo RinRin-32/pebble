@@ -190,15 +190,23 @@ read as "use key auth" and shadow an OAuth login.
 
 The coding agents get the usual login variables (`ANTHROPIC_API_KEY`,
 `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`,
-`CODEX_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`) and the git token of the
-person who asked, but none of the server's other secrets. If yours needs another
+`CODEX_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`), but none of the server's
+other secrets. If yours needs another
 variable, name it in `PEBBLE_AGENT_ENV` (separated by commas). It also has to be
 in the node's `environment:`.
 
 Commands of all agents run as the same user in the node. So every command can read
-the logins in `/home/turnstone`, and the keys and the git token of a coding agent
-while it runs. Use logins you can revoke, and a git token limited to the
-repositories pebble works on.
+the logins in `/home/turnstone`, and the keys of a coding agent while it runs. Use
+logins you can revoke.
+
+**The git token is never given to an agent, or to git.** While a coding agent runs,
+git can fetch and push the bound repository through an address on localhost, and the
+server adds the token of the person who asked. Another command that finds this
+address can use it for the same repository until the run ends, but cannot learn the
+token. Other private repositories, private submodules included, are not available.
+
+`gh` has no login. `publish_work` opens the pull request, in the registered
+repository; for a fork, that is the fork itself.
 
 ### `PEBBLE_CLAUDE_BARE`
 

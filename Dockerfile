@@ -22,8 +22,7 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/docker
 #
 # gh is here for the DISPATCHED AGENTS rather than for pebble itself: asked to
 # open a pull request, the agent CLIs reach for `gh pr create` on their own,
-# and flail if it is missing.  It authenticates straight from GH_TOKEN — no
-# login step, no config file — so the same token that pushes also opens PRs.
+# and flail if it is missing.  It has no login: pebble opens pull requests.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq5 git curl jq man-db manpages procps file ripgrep ffmpeg \
     gh \

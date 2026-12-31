@@ -1,0 +1,282 @@
+"""Let git use a token without seeing it.
+
+Git runs in repositories that agents can edit, next to agents' commands and as
+the same user, so a token given to it can be read.  Instead the server listens
+on localhost for as long as one operation takes.  Git is told to use that
+address for one repository; the server adds the token and passes the request on.
+
+While it is open, another command that finds the address can use it for the
+same repository.  It never gets the token, and nothing works after the end.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import os
+import re
+import secrets
+import tempfile
+import threading
+from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+import httpx
+
+from pebble.core.git_identity import (
+    ResolvedCredential,
+    git_user,
+    identity_env,
+    redact_credential,
+    url_has_userinfo,
+)
+from pebble.core.log import get_logger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+log = get_logger(__name__)
+
+_FETCH = "git-upload-pack"
+_PUSH = "git-receive-pack"
+_CHUNK = 64 * 1024
+_TIMEOUT = httpx.Timeout(300, connect=30)
+#: The only headers passed on, each way.
+_REQUEST_HEADERS = ("Accept", "Content-Type", "Content-Encoding", "Git-Protocol", "User-Agent")
+_RESPONSE_HEADERS = ("Content-Type", "Content-Encoding", "Cache-Control")
+_REPO_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+){2,}")
+
+
+@dataclass(frozen=True)
+class GitAccess:
+    #: Environment for git, or for a program that runs git.
+    env: dict[str, str]
+    #: Puts the real address back into output and removes the token.
+    clean: Callable[[str], str]
+
+
+def repo_base(url: str, host: str) -> str:
+    """``https://host/owner/name`` for a repository on *host*, else ""."""
+    parts = urlsplit((url or "").strip())
+    path = parts.path.rstrip("/").removesuffix(".git")
+    if (
+        parts.scheme != "https"
+        or url_has_userinfo(url)
+        or parts.netloc.lower() != host.lower()
+        or parts.query
+        or parts.fragment
+        or not _REPO_PATH.fullmatch(path)
+        or {".", ".."} & set(path.split("/"))
+    ):
+        return ""
+    return f"https://{parts.netloc}{path}"
+
+
+def _client() -> httpx.Client:
+    return httpx.Client(timeout=_TIMEOUT, follow_redirects=False)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, base: str, cred: ResolvedCredential, *, push: bool) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.prefix = f"/{secrets.token_urlsafe(32)}/repo"
+        self.base = base
+        self.services = (_FETCH, _PUSH) if push else (_FETCH,)
+        self.closed = threading.Event()
+        login = f"{git_user(cred)}:{cred.token}".encode()
+        self.authorization = "Basic " + base64.b64encode(login).decode()
+        self.client = _client()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        """A client that went away, mostly.  The default prints a traceback."""
+        log.debug("git_proxy.request_failed", exc_info=True)
+
+    @property
+    def address(self) -> str:
+        return f"http://127.0.0.1:{self.server_address[1]}{self.prefix}"
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: _Server
+    protocol_version = "HTTP/1.1"
+    timeout = 300
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        """Nothing: the path holds the secret address."""
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._pass_on()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._pass_on()
+
+    def _refuse(self, status: int, why: str) -> None:
+        body = f"{why}\n".encode()
+        self.close_connection = True
+        self.send_response(status)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _target(self) -> str:
+        """What git asks for inside the repository, "" if not allowed."""
+        prefix = self.server.prefix.encode()
+        path = self.path.encode()
+        if not secrets.compare_digest(path[: len(prefix)], prefix):
+            return ""
+        rest = path[len(prefix) :].decode()
+        for service in self.server.services:
+            wanted = f"/info/refs?service={service}" if self.command == "GET" else f"/{service}"
+            if rest in (wanted, f".git{wanted}"):
+                return rest
+        return ""
+
+    def _body(self) -> Iterator[bytes]:
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            while size := int(self.rfile.readline(100).split(b";")[0], 16):
+                yield from self._read(size)
+                self.rfile.readline(10)
+            self.rfile.readline(10)
+        else:
+            yield from self._read(int(self.headers.get("Content-Length") or 0))
+
+    def _read(self, size: int) -> Iterator[bytes]:
+        while size > 0:
+            data = self.rfile.read(min(size, _CHUNK))
+            if not data or self.server.closed.is_set():
+                raise ConnectionError("request ended early")
+            size -= len(data)
+            yield data
+
+    def _send(self, target: str) -> contextlib.AbstractContextManager[httpx.Response]:
+        headers = {n: v for n in _REQUEST_HEADERS if (v := self.headers.get(n))}
+        headers["Authorization"] = self.server.authorization
+        # Passed through as it comes, so do not ask for more than git did.
+        headers["Accept-Encoding"] = self.headers.get("Accept-Encoding") or "identity"
+        return self.server.client.stream(
+            self.command,
+            self.server.base + target,
+            headers=headers,
+            content=self._body() if self.command == "POST" else None,
+        )
+
+    def _moved(self, response: httpx.Response, target: str) -> str:
+        """New base of a renamed repository, if it is on the same host."""
+        to = response.headers.get("Location", "")
+        path = target.removeprefix(".git")
+        if self.command != "GET" or not response.is_redirect or not to.endswith(path):
+            return ""
+        return repo_base(to.removesuffix(path), urlsplit(self.server.base).netloc)
+
+    def _pass_on(self) -> None:
+        target = self._target()
+        if not target or self.server.closed.is_set():
+            self._refuse(403, "pebble: only the repository of this operation is available")
+            return
+        started = False
+        try:
+            with self._send(target) as response:
+                moved = self._moved(response, target)
+                if not moved:
+                    started = True
+                    self._answer(response)
+            if moved:
+                self.server.base = moved
+                with self._send(target) as response:
+                    started = True
+                    self._answer(response)
+        except (httpx.HTTPError, OSError, ValueError) as exc:
+            self.close_connection = True
+            log.debug("git_proxy.failed", error=type(exc).__name__)
+            if not started:
+                with contextlib.suppress(OSError):
+                    self._refuse(502, "pebble: the git host could not be reached")
+
+    def _answer(self, response: httpx.Response) -> None:
+        if response.status_code == 401:
+            # Git would ask for a password for this address.
+            self._refuse(403, "pebble: the git host did not accept the token")
+            return
+        if response.is_redirect:
+            self._refuse(502, "pebble: the git host sent a redirect")
+            return
+        self.close_connection = True
+        self.send_response(response.status_code)
+        for name in _RESPONSE_HEADERS:
+            if value := response.headers.get(name):
+                self.send_header(name, value)
+        self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        for data in response.iter_raw():
+            if self.server.closed.is_set():
+                raise ConnectionError("operation is over")
+            self.wfile.write(b"%x\r\n%b\r\n" % (len(data), data))
+        self.wfile.write(b"0\r\n\r\n")
+
+
+def _config_file(address: str, base: str) -> str:
+    """Git config that sends *base* to *address*, after the person's own config.
+
+    A file, because agent CLIs may drop variables with KEY in their name, which
+    git's other way (``GIT_CONFIG_KEY_0``) needs.
+    """
+    fd, path = tempfile.mkstemp(prefix="pebble-git-", suffix=".config")
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(
+            "[include]\n\tpath = ~/.config/git/config\n\tpath = ~/.gitconfig\n"
+            f'[url "{address}"]\n\tinsteadOf = {base}\n'
+        )
+    return path
+
+
+@contextlib.contextmanager
+def git_access(
+    cred: ResolvedCredential,
+    repo_url: str,
+    *,
+    push: bool = False,
+    base_env: dict[str, str] | None = None,
+) -> Iterator[GitAccess]:
+    """Environment in which git can reach *repo_url* as *cred*.
+
+    Without a credential, or for a repository on another host, git runs without
+    one: public repositories work, private ones fail.
+    """
+    env = identity_env(cred, base_env)
+    base = repo_base(repo_url, cred.host) if cred.ok else ""
+    if not base:
+        yield GitAccess(env, lambda text: redact_credential(text, cred))
+        return
+
+    server = _Server(base, cred, push=push)
+    config = ""
+    try:
+        config = _config_file(server.address, base)
+        env["GIT_CONFIG_GLOBAL"] = config
+        # A proxy for the outside must not be asked for localhost.
+        for name in ("no_proxy", "NO_PROXY"):
+            env[name] = ",".join(filter(None, (env.get(name), "127.0.0.1")))
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        )
+        thread.start()
+        address = server.address
+        try:
+            yield GitAccess(env, lambda text: redact_credential(text.replace(address, base), cred))
+        finally:
+            server.closed.set()
+            server.shutdown()
+            thread.join()
+    finally:
+        server.server_close()
+        server.client.close()
+        if config:
+            with contextlib.suppress(OSError):
+                os.unlink(config)

@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from pebble.core import env as env_mod
-from pebble.core import git_identity as gi
 from pebble.core import login_mounts
 
 CORE = Path(env_mod.__file__).parent
@@ -126,34 +125,9 @@ class TestDispatchedAgent:
     def test_no_server_secrets(self, tmp_path: Path) -> None:
         _assert_clean(self._run(tmp_path, None))
 
-    def test_the_persons_token_is_not_replaced_by_the_instances(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_no_git_token(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
-        cred = gi.ResolvedCredential("users-token", "github.com", "someone", "user")
-        out = self._run(tmp_path, gi.env_for_credential(cred, env_mod.agent_cli_env()))
-        assert "PEBBLE_GIT_TOKEN=users-token" in out
-        assert "instance-token" not in out
-
-    def test_nobodys_token_means_no_token(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("PEBBLE_GIT_TOKEN", "instance-token")
-        cred = gi.ResolvedCredential("", "github.com", "", "none")
-        out = self._run(tmp_path, gi.env_for_credential(cred, env_mod.agent_cli_env()))
-        assert "instance-token" not in out
-
-
-def test_askpass_does_not_use_a_folder_somebody_else_made(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(gi.tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(gi, "_askpass_cache", None)
-    planted = tmp_path / "pebble-git"
-    planted.mkdir()
-    path = gi._askpass_path()
-    assert path is not None and planted not in Path(path).parents
-    assert Path(path).parent.stat().st_mode & 0o777 == 0o700
+        assert "instance-token" not in self._run(tmp_path, None)
 
 
 def test_filter_helper_does_not_import_from_the_working_directory(
