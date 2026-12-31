@@ -37,6 +37,7 @@ import { mountHistory } from "./history.js";
 import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
 import { BrowserPanel } from "./browser_view.js";
+import { LiveView } from "./live_view.js";
 import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
 
 function make(tag, className, text) {
@@ -1198,10 +1199,11 @@ async function mountShell() {
     }
   };
 
-  // The live view of a chat's browser, as a tab of the side panel.
+  // What a chat's agent sees, as a tab of the side panel.
   const browserPanel = new BrowserPanel(rightPanel, {
     isWide: () => window.innerWidth >= FULLSCREEN_BELOW,
     nameOf: wsTitle,
+    view: () => new LiveView(() => rightPanel.close()),
   });
   pm.onActiveChange(() =>
     browserPanel.focusOn(pm.getActive(), (type, id) => pm.getPane(type, id)),
@@ -1251,7 +1253,8 @@ async function mountShell() {
     setRowBadge,
     inEditable,
     openPreview,
-    openBrowser: (ctx, auto) => browserPanel.open(ctx, auto),
+    hasSide: () => rightPanel.hasRoom(),
+    openBrowser: (ctx, auto, turn) => browserPanel.open(ctx, auto, turn),
     followBrowser: (ctx) => browserPanel.follow(ctx),
   };
 

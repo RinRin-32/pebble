@@ -90,9 +90,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   every bit of typing, naming the button and the page. The browser can reach
   the public internet only, never your own network. Off until you start the
   `browser` profile of the compose stack.
-- **Watch the browser.** When an agent uses the browser, the page appears live
-  beside the chat, with its address and a mark where the agent clicks. On a
-  phone the chat shows a small picture that opens full screen. Rebuild the
+- **See what the agent sees.** When an agent uses the browser or an app on your
+  Mac, a window opens over the chat with the live page, or the picture of each
+  step, and a mark where it clicks. Move it, resize it, make it small, dock it to
+  the side or stop the agent from it. On a phone a small picture stands above the
+  message box and opens full screen. Pictures of your Mac go to you alone, also
+  in shared chats. For the browser, rebuild the
   `browser` and `browser-gateway` containers for it.
 - **Take the browser over.** In your own chats you can use the page yourself,
   with mouse, keyboard or touch, while the agent waits. What you type is not

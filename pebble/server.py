@@ -1724,6 +1724,23 @@ async def browser_view_socket(websocket: WebSocket) -> None:
     await relay(websocket, base, ws_id, user_id, owner=owner)
 
 
+async def computer_view(request: Request) -> JSONResponse:
+    """GET /v1/api/workstreams/{ws_id}/computer — the newest picture of the owner's Mac.
+
+    Only for the chat's owner in person, also in a shared chat.
+    """
+    from pebble.core.web_helpers import owns_workstream
+
+    ws_id = request.path_params["ws_id"]
+    mgr: SessionManager = request.app.state.workstreams
+    headers = {"Cache-Control": "no-store"}
+    if not await asyncio.to_thread(owns_workstream, request, ws_id, mgr):
+        return JSONResponse({"error": "Not found"}, status_code=404, headers=headers)
+    live = mgr.get(ws_id)
+    view = live.session.computer_view if live and live.session else None
+    return JSONResponse({"view": view}, headers=headers)
+
+
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
     """Count workstream states for health/metrics endpoints."""
     counts = dict.fromkeys(("idle", "thinking", "running", "attention", "error"), 0)
@@ -4991,6 +5008,7 @@ def create_app(
     v1_routes.append(Route("/api/tts", text_to_speech, methods=["POST"]))
     v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/voice", voice_socket))
     v1_routes.append(WebSocketRoute("/api/workstreams/{ws_id}/browser", browser_view_socket))
+    v1_routes.append(Route("/api/workstreams/{ws_id}/computer", computer_view))
     # Full access: arm/disarm/read on a live session.  The interactive pane
     # calls this through its transport base, so the console reaches it via
     # the /node/{id} proxy with the user's identity re-minted.  Authority

@@ -53,30 +53,30 @@ function make(tag, cls, text) {
   return n;
 }
 
-// Pointer drag with capture + one update per animation frame.  `onDrag(dx)`
+// Pointer drag with capture + one update per animation frame.  `onDrag(dx, dy)`
 // gets the offset from the drag origin; `onEnd()` fires once.
-function attachDrag(handle, { onStart, onDrag, onEnd }) {
+export function attachDrag(handle, { onStart, onDrag, onEnd }) {
   handle.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const origin = e.clientX;
+    const origin = { x: e.clientX, y: e.clientY };
     let latest = origin;
     let raf = 0;
     if (handle.setPointerCapture && e.pointerId != null) handle.setPointerCapture(e.pointerId);
     onStart && onStart();
     const move = (ev) => {
-      latest = ev.clientX;
+      latest = { x: ev.clientX, y: ev.clientY };
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        onDrag(latest - origin);
+        onDrag(latest.x - origin.x, latest.y - origin.y);
       });
     };
     const up = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("lostpointercapture", up);
-      onDrag(latest - origin);
+      onDrag(latest.x - origin.x, latest.y - origin.y);
       onEnd && onEnd();
     };
     handle.addEventListener("pointermove", move);

@@ -61,6 +61,7 @@ import { streamingRender, streamingRenderFinalize } from "./renderer.js";
 import { setMarkdown, operatorSourceLabel } from "./utils.js";
 import { openVoiceMode } from "./voice.js";
 import { buildBrowserCard, holdsBrowser } from "./browser_view.js";
+import { LiveWindow } from "./live_view.js";
 import {
   OVERFLOW_TRIP_COUNT,
   OVERFLOW_TRIP_WINDOW_MS,
@@ -201,8 +202,10 @@ const INTERACTIVE_DEFAULT_HOST = {
   // the preview pane beside this one; a bare pane keeps the transcript chip
   // as the only affordance.
   onPreview() {},
-  // Open the live view of this chat's browser (the shell's side panel).
-  onBrowser() {},
+  // Show what the agent sees in the shell's side panel, if there is one.
+  onSide() {
+    return "";
+  },
 };
 
 // The SSE overflow-recovery limiter (storm-guard threshold, cooldown-ladder
@@ -707,6 +710,7 @@ class Pane {
       !(document.activeElement === this.inputEl && this.inputEl.value);
     this._reconcileSendDisabled();
     this._syncVoiceApproval();
+    this._live.approvals();
   }
 
   // Voice mode covers the chat, so it shows the oldest open approval itself.
@@ -764,7 +768,7 @@ class Pane {
   // somebody types: the rest of it, perhaps a password, would land elsewhere.
   _mayMoveFocus() {
     const at = document.activeElement;
-    if (holdsBrowser() || (at && at.closest && at.closest(".browser-view")))
+    if (holdsBrowser() || (at && at.closest && at.closest(".browser-view, .live-window")))
       return false;
     if (at && at === this.inputEl) return !at.value;
     return !isField(at);
@@ -1106,6 +1110,8 @@ class Pane {
     // in another field is no answer, and a button has its own Enter.
     this.el.addEventListener("keydown", (e) => {
       if (!this.pendingApproval || !this.approvalBlockEl) return;
+      // What is typed into the live view is never an answer.
+      if (this._live.root.contains(e.target)) return;
       if (e.isComposing) return;
       if (isField(e.target) && !e.target.classList.contains("conv-feedback"))
         return;
@@ -1347,6 +1353,18 @@ class Pane {
     this.inputEl = this.composer.inputEl;
     this.sendBtn = this.composer.sendBtn;
     this.stopBtn = this.composer.stopBtn;
+    this._live = new LiveWindow({
+      ctx: { base: this._base, wsId: this.wsId },
+      el: this.el,
+      area: this.messagesEl,
+      before: this.statusBarEl,
+      stopBtn: this.stopBtn,
+      stop: () => this.cancelGeneration(),
+      cards: () =>
+        [...this.approvalCycles.values()].flatMap((entry) => entry.blockEls),
+      hasSide: () => !!(window.TS_SHELL && window.TS_SHELL.hasSide?.()),
+      side: (auto, turn) => this._host.onSide(this, auto, turn),
+    });
     // Lazy wsId read \u2014 a tab swap (Pane re-bound to a new workstream)
     // changes the closure target without re-instantiating the controllers.
     this.attachments = createAttachmentController({
@@ -2086,8 +2104,13 @@ class Pane {
         this._proc.noteResult(evt.call_id || "", evt);
         break;
 
+      case "computer_view":
+        this._live.computerMoved();
+        break;
+
       case "turn_start":
         this._proc.onTurnStart(evt.turn_id, evt._ts);
+        this._live.turnStarted(evt.turn_id);
         break;
 
       case "turn_end":
@@ -3942,17 +3965,18 @@ class Pane {
     const row = this._toolRow(callId);
     if (!row) return;
     if (!this._browserCard)
-      this._browserCard = buildBrowserCard(
-        { base: this._base, wsId: this.wsId },
-        () => this._host.onBrowser(false),
-      );
+      this._browserCard = buildBrowserCard(() => {
+        this._live.used("browser");
+        this._live.open(false);
+      });
     const stick = this.isNearBottom();
     // In the group but outside its body, which folds away when the turn ends.
     const group = row.closest(".pb-pgroup") || row.closest(".conv-batch");
     if (group && this._browserCard.parentNode !== group)
       group.append(this._browserCard);
     this.scrollToBottom(stick);
-    if (live && this._host.isFocused(this)) this._host.onBrowser(true);
+    if (live) this._live.use("browser");
+    else this._live.used("browser");
   }
 
   appendToolOutput(callId, name, output, isError, preview) {
@@ -5200,14 +5224,13 @@ function createInteractivePane(root, wsId, opts) {
         window.TS_APP.onConsentDetected(server);
       }
     },
-    // The live view of this chat's browser; `auto` when the agent just used it.
-    onBrowser(auto) {
-      if (
-        window.TS_SHELL &&
-        typeof window.TS_SHELL.openBrowser === "function"
-      ) {
-        window.TS_SHELL.openBrowser({ base: base, wsId: wsId }, auto);
-      }
+    // What the agent sees, in the side panel; `auto` when it just started.  The
+    // panel follows the focused chat, so another one only offers it.
+    onSide(pane, auto, turn) {
+      if (auto && !this.isFocused(pane)) return "closed";
+      return window.TS_SHELL && window.TS_SHELL.openBrowser
+        ? window.TS_SHELL.openBrowser({ base: base, wsId: wsId }, auto, turn)
+        : "";
     },
     // Preview descriptors open the shell's preview pane beside this one.
     // Bridged through the TS_SHELL seam (mountShell defines it) with THIS
@@ -5258,6 +5281,7 @@ function createInteractivePane(root, wsId, opts) {
     // Re-auth fan-out: reconnect the stream.  A dead controller stays dead —
     // recovery is the shell's revive path (which may need a different node).
     onLogin() {
+      pane._live.forget();
       if (connected && !dead) pane._loadHistoryThenConnect(wsId);
     },
     // Terminal-state surface for the shell: `isDead()` gates revive-vs-connect
@@ -5280,7 +5304,7 @@ function createInteractivePane(root, wsId, opts) {
       pane.disconnectSSE();
       if (pane._voiceMode) pane._voiceMode.close();
       pane._approval.stop();
-      if (pane._browserCard) pane._browserCard.release();
+      pane._live.release();
       // The document-level visibilitychange listener holds a strong ref
       // to the pane — leaving it registered would both leak the pane and
       // let a show edge reopen a stream for a destroyed controller.

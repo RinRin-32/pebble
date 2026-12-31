@@ -272,7 +272,7 @@ def plan_steps(raw: Any, view: dict[str, Any], *, vision: bool) -> list[Step]:
                 step.params.update(role=role, name=name, box=_box(step.element))
         except ValueError as e:
             raise ValueError(f"step {n}: {e}") from None
-        step.params.update(_place(view), n=n, of=len(raw), screenshot=vision and n == len(raw))
+        step.params.update(_place(view), n=n, of=len(raw), screenshot=vision)
         steps.append(step)
     if approval_text.too_long("\n".join(s.text for s in steps)):
         raise ValueError(f"the texts together are over {approval_text.MAX_LINES} lines; use fewer")
@@ -395,6 +395,27 @@ def format_view(
         f"{shown or ('(nothing matches)' if find else '(none)')}"
         f"{f'{chr(10)}{chr(10)}Note from the Mac: {note}' if note else ''}"
     )
+
+
+def mark_at(before: dict[str, Any], after: dict[str, Any], params: dict[str, Any]) -> Any:
+    """Where a step landed, in percent of the window; None if that is not known.
+
+    Positions count in the window the step was aimed at, so they say nothing about
+    one of another size.
+    """
+    x, y = _number(params.get("x")), _number(params.get("y"))
+    element = find_element(before, str(params.get("ref"))) if params.get("ref") else None
+    if element:
+        left, top, w, h = (_number(element.get(k)) for k in ("x", "y", "w", "h"))
+        if None not in (left, top, w, h):
+            x, y = (left or 0) + (w or 0) / 2, (top or 0) + (h or 0) / 2
+    size = [_number(before.get(k)) for k in ("width", "height")]
+    if x is None or y is None or size != [_number(after.get(k)) for k in ("width", "height")]:
+        return None
+    width, height = size
+    if not width or not height or not (0 <= x <= width and 0 <= y <= height):
+        return None
+    return {"left": 100 * x / width, "top": 100 * y / height}
 
 
 def screenshot(view: dict[str, Any], limit: int) -> str | None:
