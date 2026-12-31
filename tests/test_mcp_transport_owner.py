@@ -22,6 +22,7 @@ import asyncio
 import contextlib
 import threading
 import time
+import weakref
 from contextlib import asynccontextmanager
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -486,3 +487,23 @@ class TestScopeDisarmBackstop:
         assert r["live_still_armed"] and r["live_task_kept"]
         assert r["hostless_still_armed"]
         assert r["rate_limited_second"] == 0
+
+    def test_the_sweep_survives_a_dead_weak_proxy(self, running_loop_mgr) -> None:
+        """The walk meets every object of the process, also ones that raise
+        as soon as somebody asks for their class."""
+        mgr, loop, _ = running_loop_mgr
+
+        class _Gone:
+            pass
+
+        there = _Gone()
+        proxy = [weakref.proxy(there)]
+        del there
+        with pytest.raises(ReferenceError):
+            isinstance(proxy[0], int)
+
+        async def _sweep() -> int:
+            mgr._last_scope_disarm = float("-inf")
+            return mgr._maybe_disarm_orphaned_scopes("unit test")
+
+        assert _run(loop, _sweep()) == 0
