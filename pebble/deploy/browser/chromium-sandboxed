@@ -2,9 +2,11 @@
 # agent-browser adds --no-sandbox by itself inside a container.  Our container
 # is set up so that Chromium's sandbox works, so take the flag out again, and
 # send every request through the gateway, loopback included.
+# Its home is the profile folder, so downloads are thrown away with that.
 args=()
 for a in "$@"; do
   case "$a" in
+    --user-data-dir=*) export HOME="${a#*=}"; args+=("$a") ;;
     --no-sandbox | --disable-setuid-sandbox | --disable-namespace-sandbox | --disable-seccomp-filter-sandbox) ;;
     --proxy-server=* | --proxy-bypass-list=* | --proxy-pac-url=* | --no-proxy-server) ;;
     *) args+=("$a") ;;

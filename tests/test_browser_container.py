@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DIR = ROOT / "pebble/deploy/browser"
 
 
+sys.path.append(str(DIR))  # the container's files import each other
+
+
 def _load(name: str) -> Any:
     spec = importlib.util.spec_from_file_location(f"browser_{name}", DIR / f"{name}.py")
     assert spec is not None and spec.loader is not None
