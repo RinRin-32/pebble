@@ -688,6 +688,22 @@
   }
 }
 
+/* The way back, on every page that is not in the settings yet. */
+.admin-back {
+  align-self: flex-start;
+  margin: 0 0 10px -10px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  font: 14px var(--font-ui);
+  cursor: pointer;
+}
+.admin-back:hover {
+  color: var(--ink);
+}
+
 .admin-layout {
   display: flex;
   min-height: 0;

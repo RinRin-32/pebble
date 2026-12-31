@@ -547,10 +547,12 @@ function _reapplyBadges() {
 }
 
 /**
- * Keep the Manage section and the Admin pane in step with who is signed in:
- * both go when they sign out, and are built for the rights they then have.
+ * Keep the Admin pane and the Manage section (`root`; null where there is a
+ * settings page) in step with who is signed in: both go when they sign out,
+ * and are built for the rights they then have.
  */
-export function followRights(root, label, paneManager) {
+export function followRights(root, paneManager) {
+  const label = root && root.previousElementSibling;
   let builtFor = null;
   const closeAdmin = () => {
     const pane = paneManager.getPane("admin");
@@ -560,8 +562,10 @@ export function followRights(root, label, paneManager) {
     const rights = sessionStorage.getItem("turnstone_permissions") || "";
     if (rights === builtFor) return;
     builtFor = rights;
-    mountManage(root, paneManager);
-    label.hidden = !root.childElementCount;
+    if (root) {
+      mountManage(root, paneManager);
+      label.hidden = !root.childElementCount;
+    }
     const TS = window.TS_ADMIN;
     if (rights && !TS.isTabAllowed(TS.getActiveTab())) closeAdmin();
     else if (paneManager.getPane("admin")) TS.fill();
@@ -569,8 +573,10 @@ export function followRights(root, label, paneManager) {
   window.addEventListener("pebble:rights", build);
   window.addEventListener("pebble:signed-out", () => {
     builtFor = null;
-    root.replaceChildren();
-    label.hidden = true;
+    if (root) {
+      root.replaceChildren();
+      label.hidden = true;
+    }
     closeAdmin();
   });
   build();
