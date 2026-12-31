@@ -178,7 +178,10 @@ def _check_exposed_secrets() -> Check:
 
     found = protect.exposed_secrets()
     if found:
-        return Check("secrets", False, "; ".join(found), protect.FIX)
+        fixes = [protect.FIX] if any(not f.tool for f in found) else []
+        fixes += [protect.TOOL_FIX] if any(f.tool for f in found) else []
+        detail = "; ".join(f.what for f in found)
+        return Check("secrets", False, detail, " ".join(fixes), SEVERITY_OPTIONAL)
     return Check("secrets", True, "no process shows them to commands")
 
 
@@ -347,7 +350,7 @@ def format_report(checks: list[Check]) -> str:
         lines.append(f"{len(failed)} required check(s) failing — dispatch will not work.")
     elif degraded:
         lines.append(
-            f"Ready, with {len(degraded)} optional capability disabled "
+            f"Ready, with {len(degraded)} optional check(s) failing "
             "(dispatch degrades rather than breaking)."
         )
     else:

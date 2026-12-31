@@ -21,7 +21,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Agents no longer get the server's secrets handed to them.** Experiments, coding
   agents, and git in an agent's repository were started with the server's whole
   environment. They now get one without secrets; coding agents keep their login
-  variables (`PEBBLE_AGENT_ENV` adds more) and the git token of the person who asked.
+  variables (`PEBBLE_AGENT_ENV` adds more).
+- **Agents can no longer read the git token.** Git reaches the bound repository
+  through the server, which adds the token. `gh` inside a coding agent has no login any
+  more: agents commit and push, and `publish_work` opens the pull request. Private
+  submodules and other private repositories are not available during a run.
 - **A coding agent uses the git token of the person who asked, or none.** Before, git
   inside it used the instance's token, also for people without the `code_push`
   permission.
@@ -34,6 +38,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   `pebble-doctor` and the preflight warn about it.
 - Shells and logins in a node: `docker compose exec node-1 cleanenv -i …`, since
   `docker compose exec` alone shows the container's secrets to commands.
+- The image starts through `tini`, which drops `TMPDIR`, `LD_LIBRARY_PATH` and
+  `RES_OPTIONS` if you set them on the container. With `cap_drop`, drop `ALL` or
+  nothing: without only `NET_BIND_SERVICE`, commands can read the server's secrets.
 - Commands no longer get variables that hold a URL with a password in it, except
   proxies and package indexes.
 - **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
@@ -53,6 +60,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
   log. Migration 086. The new Devices tab lists your devices and disconnects
   them. See `docs/devices.md`.
+- **Your calendar and reminders.** With a phone or Mac connected that shares
+  them, agents can look things up, add events and reminders, and change them.
+  You are asked before every change, with its title and time.
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
   Chromium, reads them, clicks and types. You are asked before every click and
   every bit of typing, naming the button and the page. The browser can reach

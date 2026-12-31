@@ -230,3 +230,14 @@ def test_find_pem_dir_accepts_real_pem_layout(monkeypatch, mtls_setup):
     found = _load_script_module()._find_pem_dir()
     assert found is not None
     assert found.parent == pem_root
+
+
+def test_pem_root_noted_by_the_entrypoint(monkeypatch, tmp_path):
+    """The check runs without the container's environment (cleanenv -i)."""
+    monkeypatch.delenv("PEBBLE_TLS_PEM_DIR", raising=False)
+    monkeypatch.delenv("TURNSTONE_TLS_PEM_DIR", raising=False)
+    note = tmp_path / "tls-pem-dir"
+    note.write_text("/custom/tls")
+    module = _load_script_module()
+    monkeypatch.setattr(module, "_NOTED_ROOT", note)
+    assert str(module._pem_root()) == "/custom/tls"

@@ -22,8 +22,7 @@ RUN rm -f /etc/dpkg/dpkg.cfg.d/docker
 #
 # gh is here for the DISPATCHED AGENTS rather than for pebble itself: asked to
 # open a pull request, the agent CLIs reach for `gh pr create` on their own,
-# and flail if it is missing.  It authenticates straight from GH_TOKEN — no
-# login step, no config file — so the same token that pushes also opens PRs.
+# and flail if it is missing.  It has no login: pebble opens pull requests.
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     libpq5 git curl jq man-db manpages procps file ripgrep ffmpeg \
     gh tini libcap2-bin \
@@ -33,6 +32,8 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 # kernel refuses that for a process with a capability the reader lacks.  This one
 # is never switched on (+p, not +ep) and not passed on.  Mode 0711 alone is not
 # enough: Docker starts programs while it still has root's rights to files.
+# Drop all capabilities of the container or none (`cap_drop`): without only
+# NET_BIND_SERVICE neither of the two works, and both programs are readable.
 # - tini is process 1 and holds the whole environment.  It collects orphaned
 #   processes and passes signals on.
 # - cleanenv is `env` under another name.  Docker gives everything it starts in
@@ -79,6 +80,8 @@ COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # Data directory — SQLite DB is created in CWD
 WORKDIR /data
 RUN chown turnstone:turnstone /data
+# Where entrypoint.sh leaves a note for the health check.
+RUN install -d -o turnstone -g turnstone /run/pebble
 
 # Nix config only — the STORE itself is NOT baked in.  A ~1GB /nix layer made
 # the image heavy and, worse, ephemeral: every toolchain downloaded at runtime

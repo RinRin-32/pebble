@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -14,7 +15,12 @@ import pytest
 from pebble.core import computer
 from pebble.core import session as session_mod
 from pebble.core.devices import DeviceError, step_hash
-from pebble.core.session_routes import SessionEndpointConfig, make_approve_handler
+from pebble.core.session_routes import (
+    SessionEndpointConfig,
+    _make_dispatch_attempt,
+    make_approve_handler,
+    make_retry_handler,
+)
 from pebble.core.tools import TASK_AGENT_TOOLS
 from pebble.core.trajectory import EffectStatus
 from pebble.core.web_helpers import person_id
@@ -97,6 +103,89 @@ def test_a_watch_going_off_is_not_the_owner(session: Any, monkeypatch: pytest.Mo
 def _auth(user: str, source: str = "console-proxy", *scopes: str) -> Any:
     auth = SimpleNamespace(user_id=user, token_source=source, scopes=frozenset(scopes))
     return SimpleNamespace(state=SimpleNamespace(auth_result=auth))
+
+
+def _config(ws: Any) -> SessionEndpointConfig:
+    return SessionEndpointConfig(
+        permission_gate=None,
+        manager_lookup=lambda request: (SimpleNamespace(get=lambda ws_id: ws), None),  # type: ignore[arg-type,return-value]
+        tenant_check=None,
+        not_found_label="",
+        audit_action_prefix="workstream",
+    )
+
+
+def _sent_by(ws: Any, person: str) -> None:
+    attempt = _make_dispatch_attempt(
+        ws,
+        _config(ws),
+        ws.ui,
+        message="hi",
+        resolved_atts=[],
+        ordered_taken=[],
+        send_id="",
+        acting_uid="ann",
+        person=person,
+    )
+    assert attempt(ws.session)[0]
+
+
+def _chat() -> tuple[Any, list[str], threading.Event]:
+    """A chat of ann's whose turns note who is writing and wait to be let go."""
+    from pebble.core.workstream import Workstream
+
+    s = make_session(user_id="ann", ws_id="ws-1")
+    writers: list[str] = []
+    go = threading.Event()
+
+    def send(*args: Any, **kwargs: Any) -> None:
+        writers.append(s.person_writing)
+        go.wait(5)
+        writers.append(s.person_writing)
+
+    s.send = send  # type: ignore[method-assign]
+    return Workstream(id="ws-1", name="x", user_id="ann", ui=NullUI(), session=s), writers, go
+
+
+def _wait(check: Any) -> None:
+    end = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < end, "did not happen in time"
+        time.sleep(0.005)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [("ann", "ann", ["ann", "ann"]), ("ann", "", ["ann", ""]), ("", "ann", ["", ""])],
+)
+def test_a_message_from_no_person_ends_the_owners_turn(
+    first: str, second: str, expected: list[str], storage: Any
+) -> None:
+    """Both run under ann's id; a coordinator's is not ann writing."""
+    ws, writers, go = _chat()
+    ws.session.person_writing = "ann"  # left over from an earlier turn
+    _sent_by(ws, first)
+    _wait(lambda: writers)
+    _sent_by(ws, second)
+    go.set()
+    _wait(lambda: len(writers) == 2)
+    ws.worker_thread.join(5)
+    assert writers == expected
+
+
+@pytest.mark.parametrize(("source", "writer"), [("console-proxy", "ann"), ("coordinator", "")])
+def test_a_retry_counts_as_whoever_asked_for_it(source: str, writer: str, storage: Any) -> None:
+    ws, _, _ = _chat()
+    ws.session.person_writing = "somebody else"
+    ws.session.retry = lambda: "hi"
+    seen: list[str] = []
+    handler = make_retry_handler(
+        _config(ws), dispatch_retry=lambda ws, msg: seen.append(ws.session.person_writing)
+    )
+    request = _auth("ann", source, "write")
+    request.path_params = {"ws_id": "ws-1"}
+    asyncio.run(handler(request))
+    assert seen == [writer]
 
 
 def test_who_is_a_person() -> None:
@@ -326,6 +415,34 @@ def test_only_the_owner_can_say_yes(
     assert result[0][0] is (approved and status == 200)
     left = storage.take_device_grant("ws-1", "c1", "the-step", 60)
     assert left == (user if approved and status == 200 else "")
+
+
+def test_a_yes_that_comes_too_late_leaves_no_grant(storage: Any) -> None:
+    """Somebody else decided between looking the card up and answering it."""
+    ui = NullUI()
+    ui.ws_id = "ws-1"
+    card = {"cycle_id": "cy", "items": [_act_item()]}
+    ui.find_approval_cycle = lambda **k: card  # type: ignore[assignment,method-assign]
+    granted: list[str] = []
+
+    def too_late(*args: Any, **kwargs: Any) -> None:
+        granted.append(storage.take_device_grant("ws-1", "c1", "the-step", 60))
+        storage.add_device_grant("ws-1", "c1", "the-step", "ann")
+
+    ui.resolve_approval = too_late  # type: ignore[assignment,method-assign]
+    body = {"approved": True}
+
+    async def read() -> dict[str, Any]:
+        return body
+
+    request = _auth("ann", "jwt")
+    request.json = read
+    request.body = lambda: asyncio.sleep(0, json.dumps(body).encode())
+    request.path_params = {"ws_id": "ws-1"}
+    request.headers = {}
+    asyncio.run(make_approve_handler(_config(SimpleNamespace(ui=ui)))(request))
+    assert granted == ["ann"]  # it was there before the answer
+    assert storage.take_device_grant("ws-1", "c1", "the-step", 60) == ""
 
 
 @pytest.mark.parametrize("flags", [{}, {"human_only": False}, {"every_time": False}])
