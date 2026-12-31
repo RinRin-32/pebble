@@ -328,6 +328,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Schedules and watches are a page of the settings.** Each schedule has its own page with a
+  switch, its next time and its runs, and says why if it does not run. Times are chosen in
+  words as before; the next ones are shown in your own time.
 - **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
   begins with Coordinator. What you choose stays until the page is loaded again.
 - **The administration is only in the settings** (your icon). The Manage groups left the side

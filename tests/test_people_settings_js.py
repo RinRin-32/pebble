@@ -82,13 +82,19 @@ def _run(
     rights: str = _ALL,
     me: str = "ann",
     refuse: str = "",
+    also: dict[str, Any] | None = None,
     **answers: Any,
 ) -> dict[str, Any]:
     """Opens *page*, does *steps*; what was sent, said, opened and is shown."""
-    known = _ANSWERS | {f"{_BEN}/{name}": data for name, data in answers.items()}
+    known = _ANSWERS | {f"{_BEN}/{name}": data for name, data in answers.items()} | (also or {})
     code = "".join(
         (_ROOT / "console/static" / name).read_text("utf-8")
-        for name in ("people_settings.js", "role_settings.js", "access_settings.js")
+        for name in (
+            "people_settings.js",
+            "role_settings.js",
+            "access_settings.js",
+            "schedule_settings.js",
+        )
     )
     return _node(  # type: ignore[no-any-return]
         f"""

@@ -412,6 +412,7 @@
       lead: "What runs by itself.",
       icon: "M20.5 12a8.5 8.5 0 1 1-17 0a8.5 8.5 0 1 1 17 0M12 7v5l3 2",
       tabs: { schedules: "Schedules", watches: "Watches" },
+      load: "loadAutomation",
     },
     {
       id: "rules",
@@ -591,13 +592,14 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|tokens|chat-apps)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|tokens|chat-apps|schedule)-([\w-]+)$/.exec(id);
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
           role: ["roles", window.rolePage],
           tokens: ["tokens", window.tokensPage],
           "chat-apps": ["channels", window.chatAppsPage],
+          schedule: ["schedules", window.schedulePage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;
       }

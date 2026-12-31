@@ -270,6 +270,8 @@ class El {
   get textContent() { return this.own; }
   append(...k) { this.kids.push(...k); }
   replaceChildren(...k) { this.own = ""; this.kids = k; }
+  insertBefore(k, next) { this.kids.splice(this.kids.indexOf(next), 0, k); }
+  get firstChild() { return this.kids[0]; }
   get lastChild() { return this.kids[this.kids.length - 1]; }
   get childElementCount() { return this.kids.length; }
   setAttribute(k, v) { this.attrs[k] = v; }
