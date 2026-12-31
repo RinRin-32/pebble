@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pebble
-from pebble.core.browser import carries_data
+from pebble.core.browser import carries_data, search_carries_data
 
 # ---------------------------------------------------------------------------
 # Words in a call
@@ -151,7 +151,8 @@ def needs_person(item: dict[str, Any]) -> bool:
     args = item.get("func_args")
     if name in _OPENS and isinstance(args, dict) and carries_data(str(args.get("url", ""))):
         return True
-    if item.get("often"):  # one of many addresses of one site
+    # One of many addresses of one site, or found by agent_needs_person.
+    if item.get("often") or item.get("carries_data"):
         return True
     if name in _ONLY_PATH and isinstance(args, dict):
         args = args.get("path")
@@ -159,6 +160,20 @@ def needs_person(item: dict[str, Any]) -> bool:
     if sum(map(len, texts)) > _MAX_CHARS:
         return True
     return any(_touches(s, command=name in _RUNS_COMMANDS) for s in texts)
+
+
+def agent_needs_person(item: dict[str, Any]) -> bool:
+    """The same for a call that a sub-agent otherwise makes without the gate.
+
+    Searches and addresses are only checked for data.  The words for commands would
+    stop ordinary research, such as a search for "session cookies".
+    """
+    if item.get("func_name") == "web_search":
+        return search_carries_data(str(item.get("query", "")))
+    if item.get("func_name") == "web_fetch":
+        return bool(item.get("often")) or carries_data(str(item.get("url", "")))
+    args = {k: v for k, v in item.items() if k not in ("header", "preview")}
+    return needs_person({**item, "func_args": args})
 
 
 # ---------------------------------------------------------------------------

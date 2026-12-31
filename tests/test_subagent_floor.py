@@ -1,4 +1,4 @@
-"""What always asks in Auto asks for a sub-agent's calls too (docs/auto-approve.md)."""
+"""A sub-agent asks before a search or an address carries data out (docs/auto-approve.md)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from pebble.core import approval_mode, browser
+from pebble.core import approval_mode, auto_floor, browser
 from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage._registry import get_storage
 from pebble.core.tools import TASK_AGENT_TOOLS
@@ -79,6 +79,8 @@ class Chat:
             for cycle in list(self.ui._approval_cycles.values()):
                 if cycle.cycle_id not in self.seen:
                     self.seen.add(cycle.cycle_id)
+                    # In Auto the judge must not be able to answer for it either.
+                    assert all(map(auto_floor.needs_person, cycle.items))
                     self.cards += [i.get("url") or i.get("query") or "" for i in cycle.items]
                     self.ui.resolve_approval(self.answer, cycle_id=cycle.cycle_id)
             time.sleep(0.005)
@@ -131,15 +133,60 @@ def test_the_chat_and_its_sub_agents_count_together(chat: Chat) -> None:
     assert chat.cards == MANY[-1:]
 
 
-def test_a_search_asks_like_in_the_chat_and_reading_never(chat: Chat, tmp_path: Any) -> None:
+SEARCHES = [
+    "best chocolate chip cookies recipe",
+    "session cookies vs JWT",
+    "AWS IAM credentials best practice",
+    "how to use .env with docker compose",
+    "git push rejected non-fast-forward fix",
+    "what is in ~/.ssh/id_rsa",
+    "F1 champions 2019 2020 2021 2022",
+    "yen exchange rate 2024-01-01 2024-12-31",
+    "react@18.2.0 breaking changes",
+    "NSInternalInconsistencyException NSTableView",
+    "東京 天気 2026年12月31日",
+    "long but fine " * 21,
+]
+SEARCHES_WITH_DATA = [
+    "who is ann.lee@mail.example",
+    "ann@163.com",
+    "sk-proj-abc123def456ghi789jkl",
+    "card 4111 1111 1111 1111",
+    "card 4111-1111-1111-1111 2019 2020",
+    "call 090-1234-5678",
+    "a" * 61,
+    "plain words " * 26,
+]
+
+
+@pytest.mark.parametrize("query", [*SEARCHES, *SEARCHES_WITH_DATA])
+def test_only_a_search_with_data_asks(query: str) -> None:
+    item = {"func_name": "web_search", "query": query}
+    assert auto_floor.agent_needs_person(item) is (query in SEARCHES_WITH_DATA)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Cookies",
+        "https://docs.github.com/en/authentication/creating-a-personal-access-token",
+        "https://food.example/recipes/chocolate-chip-cookies",
+    ],
+)
+def test_words_in_an_address_or_a_question_do_not_ask(chat: Chat, url: str) -> None:
+    chat.agent(("web_fetch", {"url": url, "question": "How is .env read? ann@mail.example"}))
+    assert chat.ran == [url] and not chat.cards
+
+
+def test_a_search_with_data_asks_and_reading_never(chat: Chat, tmp_path: Any) -> None:
     file = tmp_path / ".env"
     file.write_text("x")
     chat.agent(
         ("web_search", {"query": "tides in Osaka"}),
-        ("web_search", {"query": "what is in ~/.ssh/id_rsa"}),
+        ("web_search", {"query": SEARCHES_WITH_DATA[0]}),
         ("read_file", {"path": str(file)}),
     )
-    assert chat.cards == ["what is in ~/.ssh/id_rsa"]
+    assert chat.cards == SEARCHES_WITH_DATA[:1]
     assert chat.ran == ["tides in Osaka", str(file)]
     read = chat.session._prepare_read_file("c", {"path": str(file)})
     assert not chat.session._agent_call_asks(read)  # and takes no way through the gate

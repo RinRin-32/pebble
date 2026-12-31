@@ -16917,15 +16917,13 @@ class ChatSession:
     def _agent_call_asks(self, item: dict[str, Any]) -> bool:
         """Whether a sub-agent's call goes to the gate although its tool runs unasked.
 
-        For what always asks a person in Auto, if the chat itself would ask at all.
+        For what could carry data out, if the chat itself would ask at all.
         The gate refuses it when nobody is there, instead of waiting.
         """
         if not item.get("needs_approval"):
             return False
-        call = {k: v for k, v in item.items() if k not in ("header", "preview")}
-        asks = bool(item.get("carries_position")) or auto_floor.needs_person(
-            {**item, "func_args": call}
-        )
+        item["carries_data"] = auto_floor.agent_needs_person(item)
+        asks = bool(item["carries_data"] or item.get("carries_position"))
         item["nobody_there"] = asks and not self._somebody_there()
         return asks
 
