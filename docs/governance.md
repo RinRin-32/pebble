@@ -72,6 +72,11 @@ Admin-defined rules that control tool execution:
 - **Priority**: Higher priority evaluated first, first match wins
 - **Enforcement**: `evaluate_tool_policies_batch()` called in `WebUI.approve_tools()`
   before the `auto_approve` check
+- **`deny` holds for every tool**, also for those that never ask, such as `read_file`, and
+  for sub-agents. A forbidden `web_search` is not offered to the model at all, because
+  some providers search by themselves. A `deny` for `*` therefore stops everything that no
+  rule with a higher priority allows. A model that always searches, without being given
+  the tool, is not stopped by it
 - **MCP granular policies**: MCP resources and prompts are evaluated using their
   `approval_label` for fine-grained control:
   - Resource reads: `mcp_resource__{uri}` (e.g., `mcp_resource__file:///docs/*` to allow,

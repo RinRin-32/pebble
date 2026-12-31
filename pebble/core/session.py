@@ -832,11 +832,14 @@ _MEMORY_READERS = {
 }
 
 
-def _forbidden(item: dict[str, Any]) -> bool:
+def _rule_name(item: dict[str, Any]) -> str:
+    return str(item.get("approval_label") or item.get("func_name"))
+
+
+def _forbidden(name: str) -> bool:
     """Whether an admin's rule forbids this tool.  Rules that cannot be read forbid nothing."""
     try:
         storage = get_storage()
-        name = str(item.get("approval_label") or item.get("func_name"))
         return storage is not None and evaluate_tool_policy(storage, name) == "deny"
     except Exception:
         log.debug("Tool policy evaluation failed", exc_info=True)
@@ -5471,6 +5474,16 @@ class ChatSession:
             t for t in tools if self._persona_tool_visible(t.get("function", {}).get("name", ""))
         ]
 
+    def _may_search(self, caps: ModelCapabilities) -> bool:
+        """Whether ``web_search`` is offered.
+
+        Not if a rule forbids it: some providers put their own search in its place, and
+        those calls never come to the gate.
+        """
+        if not caps.supports_web_search and not self._resolve_search_client():
+            return False
+        return not _forbidden("web_search")
+
     def _get_active_tools(self) -> list[dict[str, Any]] | None:
         """Return the tool list to send to the LLM.
 
@@ -5512,7 +5525,7 @@ class ChatSession:
                 tools = visible + [self._tool_search.get_search_tool_definition()]
 
         # Gate web_search: only include when a backend exists
-        if not caps.supports_web_search and not self._resolve_search_client():
+        if not self._may_search(caps):
             tools = _without_tool(tools, "web_search")
         if not self._browser_url():
             tools = _without_tool(tools, "browser")
@@ -10333,6 +10346,16 @@ class ChatSession:
         """
         ensure_tool_call_ids(tool_calls)
 
+    def _prepare_guarded(self, tc: dict[str, Any]) -> dict[str, Any]:
+        """Prepare a call, for the chat and its sub-agents, with the checks for every tool."""
+        item = self._guard_position(self._prepare_tool(tc), tc)
+        # The gate refuses what a rule forbids, but only looks at calls that ask.
+        if not item.get("needs_approval") and not item.get("error"):
+            name = _rule_name(item)
+            if _forbidden(name):
+                item["error"] = f"Blocked by tool policy (pattern match for '{name}')"
+        return item
+
     def _safe_prepare_tool(self, tc: dict[str, Any]) -> dict[str, Any]:
         """Wrap :meth:`_prepare_tool` so a single failing preparer is
         an error item, not a propagating exception.
@@ -10357,7 +10380,7 @@ class ChatSession:
         from pebble.core.memory import sanitize_error_text
 
         try:
-            item = self._guard_position(self._prepare_tool(tc), tc)
+            item = self._prepare_guarded(tc)
             # For tools without a view of their own in ``_evaluate_intent``.
             item["_call_args"] = tc.get("function", {}).get("arguments")
             return item
@@ -16937,7 +16960,7 @@ class ChatSession:
         item["carries_data"] = auto_floor.agent_needs_person(item)
         asks = bool(item["carries_data"] or item.get("carries_position"))
         item["nobody_there"] = asks and not self._somebody_there()
-        return asks or _forbidden(item)
+        return asks or _forbidden(_rule_name(item))
 
     def _somebody_there(self) -> bool:
         """Whether a person started this turn and can answer.
@@ -17019,7 +17042,7 @@ class ChatSession:
 
         # Gate web_search: remove when no backend exists for the agent model
         agent_caps = self._resolve_capabilities(agent_provider, agent_model, agent_alias)
-        if not agent_caps.supports_web_search and not self._resolve_search_client():
+        if not self._may_search(agent_caps):
             tools = _without_tool(tools, "web_search")
 
         # The agent's resolved lane.  Caps and extra_params are computed once
@@ -17233,7 +17256,7 @@ class ChatSession:
                     )
                     is_tool_error = True
                 else:
-                    prepared = self._guard_position(self._prepare_tool(tc_dict), tc_dict)
+                    prepared = self._prepare_guarded(tc_dict)
 
                     if prepared.get("error"):
                         output = prepared["error"]

@@ -128,7 +128,7 @@ searches and `web_fetch` do not, so that research does not ask all the time. In 
 Words alone do not ask here, unlike in the chat itself: a sub-agent may search for
 "session cookies". Full access does not ask.
 
-A `deny` rule of an admin for `web_fetch` or `web_search` holds for sub-agents too.
+A `deny` rule of an admin holds for sub-agents too.
 
 If a watch, a schedule or a coordinator started the turn, nobody is there to answer.
 Such a call of a sub-agent is then refused at once, and the model is told to go on
