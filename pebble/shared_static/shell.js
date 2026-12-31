@@ -122,7 +122,8 @@ function buildShell(caps) {
   const workspacesSec = section("Workspaces", "live");
   const historySec = make("div", "rail-section rail-history");
   scroll.append(historySec);
-  const manageSec = section("Manage", "settings");
+  // With a settings page the administration is in there.
+  const manageSec = window.TS_SETTINGS ? null : section("Manage", "settings");
   rail.append(scroll);
 
   const foot = make("div", "rail-foot");
@@ -518,7 +519,7 @@ async function mountShell() {
 
   // ----- Rail collapse (desktop) -----
   // Collapsed = a glyph-only strip: live state glyphs stay (sessions, cluster
-  // counts), text labels hide, Manage becomes a single ⚙ row (rail.js).  A UI
+  // counts), text labels hide.  A UI
   // preference, so it persists across sessions in localStorage (same home as
   // the theme), unlike the per-tab working set in sessionStorage.  CSS scopes
   // the collapsed layout to desktop; the mobile drawer always shows the full
@@ -564,9 +565,7 @@ async function mountShell() {
   }
 
   // Relocate ONLY the theme toggle into the rail footer (id + onclick
-  // preserved), then retire the now-empty header.  The Admin button is dropped
-  // — Manage already surfaces every admin tab, so a separate footer button is
-  // redundant.  Logout moves into the user menu (the #logout-btn stays in the
+  // preserved), then retire the now-empty header.  Logout moves into the user menu (the #logout-btn stays in the
   // hidden header for its wired onclick + auth.js race-guards; the menu clicks it).
   const themeBtn = document.getElementById("theme-toggle");
   if (themeBtn) shell.foot.append(themeBtn);
@@ -867,8 +866,8 @@ async function mountShell() {
   });
 
   // Admin pane (step 3): a singleton that ADOPTS #view-admin (the 18 admin
-  // tabpanels).  The rail's Manage groups are its navigation — the in-pane
-  // sidebar is retired.  Lazy-mounts on first openPane('admin'); by then the
+  // tabpanels).  Its navigation is the settings page (a standalone node: the
+  // rail's Manage groups).  Lazy-mounts on first openPane('admin'); by then the
   // dashboard pane already hosts #main, so #view-admin moves out of it here.
   pm.registerType("admin", () => {
     const pane = new ShellPane({ type: "admin", title: "Admin", glyph: "⚙" });
@@ -1373,10 +1372,10 @@ async function mountShell() {
   }
   shell.burger.addEventListener("click", () => history.refresh());
 
-  // Manage section — the admin IA as collapsible discovery groups; a row click
+  // Manage section (a standalone node only) — the admin IA as groups; a row click
   // routes through the TS_ADMIN seam (opens/focuses the singleton Admin pane).
   // `pm` lets the rail seed its active marker when a restored Admin pane is open.
-  followRights(shell.manageSec, shell.manageSec.previousElementSibling, pm);
+  followRights(shell.manageSec, pm);
 
   // Live tab state-glyphs (step 7): repaint conversational tabs' state glyphs on
   // every Tier-1 render — the SAME source + builder the rail uses, so tab and

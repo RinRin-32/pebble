@@ -31,7 +31,7 @@ def _menu() -> str:
     """The admin tabs and their rights, as admin.js has them."""
     admin = _ADMIN.read_text("utf-8")
     start = admin.index("const ADMIN_IA = [")
-    end = admin.index("// The rail's Manage groups subscribe here")
+    end = admin.index("// Seam for the shell and the settings page")
     return admin[start:end]
 
 
@@ -63,6 +63,20 @@ def test_without_admin_rights_there_is_no_administration(rights: str) -> None:
     assert len(tabs) > 20
     asked = [*tabs, "users", "server", "everyones-voices", "nonsense"]
     assert _pages(rights, f"{json.dumps(asked)}.filter((id) => T.find(id))") == []
+
+
+def test_every_admin_tab_is_reached_through_the_settings() -> None:
+    """There is no other way to them, and the old names still lead there."""
+    menu = _menu()
+    tabs = re.findall(r'tab: "([\w-]+)"', menu)
+    rights = ",".join(re.findall(r'perm: "([\w.]+)"', menu))
+    found = _pages(rights, f"{json.dumps(tabs)}.map((id) => T.find(id)?.tabs?.[id] || id)")
+    assert len(tabs) > 20 and not set(tabs) & set(found)
+    index = (_ROOT / "console/static/index.html").read_text("utf-8")
+    pane = index[index.index('id="view-admin"') :]
+    assert "TS_SHELL.settings.open(TS_ADMIN.getActiveTab())" in pane[:400]
+    shell = (_ROOT / "shared_static/shell.js").read_text("utf-8")
+    assert 'manageSec = window.TS_SETTINGS ? null : section("Manage"' in shell
 
 
 def test_an_entry_needs_its_own_right() -> None:
@@ -377,7 +391,7 @@ def test_it_opens_again_after_signing_out_while_it_closed() -> None:
     assert out == [[True, 1]]
 
 
-def _menu_follows(steps: str) -> Any:
+def _menu_follows(steps: str, menu: bool = True) -> Any:
     rail = _RAIL.read_text("utf-8")
     start = rail.index("export function followRights(")
     follow = rail[start + len("export ") : rail.index("/**", start)]
@@ -394,11 +408,12 @@ def _menu_follows(steps: str) -> Any:
         }};
         let pane = {{ id: "admin" }};
         const pm = {{ getPane: () => pane, close: () => (pane = null) }};
-        const root = new El("div"), label = new El("div");
+        const label = new El("div"), made = Object.assign(new El("div"), {{ previousElementSibling: label }});
+        const root = {json.dumps(menu)} ? made : null;
         const out = [];
-        const seen = () => out.push([root.kids.length, label.hidden, Boolean(pane)]);
+        const seen = () => out.push([made.kids.length, label.hidden, Boolean(pane)]);
         {follow}
-        followRights(root, label, pm);
+        followRights(root, pm);
         seen();
         {steps}
         console.log(JSON.stringify(out));
@@ -416,6 +431,9 @@ def test_the_menu_waits_for_rights_and_keeps_an_admins_page() -> None:
 def test_signing_out_takes_the_admin_page_and_the_menu_away() -> None:
     out = _menu_follows(_ANN + "fire('pebble:signed-out'); seen();")
     assert out[-1] == [0, True, False]
+    # The console has no menu, but the page goes all the same.
+    out = _menu_follows(_ANN + "fire('pebble:signed-out'); seen();", menu=False)
+    assert [seen[2] for seen in out] == [True, True, False] and out[1][0] == 0
     # The same person again gets the menu back.
     out = _menu_follows(_ANN + "fire('pebble:signed-out'); fire('pebble:rights'); seen();")
     assert out[-1] == [2, False, False]

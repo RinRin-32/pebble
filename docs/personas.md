@@ -153,8 +153,8 @@ Resolution is forgiving on all surfaces (they share one rule):
 
 ## Authoring (console)
 
-Personas are managed in the console's **Manage → Governance → Personas**
-tab. The admin shelf exposes exactly the four levers plus the kind
+Personas are managed in the console's settings, under **Administration →
+Projects, personas, jobs → Personas**. The admin shelf exposes exactly the four levers plus the kind
 list, the default marker, and archive. Rules:
 
 - `name` is an immutable lowercase slug — and the identifier agents and

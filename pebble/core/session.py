@@ -188,6 +188,7 @@ from pebble.core.personas import (
     snapshot_from_config,
     snapshot_from_persona,
 )
+from pebble.core.policy import evaluate_tool_policy
 from pebble.core.preview import (
     PREVIEW_BLOB_KIND,
     PREVIEW_KINDS,
@@ -829,6 +830,17 @@ _MEMORY_READERS = {
     "user": "all your chats",
     "coordinator": "all your coordinators",
 }
+
+
+def _forbidden(item: dict[str, Any]) -> bool:
+    """Whether an admin's rule forbids this tool.  Rules that cannot be read forbid nothing."""
+    try:
+        storage = get_storage()
+        name = str(item.get("approval_label") or item.get("func_name"))
+        return storage is not None and evaluate_tool_policy(storage, name) == "deny"
+    except Exception:
+        log.debug("Tool policy evaluation failed", exc_info=True)
+        return False
 
 
 def _note_fields(item: dict[str, Any]) -> str:
@@ -16917,15 +16929,15 @@ class ChatSession:
     def _agent_call_asks(self, item: dict[str, Any]) -> bool:
         """Whether a sub-agent's call goes to the gate although its tool runs unasked.
 
-        For what could carry data out, if the chat itself would ask at all.
-        The gate refuses it when nobody is there, instead of waiting.
+        For what could carry data out and what an admin forbids, if the chat itself
+        would ask at all.  The gate refuses it when nobody is there, instead of waiting.
         """
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
         asks = bool(item["carries_data"] or item.get("carries_position"))
         item["nobody_there"] = asks and not self._somebody_there()
-        return asks
+        return asks or _forbidden(item)
 
     def _somebody_there(self) -> bool:
         """Whether a person started this turn and can answer.

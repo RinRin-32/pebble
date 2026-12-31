@@ -30,6 +30,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **The last person with the full administration cannot be removed**, also not by changing
   or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
   If one was taken out earlier, `pebble-admin create-admin` on the server gives it back.
+- **An admin's rule that forbids `web_fetch` or `web_search` holds for sub-agents too.**
+  Before, only the chat itself was refused.
 - **A sub-agent asks before it opens an address or searches for something with data in
   it**, such as a key or a mail address, and before it opens more than 10 pages of one site
   in a turn. Before, `web_fetch` and web searches of sub-agents never asked. If nobody is
@@ -322,6 +324,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
+  begins with Coordinator. What you choose stays until the page is loaded again.
+- **The administration is only in the settings** (your icon). The Manage groups left the side
+  menu; older admin screens have "‹ Settings" to go back. The page of a single node, which has
+  no settings, keeps its menu.
 - **Voice mode sends your recording to the model.** Nothing is transcribed any
   more, so it needs a chat model that hears audio and no speech-to-text role.
 - Transcription through a chat model that accepts audio now insists on the
