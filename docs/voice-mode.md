@@ -7,7 +7,7 @@ A spoken conversation with a model that hears audio: press the round waveform bu
 Nothing is transcribed: the model gets your recording. Voice mode needs:
 
 - **A chat model that accepts audio** (the `supports_audio_input` capability) and that the user is allowed to use. The button shows in chats with such a model. Starting voice from the home page picks one by itself.
-- **Text-to-speech**, set in **Models → Roles**: any model behind the OpenAI `/v1/audio/speech` protocol that can return 24 kHz `pcm`. The bundled CPU server, [`pebble/deploy/voice-tts`](../pebble/deploy/voice-tts/README.md), covers English, French, German, Spanish, Italian, Portuguese, Dutch and Japanese.
+- **Text-to-speech**, set in the settings, **Models → Reading aloud**: any model behind the OpenAI `/v1/audio/speech` protocol that can return 24 kHz `pcm`. The bundled CPU server, [`pebble/deploy/voice-tts`](../pebble/deploy/voice-tts/README.md), covers English, French, German, Spanish, Italian, Portuguese, Dutch and Japanese.
 
 Browsers allow the microphone only over HTTPS or on `localhost`.
 
@@ -25,7 +25,7 @@ Browsers allow the microphone only over HTTPS or on `localhost`.
 
 Every model with the speech synthesis capability is an engine, and engines can be swapped freely. **Voice**, in the settings behind your icon, is open to every user. It sets which engine speaks each language and which voice each engine uses, and **Listen** plays a sample. Admins find the voices for everyone under **Nodes and server settings**.
 
-For each sentence, pebble takes the first engine that speaks the language: the user's choice, the choice for everyone, the text-to-speech model under **Models → Roles**, then any engine that lists the language. Play-aloud and spoken Discord messages work the same way.
+For each sentence, pebble takes the first engine that speaks the language: the user's choice, the choice for everyone, the text-to-speech model chosen under **Models → Reading aloud**, then any engine that lists the language. Play-aloud and spoken Discord messages work the same way.
 
 To limit a user to certain engines, open their access settings under **Users** and tick them under **Speech engines (TTS)**. Nothing ticked means any engine. This list is separate from the chat models.
 

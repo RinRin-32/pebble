@@ -1360,7 +1360,7 @@ async def speech_to_text(request: Request) -> JSONResponse:
         return JSONResponse(
             {
                 "error": (
-                    "Speech-to-text is not configured. Assign an STT model role in Models → Roles."
+                    "Speech-to-text is not configured. Choose a model for listening in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1438,7 +1438,7 @@ async def speech_to_text_stream(request: Request) -> Response:
         return JSONResponse(
             {
                 "error": (
-                    "Speech-to-text is not configured. Assign an STT model role in Models → Roles."
+                    "Speech-to-text is not configured. Choose a model for listening in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1543,7 +1543,7 @@ async def text_to_speech(request: Request) -> Response:
         return JSONResponse(
             {
                 "error": (
-                    "Text-to-speech is not configured. Assign a TTS model role in Models → Roles."
+                    "Text-to-speech is not configured. Choose a model for reading aloud in the settings, under Models."
                 )
             },
             status_code=503,
@@ -1607,7 +1607,7 @@ async def voice_socket(websocket: WebSocket) -> None:
     session = ws.session if ws else None
     problem = ""
     if not can_speak:
-        problem = "Voice mode needs a text-to-speech model (Models → Roles)."
+        problem = "Voice mode needs a text-to-speech model (settings, Models, Reading aloud)."
     elif ui is None or session is None:
         problem = "This session is not open."
     elif not (

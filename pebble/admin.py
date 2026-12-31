@@ -590,7 +590,7 @@ def _cmd_rerank_calibrate(args: argparse.Namespace) -> None:
     alias = str(args.model).strip()
     row = storage.get_model_definition_by_alias(alias)
     if row is None:
-        print(f"No model definition with alias {alias!r}. Add it in the admin Models tab.")
+        print(f"No model definition with alias {alias!r}. Add it in the settings, under Models.")
         sys.exit(1)
     base_url = str(row.get("base_url") or "").strip()
     if not base_url:

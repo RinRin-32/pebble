@@ -22,7 +22,8 @@ _AUTH = _ROOT / "shared_static/auth.js"
 def _node(source: str) -> Any:
     if shutil.which("node") is None:
         pytest.skip("node is not installed")
-    run = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30)
+    # Not as an argument: Linux takes no single one above 128 KB.
+    run = subprocess.run(["node", "-"], input=source, capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
 
@@ -472,7 +473,9 @@ def test_each_settings_page_has_its_script() -> None:
     after = scripts[scripts.index("settings_pages.js") + 1 :]
     code = "".join((_ROOT / "console/static" / name).read_text("utf-8") for name in after)
     pages = _PAGES.read_text("utf-8")
-    loaders = re.findall(r"window\.(load\w+)\(root|load: \"(load\w+)\"|window\.(\w+Page)\(", pages)
+    loaders = re.findall(
+        r"window\.(load\w+)\(root|load: \"(load\w+)\"|window\.(\w+Page)[(,]", pages
+    )
     loaders = ["".join(found) for found in loaders]
     assert "loadPeople" in loaders and "rolePage" in loaders
     assert "loadBrowserLogins" in loaders

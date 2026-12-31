@@ -337,7 +337,7 @@ class ModelCapabilities:
     # Video clips (``video_url``), as voice mode sends from the camera.
     supports_video_input: bool = False
     # Audio I/O roles (STT / TTS) — not chat behavior; consumed by the audio
-    # endpoints and the Models -> Roles capability gate (turnstone/core/audio.py).
+    # endpoints and the capability gate in the settings, Models (turnstone/core/audio.py).
     supports_transcription: bool = False
     supports_speech_synthesis: bool = False
     # Server-side tool types to auto-inject into Responses-API ``tools[]``

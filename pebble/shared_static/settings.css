@@ -307,6 +307,54 @@ label.set-row {
 .set-control > .set-input {
   width: 220px;
 }
+@media (min-width: 769px) {
+  .set-row--wide .set-control > * {
+    width: 340px;
+  }
+}
+.set-row--area {
+  flex-direction: column;
+  align-items: stretch;
+}
+.set-row--area .set-input {
+  flex: 1;
+  width: auto;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  resize: vertical;
+}
+.set-input[aria-invalid] {
+  border-color: var(--err);
+}
+.set-row[hidden] {
+  display: none;
+}
+
+/* ----- rows that open below their heading ----- */
+.set-fold + .set-fold {
+  margin-top: 12px;
+}
+.set-fold ~ .set-buttons {
+  margin-top: 18px;
+}
+.set-fold > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.set-fold > summary::-webkit-details-marker {
+  display: none;
+}
+.set-fold > summary::after {
+  content: "›";
+  color: var(--ink-3);
+  font-size: 18px;
+}
+.set-fold[open] > summary::after {
+  transform: rotate(90deg);
+}
+.set-fold > summary:focus-visible {
+  outline-offset: -3px;
+}
 .set-form > * + * {
   margin-top: 12px;
 }

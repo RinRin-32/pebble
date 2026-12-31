@@ -2942,8 +2942,7 @@ h3.skill-spec-heading {
   color: var(--fg);
   background: var(--bg-highlight);
 }
-.mcp-sync-pending,
-.model-sync-pending {
+.mcp-sync-pending {
   color: var(--yellow) !important;
   border-color: var(--yellow) !important;
   animation: mcp-sync-pulse 2s ease-in-out infinite;
@@ -3287,8 +3286,7 @@ h3.skill-spec-heading {
   .mcp-registry-search {
     flex-direction: column;
   }
-  #admin-mcp .admin-toolbar,
-  #admin-models .admin-toolbar {
+  #admin-mcp .admin-toolbar {
     flex-wrap: wrap;
     gap: 8px;
   }
@@ -3409,148 +3407,6 @@ h3.skill-spec-heading {
   }
 }
 
-/* -- Models grid --------------------------------------------------------- */
-.models-grid {
-  grid-template-columns: 1.2fr 1.2fr 80px 90px 80px 160px;
-  gap: 0 6px;
-}
-@container admin (max-width: 660px) {
-  .models-grid {
-    grid-template-columns: 1fr 80px 160px;
-  }
-  .models-grid .admin-col:nth-child(2),
-  .models-grid .admin-col:nth-child(3),
-  .models-grid .admin-col:nth-child(4) {
-    display: none;
-  }
-  .models-grid .admin-col:last-child {
-    white-space: normal;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-  }
-}
-
-/* Model status indicators */
-.model-status-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  vertical-align: middle;
-  margin-right: 6px;
-}
-.model-status-dot.enabled {
-  background: var(--blue);
-  box-shadow: 0 0 6px var(--blue-glow);
-}
-.model-status-dot.disabled {
-  background: var(--fg-dim);
-  opacity: 0.35;
-}
-
-.model-row-enabled {
-  border-left: 3px solid var(--blue);
-}
-.model-row-disabled {
-  border-left: 3px solid transparent;
-}
-
-/* Provider badges */
-.model-provider-badge {
-  display: inline-block;
-  font-size: 9px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  padding: 1px 6px;
-  border-radius: 2px;
-  background: var(--bg-highlight);
-  border: 1px solid var(--border);
-}
-.model-provider-openai {
-  color: var(--blue);
-  border-color: rgba(56, 189, 248, 0.2);
-}
-.model-provider-anthropic {
-  color: var(--magenta);
-  border-color: rgba(192, 132, 252, 0.25);
-}
-.model-provider-google {
-  color: var(--green);
-  border-color: rgba(52, 211, 153, 0.2);
-}
-.model-provider-compat {
-  color: var(--fg-dim);
-  border-color: var(--border-strong);
-}
-
-/* Per-model override hints */
-.model-overrides-hint {
-  font-size: 10px;
-  color: var(--fg-dim);
-  font-family: var(--font-mono);
-  letter-spacing: 0.02em;
-}
-
-/* Models → Roles sub-tab rows */
-.model-role-row {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--border-strong);
-}
-.model-role-row:last-child {
-  border-bottom: none;
-}
-.model-role-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 4px;
-}
-.model-role-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--fg);
-}
-.model-role-desc {
-  font-size: 11px;
-  color: var(--fg-dim);
-  margin-bottom: 8px;
-}
-.model-role-controls {
-  display: grid;
-  grid-template-columns: minmax(240px, 1fr) minmax(180px, auto);
-  column-gap: 16px;
-  row-gap: 8px;
-  align-items: end;
-}
-.model-role-control {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.model-role-control-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-dim);
-}
-.model-role-control select {
-  width: 100%;
-  padding: 4px 8px;
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  color: var(--fg);
-  border-radius: 3px;
-  font-family: var(--font-ui);
-  font-size: 12px;
-}
-.model-role-control select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-
 /* Model source badge */
 .scope-db {
   color: var(--blue);
@@ -3619,8 +3475,7 @@ h3.skill-spec-heading {
   .mcp-reg-card-repo {
     transition: none;
   }
-  .mcp-sync-pending,
-  .model-sync-pending {
+  .mcp-sync-pending {
     animation: none;
   }
 }

@@ -400,14 +400,13 @@ have the rights for. Entries that are not pages of the settings yet open the
 older screen, with "‹ Settings" to go back. Provides user, API token, channel link, MCP server,
 and skill management with tabs that include Users, API Tokens, Channels,
 Schedules, Watches, Personas, Roles, Policies, Prompts, Judge, Skills,
-MCP Servers, Usage, Audit, Memories, Models, Nodes, Settings, and TLS.  See also
+MCP Servers, Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 [Governance](governance.md) for the Roles, Policies, Skills, Usage, and
 Audit tabs, and [Settings](settings.md) for the database-backed
 configuration editor.
 
 The **Channels** tab links users to either a Discord or Slack account
-via a per-row channel-type selector.  The **Models** tab is a CRUD
-editor for `model_definitions`, the **Nodes** tab edits per-node
+via a per-row channel-type selector.  The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
@@ -421,6 +420,17 @@ live; edits apply without restart.
   deletes the person with their tokens and linked chat apps
 - Roles lists the roles; a role's page has a switch for every right. For a
   built-in role it marks what differs from the usual rights, and can go back
+
+**Models** is a page of the settings too (right `admin.models`):
+
+- It lists the models with what is special about each. Models from a node's
+  `config.toml` are listed, but can only be changed in that file
+- A model's own page has everything stored in `model_definitions`. "Try" asks the
+  server and fills in what is still empty; the rest is under "More"
+- After a change, "Send" makes all nodes read the list again, and names those that
+  did not take it
+- The default model, and which model is used for what (coordinators, sub-agents,
+  safety check, voice, files, sorting), need the right `admin.settings` as well
 
 **Tokens tab:**
 
