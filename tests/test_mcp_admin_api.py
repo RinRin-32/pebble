@@ -1180,7 +1180,7 @@ class TestUpdateMcpServer:
                 "obo-count",
                 access_token_ct=b"\x00ct",
                 refresh_token_ct=None,
-                expires_at="2026-12-31T00:00:00",
+                expires_at="2099-12-31T00:00:00",
                 scopes=None,
                 as_issuer="https://idp.test",
                 audience="api://mcp-a",
