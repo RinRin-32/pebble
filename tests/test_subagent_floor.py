@@ -266,3 +266,13 @@ def test_other_rules_of_an_admin_change_nothing(chat: Chat) -> None:
     _policy(chat, "web_*", "deny", priority=-1)  # the one with the highest priority counts
     chat.agent(("web_fetch", {"url": LINK, "question": "?"}), ("web_search", {"query": "tides"}))
     assert chat.ran == [LINK, "tides"] and not chat.cards
+
+
+def test_rules_that_cannot_be_read_forbid_nothing(
+    chat: Chat, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr("pebble.core.session.evaluate_tool_policy", broken)
+    assert chat.fetch(LINK) == ["ok"] and chat.ran == [LINK]
