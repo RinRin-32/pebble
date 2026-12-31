@@ -266,6 +266,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **pebble starts faster, above all in Safari and on iPhones.** The page took a
+  normal start for a failed one there, fetched every file again and reloaded.
+  It now waits a moment before it decides. Files whose address names their
+  content are kept by the browser instead of being asked for at every start.
 - **Other sites can no longer show pebble in a frame** and trick you into
   clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply

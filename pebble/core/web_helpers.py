@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs
 
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from starlette.middleware import Middleware
     from starlette.requests import Request
     from starlette.responses import JSONResponse, Response
@@ -48,17 +50,44 @@ class FrameProtectionMiddleware:
 
 
 class UIFiles(StaticFiles):
-    """The web UI's files, revalidated on every load.
+    """The web UI's files: kept by the browser if versioned, else revalidated.
 
     Without ``Cache-Control`` a browser guesses how long a file stays fresh, per
     file.  After an upgrade it then mixes old and new modules, and one missing
     export stops the whole UI from starting.  Unchanged files cost a 304.
+
+    A URL whose ``?v=`` names exactly this content (:func:`version_html`) can
+    never mean anything else, so it needs no request at all.  Any other
+    ``?v=`` is revalidated: during an upgrade the page may be newer or older
+    than this server's files.
     """
 
-    def file_response(self, *args: Any, **kwargs: Any) -> Response:
-        response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = "no-cache"
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Any,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        asked = parse_qs(scope.get("query_string", b"").decode("latin-1")).get("v")
+        versioned = asked == [asset_stamp(Path(full_path), stat_result)]
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if versioned else "no-cache"
+        )
         return response
+
+
+def asset_stamp(path: Path, stat: os.stat_result) -> str:
+    """``?v=`` of a UI file: the release plus a digest of what is in the file."""
+    from pebble import __version__
+
+    return f"{__version__}-{_digest(path, stat.st_mtime_ns, stat.st_size)}"
+
+
+@lru_cache(maxsize=512)
+def _digest(path: Path, _mtime_ns: int, _size: int) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
 
 
 def byte_range(header: str, size: int) -> tuple[int, int] | None:
@@ -536,7 +565,7 @@ def version_html(
     """Inject a cache-busting ``?v=`` into ``/static/`` and ``/shared/`` URLs.
 
     The stamp is the release version plus a short digest of the asset's own
-    mtime, so editing a file changes its URL.  Versioning on the release alone
+    content, so editing a file changes its URL.  Versioning on the release alone
     is not enough: within a release — every development rebuild, and any patch
     that ships an asset fix without bumping the version — the URL stays
     identical and a browser keeps serving the copy it already has.  That is a
@@ -559,11 +588,8 @@ def version_html(
         stamp = __version__
         root = roots.get(path)
         if root is not None:
-            try:
-                mtime = (root / file).stat().st_mtime_ns
-                stamp = f"{__version__}-{mtime & 0xFFFFFFF:x}"
-            except OSError:
-                pass
+            with contextlib.suppress(OSError):
+                stamp = asset_stamp(root / file, (root / file).stat())
         return f'{m.group("attr")}{path}{file}?v={stamp}"'
 
     return _ASSET_RE.sub(_repl, html)
