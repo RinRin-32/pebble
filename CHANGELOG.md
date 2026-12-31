@@ -433,6 +433,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
+  when a skill is saved, which could also change its safety check. "Check again" keeps what
+  you typed, and a text that is too long is refused instead of cut.
 - **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
   list, because pebble looked for them in the wrong place of its answer.
 - **Adding an MCP server from the public list takes the version shown.** Before, it took the
