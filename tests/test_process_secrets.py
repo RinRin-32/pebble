@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from pebble.core import compose_check, protect
+from pebble.core import compose_check, protect, workspace
 from pebble.core import env as env_mod
 from pebble.core.git_identity import ResolvedCredential
 
@@ -341,6 +341,9 @@ def test_no_dispatch_into_files_of_another_repository(
     assert "another repository" in item["execute"](item)[1]
 
 
+CHECK_WORKTREE = workspace.check_worktree
+
+
 class TestPublishWork:
     """Only the branch on the card is pushed."""
 
@@ -383,6 +386,35 @@ class TestPublishWork:
         item = session._prepare_publish_work("c1", {"action": "push"})
         self.repo = "repo-b"
         assert "Nothing was pushed" in item["execute"](item)[1]
+        assert not self.pushed
+
+    @pytest.mark.parametrize("action", ["push", "pr"])
+    @pytest.mark.parametrize("when", ["before the card", "after the approval"])
+    def test_files_of_another_repository(
+        self,
+        session: Any,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        action: str,
+        when: str,
+    ) -> None:
+        from pebble.core import workspace
+
+        # The real check, on a worktree of repo-b in a chat recorded for repo-a.
+        monkeypatch.setattr(workspace, "check_worktree", CHECK_WORKTREE)
+        monkeypatch.setattr(workspace, "workspace_root", lambda: tmp_path)
+        wt = workspace.worktree_path(session.ws_id)
+        gitdir = "gitdir: {}/worktrees/x\n"
+        wt.mkdir(parents=True)
+        (wt / ".git").write_text(gitdir.format(workspace.mirror_path("repo-b")))
+        if when == "before the card":
+            item = session._prepare_publish_work("c1", {"action": action})
+            assert "another repository" in item["error"] and "execute" not in item
+        else:
+            with monkeypatch.context() as m:
+                m.setattr(workspace, "check_worktree", lambda *_: None)
+                item = session._prepare_publish_work("c1", {"action": action})
+            assert "another repository" in item["execute"](item)[1]
         assert not self.pushed
 
     def test_an_unknown_repository(self, session: Any, monkeypatch: pytest.MonkeyPatch) -> None:

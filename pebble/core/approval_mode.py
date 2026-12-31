@@ -21,6 +21,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from pebble.core import auto_floor
 from pebble.core import full_access as fa
 from pebble.core.log import get_logger
 
@@ -66,18 +67,24 @@ def may_run_in_auto(item: dict[str, Any]) -> bool:
     ``every_time`` items are for a person.  A tool that knows one of its calls
     to be harmless sets ``routine=True`` next to them when it prepares the
     call.  It must decide that by itself, never from what the model or a page
-    says.  The judge still has to agree.
+    says.  The judge still has to agree, and :mod:`pebble.core.auto_floor`
+    comes first.
     """
-    if item.get("func_name") in _ALWAYS_ASKED:
+    if item.get("func_name") in _ALWAYS_ASKED or auto_floor.needs_person(item):
         return False
     return item.get("routine") is True or not (item.get("human_only") or item.get("every_time"))
 
 
 def judge_sees_whole_call(item: dict[str, Any]) -> bool:
-    """Whether the judge is shown everything the call does."""
-    if "func_args" not in item:
+    """Whether the judge was shown everything the call does.
+
+    Asked right before the call is approved: a script must still be the one
+    the judge read.
+    """
+    files = item.get("_files_it_runs")
+    if "func_args" not in item or files is None or _is_cut(item["func_args"]):
         return False
-    return not _is_cut(item["func_args"])
+    return auto_floor.still_the_same(files)
 
 
 def _is_cut(value: Any) -> bool:

@@ -2219,8 +2219,11 @@ class SessionUIBase:
                     return pending  # one fails → none of the batch auto-approves
                 qualified[cid] = v
 
-        # The judge can take a while; the person may have switched meanwhile.
-        if auto_mode and not self.auto_mode():
+        # The judge can take a while; the person may have switched meanwhile,
+        # or a script it read may have changed.
+        if auto_mode and not (
+            self.auto_mode() and all(approval_mode.judge_sees_whole_call(it) for it in pending)
+        ):
             return pending
 
         # Whole batch qualified.  Clear the gate flag (mirrors the policy

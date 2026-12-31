@@ -2723,7 +2723,7 @@ async def _interactive_create_post_install(
                 bind = getattr(session, "bind_acting_user", None)
                 if person and callable(bind):
                     bind(person)
-                    session.person_writing = person
+                session.person_writing = person
                 session.send(
                     initial_message,
                     attachments=resolved_atts or None,
@@ -2815,7 +2815,7 @@ async def _interactive_create_post_install(
                 # backpressure surface: the create reports the first message
                 # as undelivered (``queue_full``) and the client retries.
                 raise queue.Full()
-            session.queue_message(initial_message)
+            session.queue_message(initial_message, typed_by=person)
             if resolved_atts:
                 log.warning(
                     "ws_init.live_worker_at_creation ws=%s — %d attachment(s) left staged "

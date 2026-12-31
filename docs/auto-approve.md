@@ -57,8 +57,8 @@ yourself, not to those a coordinator or a service creates for you.
 
 You can switch at any time. If you switch to Auto while a card waits, the judge
 looks at the call again, by the rules below, and the card closes if it is
-harmless. Turning full access off always leads to Ask or to what you choose,
-never back to an earlier choice by itself.
+harmless. Turning full access off never leads back to Auto by itself. An earlier
+Ask stays.
 
 ### When a call runs in Auto
 
@@ -70,18 +70,47 @@ All of this has to be true for every call of the batch:
 - The judge saw the whole call. If something was cut off, or the arguments
   cannot be read, you are asked.
 - The tool does not insist on a person, see "routine" below.
+- It is not one of the calls that always ask, see the next section.
 
 A judge that is off, fails, or takes too long means you are asked. `deny`
 policies still refuse, and the budget question always asks.
+
+### What always asks in Auto
+
+Whatever the judge says, you are asked about a call that
+
+- reads or sends key and login files: `~/.ssh`, `.env`, tokens, keychains,
+  browser profiles
+- sends files or data out: `curl -F`, `-d` or `-T`, `scp`, `rsync` to another
+  computer, `nc` and the like, and `gh` commands that change something
+- pushes: `git push`, `publish_work`
+- touches pebble's own database, settings or files
+- runs a script the judge cannot read whole. Scripts a command starts are shown
+  to the judge. You are asked if one is missing, too long, not text, changed since,
+  written by the same command, or run next to other calls. The rules above also
+  apply to what is in it.
+
+**This is a floor, not a promise.** It reads the text of the call, and the same
+command can be written in other ways. It does not follow what a program loads by
+itself: `make`, `npm run` and `pytest` run files of the project the judge does not
+see. Tools that never ask, such as `read_file`, do not ask here either. In doubt it
+asks, so some harmless commands will ask too. The rules are in
+[`auto_floor.py`](../pebble/core/auto_floor.py).
 
 ### What the judge sees
 
 Text from a web page or a file could try to talk the judge into a yes. So in
 Auto it does not see any: only what you typed, the earlier calls (names and
-arguments), and the call itself. It gets no tool results, no attachments, no
+arguments), and the call itself with the scripts it runs. It gets no tool results, no attachments, no
 messages pebble wrote itself, and nothing the model said. It cannot read files
 either. For a sub-agent it sees what you said in the chat, not the task the
 model wrote.
+
+"You" is the owner, writing in person. Messages from a coordinator, a schedule,
+another person in a shared chat, or Discord and Slack do not count, and neither do
+messages from before this version. The same goes for text sent along with an
+approval, and for a retry of a message you did not write. In a chat where you have
+not written anything, Auto asks.
 
 **Limits.** The arguments of a call are written by a model that may have read a
 hostile page, and the judge has to see those. It is told to treat them as data,

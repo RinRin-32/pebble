@@ -4337,6 +4337,7 @@ def _make_dispatch_attempt(
                     attachment_ids=list(ordered_taken),
                     queue_msg_id=send_id or None,
                     interjector_user_id=acting_uid,
+                    typed_by=person,
                 )
             except AttachmentsNotQueueableError:
                 queue_outcome["rejected"] = "attachments_busy"

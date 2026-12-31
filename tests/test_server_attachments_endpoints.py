@@ -745,7 +745,7 @@ class TestQueuedSendWithAttachments:
         captured: dict = {}
 
         def fake_queue_message(
-            text, attachment_ids=None, queue_msg_id=None, interjector_user_id=""
+            text, attachment_ids=None, queue_msg_id=None, interjector_user_id="", typed_by=""
         ):
             captured["text"] = text
             captured["attachment_ids"] = list(attachment_ids or ())
