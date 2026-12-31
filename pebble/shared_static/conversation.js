@@ -474,8 +474,12 @@ export function buildConvRow(item, opts) {
     auto.className =
       "conv-row-auto" +
       (reason === "full_access" ? " conv-row-auto--full-access" : "");
-    auto.textContent = " auto: " + reason;
-    auto.title = "Tool auto-approved (no operator prompt) -- reason: " + reason;
+    auto.textContent =
+      reason === "on_device" ? " asked on the Mac" : " auto: " + reason;
+    auto.title =
+      reason === "on_device"
+        ? "Not approved here: the Mac asks with Touch ID"
+        : "Tool auto-approved (no operator prompt) -- reason: " + reason;
     name.appendChild(auto);
   }
   call.appendChild(name);
@@ -819,7 +823,9 @@ export function buildConvStatus(opts) {
   const label = document.createElement("span");
   if (opts.auto) {
     status.classList.add("conv-status--auto");
-    label.textContent = "✓ auto-approved";
+    label.textContent = opts.onDevice
+      ? "asked on the Mac"
+      : "✓ auto-approved";
   } else if (opts.approved) {
     status.classList.add("conv-status--approved");
     label.textContent = opts.always ? "✓ approved · always" : "✓ approved";

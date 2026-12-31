@@ -130,7 +130,8 @@ Each item's `execute` callable is invoked:
   gives by itself; looking around on an open page does not ask
 - `computer` -- looking and scrolling (`computer`), and separately `open`, `click`, `type`
   and `key` (`computer_act`). Those ask every time: "Always", tool policies that
-  allow, `auto_approve`, full access and Smart Approvals do not answer them. Only
+  allow and `auto_approve` do not answer them. With a Mac app that asks with Touch
+  ID, some run without a card, see [devices](devices.md#approving-on-the-mac). Only
   the owner of the chat can approve either kind
 - `calendar` and `reminders` -- looking (`calendar`, `reminders`), and separately
   every change (`calendar_change`, `reminders_change`), which asks every time like
