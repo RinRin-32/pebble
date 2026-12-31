@@ -5893,7 +5893,7 @@ async def admin_delete_user(request: Request) -> JSONResponse:
     auth_result = getattr(request.state, "auth_result", None)
     if auth_result and auth_result.user_id == user_id:
         return JSONResponse({"error": "Cannot delete your own account"}, status_code=400)
-    err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+    err = _refuse_acting_for(request, storage, user_id)
     if err:
         return err
     err = _check_admin_lockout(storage, lambda roles_of, _: roles_of.pop(user_id, None))
@@ -5981,7 +5981,7 @@ async def admin_create_token(request: Request) -> JSONResponse:
 
     # A token acts as its person.
     if request.state.auth_result.user_id != user_id:
-        err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+        err = _refuse_acting_for(request, storage, user_id)
         if err:
             return err
 
@@ -6105,7 +6105,7 @@ async def admin_create_channel(request: Request) -> JSONResponse:
 
     # Who writes from the linked account acts as this person.
     if request.state.auth_result.user_id != user_id:
-        err = _refuse_beyond_own(request, storage.get_user_permissions(user_id))
+        err = _refuse_acting_for(request, storage, user_id)
         if err:
             return err
 
@@ -7241,6 +7241,29 @@ def _refuse_beyond_own(request: Request, rights: set[str]) -> JSONResponse | Non
     )
 
 
+def _refuse_extras_beyond_own(
+    request: Request, storage: Any, extras: set[str]
+) -> JSONResponse | None:
+    """The same for the extra rights of a person, which are not in roles."""
+    auth: AuthResult = request.state.auth_result
+    if not extras or auth.has_scope("service") or auth.permissions >= _FULL_ADMIN:
+        return None
+    missing = extras - set(storage.list_user_capabilities(auth.user_id))
+    if not missing:
+        return None
+    return JSONResponse(
+        {"error": f"This includes extra rights you do not have: {', '.join(sorted(missing))}"},
+        status_code=403,
+    )
+
+
+def _refuse_acting_for(request: Request, storage: Any, user_id: str) -> JSONResponse | None:
+    """Refuse to act for, or remove, a person who may do more than the caller."""
+    return _refuse_beyond_own(
+        request, storage.get_user_permissions(user_id)
+    ) or _refuse_extras_beyond_own(request, storage, set(storage.list_user_capabilities(user_id)))
+
+
 def _check_admin_lockout(
     storage: Any, change: Callable[[dict[str, set[str]], dict[str, set[str]]], object]
 ) -> JSONResponse | None:
@@ -7677,6 +7700,10 @@ async def admin_set_user_capabilities(request: Request) -> JSONResponse:
     if not isinstance(raw, list):
         return JSONResponse({"error": "capabilities must be a list"}, status_code=400)
     caps = [str(c).strip() for c in raw if str(c).strip()]
+    changed = set(caps) ^ set(storage.list_user_capabilities(user_id))
+    err = _refuse_extras_beyond_own(request, storage, changed)
+    if err:
+        return err
     audit_uid, ip = _audit_context(request)
     storage.set_user_capabilities(user_id, caps, granted_by=audit_uid)
     record_audit(
