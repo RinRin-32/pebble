@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Administrators can only pass on rights they hold themselves**, in roles, in API tokens
+  and in linked chat accounts of other people. Who holds every `admin.*` right may give all.
+- **The last person with the full administration cannot be removed**, also not by changing
+  or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
 - **A node's admin routes ask for the admin right.** Its settings and the routes that reload
   or show settings, MCP servers and models were open to everybody who may approve, some to
   everybody signed in, also through the console's `/node/{id}/`. Scripts that call them need

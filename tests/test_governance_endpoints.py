@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from starlette.responses import Response
 
 from pebble.console.server import (
+    _VALID_PERMISSIONS,
     admin_assign_role,
     admin_audit,
     admin_create_policy,
@@ -50,26 +51,7 @@ class _InjectAuthMiddleware(BaseHTTPMiddleware):
             user_id="test-admin",
             scopes=frozenset({"approve"}),
             token_source="config",
-            permissions=frozenset(
-                {
-                    "read",
-                    "write",
-                    "approve",
-                    "admin.roles",
-                    "admin.users",
-                    "admin.orgs",
-                    "admin.policies",
-                    "admin.prompt_policies",
-                    "admin.skills",
-                    "admin.usage",
-                    "admin.audit",
-                    "admin.schedules",
-                    "admin.watches",
-                    "tools.approve",
-                    "workstreams.create",
-                    "workstreams.close",
-                }
-            ),
+            permissions=request.app.state.permissions,
         )
         return await call_next(request)
 
@@ -152,6 +134,8 @@ def client(storage):
         middleware=[Middleware(_InjectAuthMiddleware)],
     )
     app.state.auth_storage = storage
+    # What the built-in Admin role has.
+    app.state.permissions = _VALID_PERMISSIONS - {"model.skills.write"}
     return TestClient(app)
 
 
@@ -543,7 +527,7 @@ class TestRoleOverrides:
             json={"grant": [], "revoke": ["admin.roles"]},
         )
         assert resp.status_code == 409
-        assert "nobody could change roles" in resp.json()["error"]
+        assert "keep the full administration" in resp.json()["error"]
         # Verify the override was NOT applied — the user must still be admin.
         assert "admin.roles" in storage.get_user_permissions("test-admin")
 
@@ -619,7 +603,7 @@ class TestRoleOverrides:
             json={"grant": [], "revoke": []},
         )
         assert resp.status_code == 409, resp.json()
-        assert "nobody could change roles" in resp.json()["error"]
+        assert "keep the full administration" in resp.json()["error"]
         # Override was NOT applied — admin.roles still reachable.
         assert "admin.roles" in storage.get_user_permissions("test-admin")
 
@@ -647,11 +631,12 @@ class TestRoleOverrides:
             "builtin-operator", {"model.skills.write"}, set()
         )  # simulated prior poisoning by an admin.roles holder
 
-        # The harness AuthResult holds admin.roles + admin.users + many
-        # admin.* perms but NOT model.skills.write.  Assigning operator
+        # The caller holds admin.roles + admin.users but neither the full
+        # administration nor model.skills.write.  Assigning operator
         # — whose POST-OVERLAY effective set in this test scenario
         # contains model.skills.write — must 403, because the assignee
         # would otherwise gain a perm the assigner doesn't hold.
+        client.app.state.permissions = frozenset({"read", "write", "admin.roles", "admin.users"})
         resp = client.post(
             "/v1/api/admin/users/user-1/roles",
             json={"role_id": "builtin-operator"},

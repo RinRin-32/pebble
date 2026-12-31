@@ -3496,48 +3496,13 @@ class PostgreSQLBackend:
                 perms |= role_perms
             return perms
 
-    def users_with_permission(
-        self,
-        permission: str,
-        *,
-        exclude_role_id: str | None = None,
-    ) -> set[str]:
+    def role_ids_by_user(self) -> dict[str, set[str]]:
         with self._conn() as conn:
-            q = sa.select(
-                user_roles.c.user_id,
-                user_roles.c.role_id,
-                roles.c.permissions,
-                roles.c.builtin,
-            ).select_from(user_roles.join(roles, user_roles.c.role_id == roles.c.role_id))
-            if exclude_role_id:
-                q = q.where(user_roles.c.role_id != exclude_role_id)
-            rows = conn.execute(q).fetchall()
-            if not rows:
-                return set()
-            builtin_role_ids = {r[1] for r in rows if r[3]}
-            grants: dict[str, set[str]] = {}
-            revokes: dict[str, set[str]] = {}
-            if builtin_role_ids:
-                ov_rows = conn.execute(
-                    sa.select(
-                        role_permission_overrides.c.role_id,
-                        role_permission_overrides.c.permission,
-                        role_permission_overrides.c.action,
-                    ).where(role_permission_overrides.c.role_id.in_(builtin_role_ids))
-                ).fetchall()
-                for rid, perm, action in ov_rows:
-                    if action == "grant":
-                        grants.setdefault(rid, set()).add(perm)
-                    elif action == "revoke":
-                        revokes.setdefault(rid, set()).add(perm)
-            holders: set[str] = set()
-            for user_id, role_id, perms_str, builtin in rows:
-                eff = _split_perms(perms_str)
-                if builtin:
-                    eff = (eff | grants.get(role_id, set())) - revokes.get(role_id, set())
-                if permission in eff:
-                    holders.add(user_id)
-            return holders
+            rows = conn.execute(sa.select(user_roles.c.user_id, user_roles.c.role_id)).fetchall()
+        ids: dict[str, set[str]] = {}
+        for user_id, role_id in rows:
+            ids.setdefault(user_id, set()).add(role_id)
+        return ids
 
     def list_role_overrides(self, role_id: str) -> list[dict[str, str]]:
         with self._conn() as conn:
