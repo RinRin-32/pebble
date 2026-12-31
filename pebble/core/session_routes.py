@@ -749,7 +749,8 @@ def make_approve_handler(
     reachable by coord sessions spawning interactive children.
     """
     from pebble.core.auth import require_any_permission
-    from pebble.core.web_helpers import read_json_or_400
+    from pebble.core.devices import drop_grants, grant_steps
+    from pebble.core.web_helpers import person_id, read_json_or_400
 
     async def approve(request: Request) -> Response:
         import asyncio
@@ -861,6 +862,24 @@ def make_approve_handler(
                         {"error": "stale call_id", "current_call_id": primary},
                         status_code=409,
                     )
+        # Some calls reach into one person's own devices: anybody in the chat
+        # may say no, only that person may say yes.
+        approvers = {
+            it["approver"]
+            for it in (target_card or {}).get("items") or []
+            if it.get("approver") and it.get("needs_approval")
+        }
+        approver = person_id(request)
+        if approved and approvers - {approver}:
+            return JSONResponse(
+                {"error": "Only the owner of this chat can approve this"}, status_code=403
+            )
+        # The console lets a step on a device through only with a grant from here.
+        granted: list[dict[str, Any]] = []
+        if approved:
+            granted = [it for it in (target_card or {}).get("items") or [] if it.get("grant")]
+        if granted:
+            await asyncio.to_thread(grant_steps, ws_id, granted, approver)
         # Resolve FIRST, then whitelist: the "Approve + Always" names
         # must describe the cycle that actually resolved.  On the cycle
         # path the resolve is pinned to the lookup's cycle_id, so the
@@ -909,6 +928,9 @@ def make_approve_handler(
             # Pre-cycle SessionUI impls (external/custom) without the
             # selector kwargs.
             resolved_cycle = ui.resolve_approval(approved, feedback, always=always)
+        if granted and resolved_cycle is None:
+            # Somebody else decided first, or it ran out.
+            await asyncio.to_thread(drop_grants, ws_id, granted)
         if (
             always
             and approved
@@ -924,7 +946,10 @@ def make_approve_handler(
             tool_names: set[str] = {
                 it.get("approval_label", "") or it.get("func_name", "")
                 for it in target_card.get("items", [])
-                if it.get("needs_approval") and it.get("func_name") and not it.get("error")
+                if it.get("needs_approval")
+                and it.get("func_name")
+                and not it.get("error")
+                and not it.get("every_time")
             }
             tool_names.discard("")
             # Budget-override is an interactive-only pseudo-tool that
@@ -1674,12 +1699,13 @@ def make_retry_handler(
         # re-send dispatches (the per-kind ``dispatch_retry`` closure
         # calls ``send()`` without identity kwargs). getattr-guarded so
         # per-kind session stubs without the method keep working.
-        from pebble.core.web_helpers import auth_user_id
+        from pebble.core.web_helpers import auth_user_id, person_id
 
         acting_uid = auth_user_id(request)
         bind_acting = getattr(session, "bind_acting_user", None)
         if acting_uid and callable(bind_acting):
             bind_acting(acting_uid)
+        session.person_writing = person_id(request)
 
         retry_msg = session.retry()
 
@@ -4232,6 +4258,7 @@ def _make_dispatch_attempt(
     ordered_taken: list[str],
     send_id: str,
     acting_uid: str,
+    person: str,
     defer_fidelity: bool = False,
 ) -> Callable[[ChatSession], tuple[bool, dict[str, Any]]]:
     """Build one atomic queue-or-spawn attempt bound to ONE session capture.
@@ -4312,6 +4339,9 @@ def _make_dispatch_attempt(
                 # worker idles (the drain instead waits and re-attempts).
                 queue_outcome["rejected"] = "cross_user_interjection"
                 return
+            if not person:
+                # From here on the turn is no longer only what its writer asked.
+                session.person_writing = ""
             queue_outcome["cleaned"] = cleaned
             queue_outcome["priority"] = priority
             queue_outcome["msg_id"] = msg_id
@@ -4332,6 +4362,7 @@ def _make_dispatch_attempt(
                 bind = getattr(session, "bind_acting_user", None)
                 if acting_uid and callable(bind):
                     bind(acting_uid)
+                session.person_writing = person
                 session.send(message, **kwargs)
             except GenerationCancelled:
                 # Safety net — send() normally handles this internally.
@@ -4648,7 +4679,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
     import uuid
 
     from pebble.core.tool_advisory import parse_priority
-    from pebble.core.web_helpers import auth_user_id, read_json_or_400
+    from pebble.core.web_helpers import auth_user_id, person_id, read_json_or_400
 
     async def send(request: Request) -> Response:
         if cfg.permission_gate is not None:
@@ -4689,6 +4720,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
         # turn under the initiator's identity (no mid-turn credential
         # switch); the next fresh turn rebinds.
         acting_uid = auth_user_id(request)
+        person = person_id(request)
 
         # ----- Attachment resolution (from the per-node upload buffer) -----
         send_id = ""
@@ -4833,6 +4865,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
                         ordered_taken=ordered_taken,
                         send_id=pending_msg_id,
                         acting_uid=acting_uid,
+                        person=person,
                         defer_fidelity=True,
                     ),
                 )
@@ -4929,6 +4962,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
             ordered_taken=ordered_taken,
             send_id=send_id,
             acting_uid=acting_uid,
+            person=person,
         )
         session_now = ws.session
         if session_now is None:

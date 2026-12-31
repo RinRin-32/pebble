@@ -26,6 +26,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Agents can use apps on your Mac.** With the pebble Mac app connected, the
+  new `computer` tool looks at one app's window, clicks and types. You are asked
+  before every click and keystroke, whatever is set to approve by itself, and
+  only you can say yes, in a turn you wrote yourself. Every step is in the audit
+  log. Migration 086. The new Devices tab lists your devices and disconnects
+  them. See `docs/devices.md`.
 - **A browser for agents.** The new `browser` tool opens pages in a sandboxed
   Chromium, reads them, clicks and types. You are asked before every click and
   every bit of typing, naming the button and the page. The browser can reach
@@ -273,6 +279,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.
+- **pebble starts faster, above all in Safari and on iPhones.** The page took a
+  normal start for a failed one there, fetched every file again and reloaded.
+  It now waits a moment before it decides. Files whose address names their
+  content are kept by the browser instead of being asked for at every start.
 - **Other sites can no longer show pebble in a frame** and trick you into
   clicking in it. Pages now allow framing by pebble itself only.
 - **Voice mode uses its tools again.** The model was asked to begin every reply

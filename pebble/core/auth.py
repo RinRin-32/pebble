@@ -641,6 +641,7 @@ WRITE_PATHS: frozenset[str] = frozenset(
         "/api/memories",
         "/api/tts",
         "/api/voice/preview",
+        "/api/devices/connect",
     }
 )
 
@@ -1018,6 +1019,8 @@ def required_scope(method: str, path: str) -> str:
     if method == "POST" and normalized in WRITE_PATHS:
         return "write"
     if method == "PUT" and normalized == "/api/voice/settings":
+        return "write"
+    if method == "POST" and normalized.startswith("/api/devices/"):
         return "write"
     # Watch cancel has a path parameter: /api/watches/{id}/cancel
     if (
@@ -1553,6 +1556,20 @@ def authenticate_websocket(websocket: Any, *, audience: str, cookie_name: str) -
         return False
     websocket.state.auth_result = result
     return True
+
+
+def cookie_user_id(request: Request, *, audience: str, cookie_name: str) -> str:
+    """Who the request's login cookie belongs to, or "".
+
+    For the public auth paths, where the middleware looks at no login.
+    """
+    result = _authenticate_token(
+        _extract_cookie(request.headers.get("cookie"), cookie_name) or "",
+        jwt_secret=getattr(request.app.state, "jwt_secret", ""),
+        jwt_audience=audience,
+        storage=getattr(request.app.state, "auth_storage", None),
+    )
+    return result.user_id if result else ""
 
 
 # ---------------------------------------------------------------------------
