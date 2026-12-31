@@ -25,7 +25,7 @@ def protect_process() -> bool:
     if sys.platform != "linux":
         return False
     try:
-        ok = ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0
+        ok = bool(ctypes.CDLL(None).prctl(_PR_SET_DUMPABLE, 0, 0, 0, 0) == 0)
     except (OSError, AttributeError):
         ok = False
     if not ok:
