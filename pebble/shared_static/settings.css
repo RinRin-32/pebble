@@ -138,6 +138,7 @@
   gap: 16px;
 }
 .set-head h2 {
+  overflow-wrap: anywhere;
   color: var(--ink);
   font-size: 24px;
   font-weight: 650;
@@ -227,6 +228,7 @@ label.set-row {
 }
 .set-tools {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 16px;
 }
@@ -323,10 +325,21 @@ label.set-row {
   font-size: 13.5px;
   resize: vertical;
 }
+.set-row--area .set-btn {
+  align-self: flex-start;
+}
+.set-tools [type="search"] {
+  flex: 1 1 180px;
+}
+.set-note + .set-tools,
+.set-note + .set-btn {
+  margin-top: 14px;
+}
 .set-input[aria-invalid] {
   border-color: var(--err);
 }
-.set-row[hidden] {
+.set-row[hidden],
+.settings .set-btn[hidden] {
   display: none;
 }
 
@@ -403,6 +416,25 @@ label.set-row {
 .set-seg label:has(:focus-visible) {
   outline: 2px solid var(--moss);
   outline-offset: 2px;
+}
+.set-tabs {
+  overflow-x: auto;
+  margin-bottom: 20px;
+}
+.settings .set-tabs button {
+  flex: 1;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+.settings .set-tabs [aria-current] {
+  background: var(--moss-soft);
+  box-shadow: inset 0 0 0 1px var(--moss);
+  color: var(--ink);
+  font-weight: 600;
 }
 .set-switch {
   position: relative;
@@ -591,7 +623,8 @@ label.set-row {
   .set-btn,
   .settings select,
   .set-input,
-  .set-seg label {
+  .set-seg label,
+  .set-tabs button {
     min-height: 44px;
   }
   .set-seg label {

@@ -521,7 +521,7 @@ bridges this with a background asyncio event loop in a daemon thread.
 
 **Configuration sources:** MCP servers can be defined in config files (TOML/JSON)
 or in the database via the admin UI. Database-backed definitions are managed
-through the console admin panel's MCP Servers tab and stored in the
+through the console's settings (Skills and tools) and stored in the
 `mcp_servers` table. On startup, `load_mcp_config(storage=)` uses
 first-match-wins priority: DB rows (if any enabled) take precedence over
 config files. The console can trigger a cluster-wide reload (`POST
@@ -1652,7 +1652,7 @@ enforcement tracks consumption in `session.send()` with 80% warning and
 
 The console admin panel exposes these capabilities as 18 permission-gated
 tabs: Users, API Tokens, Channels, Schedules, Watches, Roles, Policies,
-Prompts, Judge, Skills, MCP Servers, Usage, Audit, Memories, Models, Nodes,
+Prompts, Judge, Skills, Usage, Audit, Memories, Models, Nodes,
 Settings, and TLS.
 Both Python and TypeScript SDKs expose governance methods on the console
 client.

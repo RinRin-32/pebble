@@ -2,8 +2,24 @@
 /* Settings, Models: which models there are, what each is used for, and one
    page per model. */
 (function () {
-  const { el, card, row, button, link, toggle, saving, note, ask, holds } =
-    window.SettingsUI;
+  const {
+    el,
+    card,
+    row,
+    button,
+    link,
+    toggle,
+    saving,
+    note,
+    select,
+    input,
+    line,
+    fold,
+    wrong,
+    pointOut,
+    ask,
+    holds,
+  } = window.SettingsUI;
   const MODELS = "/v1/api/admin/model-definitions";
   const SETTINGS = "/v1/api/admin/settings";
   const NEW = "new";
@@ -169,10 +185,12 @@
     ...(r.effort ? [r.effort.key] : []),
   ]);
 
-  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const isObject = (v) =>
+    v !== null && typeof v === "object" && !Array.isArray(v);
   const words = (choices, value) =>
     (choices.find(([v]) => v === value) || [value, value])[1];
-  const full = (m) => (m.alias === m.model ? m.alias : m.alias + " (" + m.model + ")");
+  const full = (m) =>
+    m.alias === m.model ? m.alias : m.alias + " (" + m.model + ")";
 
   function abilitiesOf(model) {
     try {
@@ -183,30 +201,14 @@
     }
   }
 
-  /** What is stored but not offered stays visible, so a save keeps it. */
-  function select(label, choices, chosen, onChange = () => {}) {
-    const s = el("select");
-    s.setAttribute("aria-label", label);
-    const all = choices.some(([v]) => v === chosen)
-      ? choices
-      : [...choices, [chosen, chosen + " (not available now)"]];
-    for (const [value, text] of all) {
-      const option = el("option", "", text);
-      option.value = value;
-      s.append(option);
-    }
-    s.value = chosen;
-    s.addEventListener("change", () => onChange(s.value, s));
-    return s;
-  }
-
   // ----- the list -----
   let changed = false; // saved here, not yet sent to the nodes
   let list = null;
 
   /** The words below a model's name. */
   function about(m, isDefault) {
-    if (m.source === "removed") return "Deleted, but still on the nodes until you send";
+    if (m.source === "removed")
+      return "Deleted, but still on the nodes until you send";
     const caps = abilitiesOf(m);
     const size = m.context_window;
     const parts = [
@@ -224,7 +226,9 @@
         (a) =>
           caps[a.ability] !== false &&
           a.choices.some(([v]) => v === caps[a.key]) &&
-          a.label.toLowerCase() + ": " + words(a.choices, caps[a.key]).toLowerCase(),
+          a.label.toLowerCase() +
+            ": " +
+            words(a.choices, caps[a.key]).toLowerCase(),
       ),
       m.surface_persisted_reasoning === false && "old thoughts hidden",
       m.replay_reasoning_to_model === true && "gets its old thoughts back",
@@ -236,9 +240,12 @@
     b.disabled = true;
     try {
       const { results } = await ask(MODELS + "/reload", "POST");
-      const bad = Object.keys(results || {}).filter((n) => results[n].status !== "ok");
+      const bad = Object.keys(results || {}).filter(
+        (n) => results[n].status !== "ok",
+      );
       changed = bad.length > 0;
-      if (bad.length) showToast("These did not take it: " + bad.join(", "), "error");
+      if (bad.length)
+        showToast("These did not take it: " + bad.join(", "), "error");
       else showToast("All nodes have it");
       window.modelsChanged();
     } catch {
@@ -253,7 +260,12 @@
       changed
         ? "Chats use them once they are sent."
         : "Nodes read the list of models again when you send it.",
-      [button("Send", sendToNodes, { kind: changed ? "main" : "", name: "to the nodes" })],
+      [
+        button("Send", sendToNodes, {
+          kind: changed ? "main" : "",
+          name: "to the nodes",
+        }),
+      ],
     );
   }
 
@@ -292,7 +304,8 @@
     const caps = abilitiesOf(m);
     const speech = Boolean(role.names);
     // Anthropic's way of talking has no place for sound.
-    if (speech && (m.provider || "openai").startsWith("anthropic")) return false;
+    if (speech && (m.provider || "openai").startsWith("anthropic"))
+      return false;
     if (role.ability === "supports_transcription" && caps.supports_audio_input)
       return true;
     if (role.ability in caps) return Boolean(caps[role.ability]);
@@ -318,18 +331,25 @@
       const fit = models.filter((m) => m.enabled && canTake(role, m));
       const rows = [
         chooser(role.key, role.label, role.note, [
-          ["", role.none === DEFAULT && usual ? DEFAULT + ": " + usual : role.none],
+          [
+            "",
+            role.none === DEFAULT && usual ? DEFAULT + ": " + usual : role.none,
+          ],
           ...fit.map((m) => [m.alias, full(m)]),
         ]),
       ];
-      const levels = role.effort && schema.find((s) => s.key === role.effort.key);
+      const levels =
+        role.effort && schema.find((s) => s.key === role.effort.key);
       if (levels && value.has(role.effort.key))
         rows.push(
           chooser(
             role.effort.key,
             role.effort.label,
             "",
-            (levels.choices || []).map((v) => [v, v ? words(EFFORTS, v) : "Not set"]),
+            (levels.choices || []).map((v) => [
+              v,
+              v ? words(EFFORTS, v) : "Not set",
+            ]),
           ),
         );
       return rows;
@@ -350,19 +370,26 @@
     // Another right than this page's own.
     if (holds("admin.settings"))
       try {
-        parts.push(el("h3", "", "Used for"), card(...(await roleRows(models, chosen))));
+        parts.push(
+          el("h3", "", "Used for"),
+          card(...(await roleRows(models, chosen))),
+        );
       } catch {
         parts.push(note("Could not load what the models are used for"));
       }
     const tools = el("div", "set-tools");
     tools.append(
-      button("Add a model", () => settings().open("model-" + NEW), { kind: "main" }),
+      button("Add a model", () => settings().open("model-" + NEW), {
+        kind: "main",
+      }),
     );
     const rows = models.map((m) => {
       const text = about(m, m.alias === chosen);
       return !m.definition_id
         ? row(m.alias, text)
-        : link(m.alias, text, () => settings().open("model-" + m.definition_id));
+        : link(m.alias, text, () =>
+            settings().open("model-" + m.definition_id),
+          );
     });
     const focused = document.activeElement && document.activeElement.id;
     root.replaceChildren(
@@ -381,36 +408,6 @@
   }
 
   // ----- one model -----
-  function input(type, value, attributes = {}) {
-    const i = el(type === "area" ? "textarea" : "input", "set-input");
-    if (type !== "area") i.type = type;
-    for (const [name, v] of Object.entries(attributes)) i.setAttribute(name, v);
-    i.value = value;
-    return i;
-  }
-
-  function line(label, about, control) {
-    control.setAttribute("aria-label", label);
-    const r = row(label, about, [control], true);
-    r.className += control.tagName === "TEXTAREA" ? " set-row--area" : " set-row--wide";
-    return r;
-  }
-
-  /** Rows that open below their heading; `say` changes the words in it. */
-  function fold(label, text, ...rows) {
-    const box = el("details", "set-card set-fold");
-    const head = el("summary", "set-row");
-    const body = el("span", "set-text");
-    const small = el("small", "", text);
-    body.append(el("b", "", label), small);
-    head.append(body);
-    box.append(head, ...rows);
-    return { box, say: (t) => (small.textContent = t) };
-  }
-
-  /** An error that belongs to an input. */
-  const wrong = (i, text) => Object.assign(new Error(text), { input: i });
-
   function objectIn(area, name) {
     if (!area.value.trim()) return {};
     let v;
@@ -419,12 +416,15 @@
     } catch {
       v = null;
     }
-    if (!isObject(v)) throw wrong(area, name + " must be a JSON object, like {}");
+    if (!isObject(v))
+      throw wrong(area, name + " must be a JSON object, like {}");
     return v;
   }
 
   const pretty = (v) =>
-    !v || (isObject(v) && !Object.keys(v).length) ? "" : JSON.stringify(v, null, 2);
+    !v || (isObject(v) && !Object.keys(v).length)
+      ? ""
+      : JSON.stringify(v, null, 2);
 
   /** Only the last call within the time counts. */
   function delayed(run) {
@@ -447,8 +447,15 @@
     };
 
     // ----- the basics -----
-    const plain = { autocomplete: "off", autocapitalize: "none", spellcheck: "false" };
-    const alias = input("text", model.alias || "", { ...plain, maxlength: "64" });
+    const plain = {
+      autocomplete: "off",
+      autocapitalize: "none",
+      spellcheck: "false",
+    };
+    const alias = input("text", model.alias || "", {
+      ...plain,
+      maxlength: "64",
+    });
     const name = input("text", model.model || "", {
       ...plain,
       maxlength: "128",
@@ -457,7 +464,10 @@
     const known = el("datalist");
     known.id = "set-known-models";
     const provider = select("Provider", PROVIDERS, model.provider || "openai");
-    const address = input("text", model.base_url || "", { ...plain, inputmode: "url" });
+    const address = input("text", model.base_url || "", {
+      ...plain,
+      inputmode: "url",
+    });
     const key = input("password", "", {
       autocomplete: "new-password",
       placeholder: model.api_key ? "Stored" : "",
@@ -466,12 +476,21 @@
       min: "0",
       placeholder: "Found by itself",
     });
-    const on = toggle("Switched on", "People can choose it.", model.enabled !== false);
+    const on = toggle(
+      "Switched on",
+      "People can choose it.",
+      model.enabled !== false,
+    );
     const isOwn = () => provider.value.endsWith("-compatible");
 
     // ----- an own server -----
     const compat = isObject(rest.server_compat) ? take("server_compat") : {};
-    const { server_type = "", api_surface = "", extra_body, ...others } = compat;
+    const {
+      server_type = "",
+      api_surface = "",
+      extra_body,
+      ...others
+    } = compat;
     const KINDS = [
       ["", "Found by itself"],
       ["vllm", "vLLM"],
@@ -517,7 +536,8 @@
     for (const k of MEASURED) if (k in rest) measured[k] = take(k);
     const chosen = {}; // set for this model
     let usual = {}; // from the list of known models
-    for (const k of Object.keys(ABILITIES)) if (k in rest) chosen[k] = Boolean(take(k));
+    for (const k of Object.keys(ABILITIES))
+      if (k in rest) chosen[k] = Boolean(take(k));
     const can = (k) => chosen[k] ?? usual[k] ?? USUAL.includes(k);
 
     // ----- how it answers -----
@@ -537,7 +557,9 @@
       model.reasoning_effort ?? "",
     );
     const identity = () =>
-      [provider.value, name.value.trim(), isOwn() ? surface.value : ""].join("\n");
+      [provider.value, name.value.trim(), isOwn() ? surface.value : ""].join(
+        "\n",
+      );
     const first = id ? identity() : null;
     let current = identity();
     const usesResponses = () =>
@@ -547,10 +569,15 @@
     // list of known models says it cannot take it: the server decides.
     const answers = ANSWERS.map((a) => {
       const valid = (v) => a.choices.some(([c]) => c === v);
-      const control = select(a.label, [["", "Usual"], ...a.choices], "", (value) => {
-        answer.touched = true;
-        if (identity() === first) answer.kept = value;
-      });
+      const control = select(
+        a.label,
+        [["", "Usual"], ...a.choices],
+        "",
+        (value) => {
+          answer.touched = true;
+          if (identity() === first) answer.kept = value;
+        },
+      );
       const answer = { ...a, control, kept: "", touched: false };
       if (usesResponses() && chosen[a.ability] !== false && valid(rest[a.key]))
         control.value = answer.kept = take(a.key);
@@ -558,7 +585,9 @@
       answer.fits = () =>
         usesResponses() &&
         (can(a.ability) ||
-          (identity() === first && !(a.ability in chosen) && Boolean(control.value)));
+          (identity() === first &&
+            !(a.ability in chosen) &&
+            Boolean(control.value)));
       return answer;
     });
 
@@ -583,10 +612,12 @@
       const caps = objectIn(json, "Other values");
       if (mode.value) {
         caps.thinking_mode = mode.value;
-        if (modeParam.value.trim()) caps.thinking_param = modeParam.value.trim();
+        if (modeParam.value.trim())
+          caps.thinking_param = modeParam.value.trim();
       }
       if (isOwn()) {
-        if (levelParam.value.trim()) caps.effort_param = levelParam.value.trim();
+        if (levelParam.value.trim())
+          caps.effort_param = levelParam.value.trim();
         const server = { ...others };
         if (provider.value === "openai-compatible") {
           if (serverType.value) server.server_type = serverType.value;
@@ -597,14 +628,16 @@
         if (Object.keys(server).length) caps.server_compat = server;
       }
       // What was typed as JSON wins over the controls.
-      for (const k of Object.keys(chosen)) if (!(k in caps)) caps[k] = chosen[k];
+      for (const k of Object.keys(chosen))
+        if (!(k in caps)) caps[k] = chosen[k];
       if (usesResponses())
         for (const a of answers) {
           if (a.touched && identity() === first) delete caps[a.key];
           if (!(a.key in caps) && a.control.value && a.fits())
             caps[a.key] = a.control.value;
         }
-      for (const k of Object.keys(measured)) if (!(k in caps)) caps[k] = measured[k];
+      for (const k of Object.keys(measured))
+        if (!(k in caps)) caps[k] = measured[k];
       return caps;
     }
 
@@ -617,7 +650,9 @@
       const model = name.value.trim();
       if (!model || isOwn()) return;
       const which = new URLSearchParams({ provider: provider.value, model });
-      const found = await ask("/v1/api/admin/model-capabilities?" + which).catch(() => null);
+      const found = await ask(
+        "/v1/api/admin/model-capabilities?" + which,
+      ).catch(() => null);
       if (mine !== asked || !found || !found.known) return;
       usual = {};
       for (const k of Object.keys(ABILITIES))
@@ -625,7 +660,9 @@
       if (!Number(size.value) && found.capabilities.context_window)
         size.value = found.capabilities.context_window;
       banner.textContent =
-        "pebble knows " + model + ". What it can do is filled in, change only what differs.";
+        "pebble knows " +
+        model +
+        ". What it can do is filled in, change only what differs.";
       banner.hidden = false;
       draw();
     }
@@ -637,12 +674,16 @@
       let ladder = null;
       if (model)
         try {
-          const found = await ask("/v1/api/admin/models/effort-ladder", "POST", {
-            provider: provider.value,
-            model,
-            capabilities: abilities(),
-            api_surface: isOwn() ? surface.value : "",
-          });
+          const found = await ask(
+            "/v1/api/admin/models/effort-ladder",
+            "POST",
+            {
+              provider: provider.value,
+              model,
+              capabilities: abilities(),
+              api_surface: isOwn() ? surface.value : "",
+            },
+          );
           ladder = found.ladder;
         } catch {
           // only an explanation, and half-typed JSON is normal here
@@ -651,9 +692,9 @@
     }
     async function suggest() {
       const which = new URLSearchParams({ provider: provider.value });
-      const found = await ask("/v1/api/admin/model-capabilities/known?" + which).catch(
-        () => ({}),
-      );
+      const found = await ask(
+        "/v1/api/admin/model-capabilities/known?" + which,
+      ).catch(() => ({}));
       offer(found.models || []);
     }
     function offer(names) {
@@ -690,23 +731,33 @@
       tried++;
       result.replaceChildren();
     }
-    const say = (...lines) => result.replaceChildren(...lines.map((t) => note(t)));
+    const say = (...lines) =>
+      result.replaceChildren(...lines.map((t) => note(t)));
 
     function fillIn(found) {
       const caps = found.suggested_capabilities || {};
       const server = found.suggested_server_compat || {};
       const offered = (s, v) => [...s.children].some((o) => o.value === v);
-      if (!Number(size.value) && found.context_window) size.value = found.context_window;
+      if (!Number(size.value) && found.context_window)
+        size.value = found.context_window;
       for (const type of [found.server_type, server.server_type])
         if (type && !serverType.value && offered(serverType, type))
           serverType.value = type;
-      if (!mode.value && offered(mode, caps.thinking_mode)) mode.value = caps.thinking_mode;
-      if (!modeParam.value && caps.thinking_param) modeParam.value = caps.thinking_param;
-      if (!surface.value && server.api_surface && offered(surface, server.api_surface))
+      if (!mode.value && offered(mode, caps.thinking_mode))
+        mode.value = caps.thinking_mode;
+      if (!modeParam.value && caps.thinking_param)
+        modeParam.value = caps.thinking_param;
+      if (
+        !surface.value &&
+        server.api_surface &&
+        offered(surface, server.api_surface)
+      )
         surface.value = server.api_surface;
       if (!extra.value.trim()) extra.value = pretty(server.extra_body);
       current = identity();
-      return Boolean(found.suggested_capabilities || found.suggested_server_compat);
+      return Boolean(
+        found.suggested_capabilities || found.suggested_server_compat,
+      );
     }
 
     async function tryIt(b) {
@@ -725,7 +776,8 @@
           ...(sorts && { supports_rerank: true }),
         });
         if (mine !== tried) return;
-        if (found.error && !found.reachable) say("It does not answer: " + found.error);
+        if (found.error && !found.reachable)
+          say("It does not answer: " + found.error);
         else {
           const names = found.available_models || [];
           const lines = ["It answers."];
@@ -737,21 +789,27 @@
                   ? " There " +
                     (names.length === 1 ? "is " : "are ") +
                     names.slice(0, 8).join(", ") +
-                    (names.length > 8 ? " and " + (names.length - 8) + " more" : "") +
+                    (names.length > 8
+                      ? " and " + (names.length - 8) + " more"
+                      : "") +
                     "."
                   : ""),
             );
           if (names.length) offer(names);
           if (found.context_window)
             lines.push(
-              "It reads " + found.context_window.toLocaleString() + " tokens at once.",
+              "It reads " +
+                found.context_window.toLocaleString() +
+                " tokens at once.",
             );
-          if (found.server_type) lines.push("Kind of server: " + words(KINDS, found.server_type));
+          if (found.server_type)
+            lines.push("Kind of server: " + words(KINDS, found.server_type));
           if (fillIn(found)) lines.push("What fits this server is filled in.");
           for (const k of MEASURED)
             if (sorts && k in (found.capabilities || {}))
               measured[k] = found.capabilities[k];
-          if (found.rerank_calibration_note) lines.push(found.rerank_calibration_note);
+          if (found.rerank_calibration_note)
+            lines.push(found.rerank_calibration_note);
           say(...lines);
           draw();
           levelsSoon();
@@ -812,7 +870,11 @@
         return [k, t];
       }),
     );
-    const skills = fold("What it can do", "", ...[...switches.values()].map((t) => t.row));
+    const skills = fold(
+      "What it can do",
+      "",
+      ...[...switches.values()].map((t) => t.row),
+    );
     let sorting = el("div");
 
     function draw() {
@@ -821,13 +883,15 @@
       address.setAttribute("placeholder", usualAddress || "");
       name.setAttribute("placeholder", example || "");
       own.box.hidden = !isOwn();
-      serverRow.hidden = surfaceRow.hidden = provider.value !== "openai-compatible";
+      serverRow.hidden = surfaceRow.hidden =
+        provider.value !== "openai-compatible";
       paramRow.hidden = !mode.value;
       if (mode.value && !modeParam.value) modeParam.value = "enable_thinking";
       for (const a of answers) a.row.hidden = !a.fits();
       for (const [k, t] of switches) {
         t.input.checked = can(k);
-        t.note.textContent = k in chosen ? "Set here" : k in usual ? "Known" : "Usual";
+        t.note.textContent =
+          k in chosen ? "Set here" : k in usual ? "Known" : "Usual";
       }
       skills.say(
         Object.keys(ABILITIES)
@@ -862,7 +926,8 @@
       draw();
       levelsSoon();
     });
-    for (const i of [modeParam, levelParam]) i.addEventListener("input", levelsSoon);
+    for (const i of [modeParam, levelParam])
+      i.addEventListener("input", levelsSoon);
     json.addEventListener("input", () => {
       for (const a of answers) a.touched = false; // the last one typed counts
       levelsSoon();
@@ -873,7 +938,11 @@
       const typed = i.value.toString().trim();
       if (!typed && !i.validity?.badInput) return null;
       const n = Number(typed);
-      if (!typed || !(n >= least && n <= most) || (whole && !Number.isInteger(n)))
+      if (
+        !typed ||
+        !(n >= least && n <= most) ||
+        (whole && !Number.isInteger(n))
+      )
         throw wrong(i, text);
       return n;
     }
@@ -891,11 +960,29 @@
         provider: provider.value,
         base_url: address.value.trim(),
         context_window:
-          number(size, true, 0, most, "Tokens at once must be a whole number") || 0,
+          number(
+            size,
+            true,
+            0,
+            most,
+            "Tokens at once must be a whole number",
+          ) || 0,
         capabilities: abilities(),
         enabled: on.input.checked,
-        temperature: number(temperature, false, 0, 2, "Temperature goes from 0 to 2"),
-        max_tokens: number(longest, true, 1, most, "The longest answer is at least 1 token"),
+        temperature: number(
+          temperature,
+          false,
+          0,
+          2,
+          "Temperature goes from 0 to 2",
+        ),
+        max_tokens: number(
+          longest,
+          true,
+          1,
+          most,
+          "The longest answer is at least 1 token",
+        ),
         reasoning_effort: effort.value || null,
         surface_persisted_reasoning: showOld.input.checked,
         replay_reasoning_to_model: sendOld.input.checked,
@@ -905,17 +992,12 @@
 
     const inputs = [alias, name, size, temperature, longest, extra, json];
     async function save() {
-      inputs.forEach((i) => i.removeAttribute("aria-invalid"));
       let body;
       try {
         body = collect();
+        pointOut(null, inputs);
       } catch (err) {
-        if (err.input) {
-          err.input.setAttribute("aria-invalid", "true");
-          const closed = err.input.closest("details");
-          if (closed) closed.open = true;
-          err.input.focus();
-        }
+        pointOut(err, inputs);
         throw err;
       }
       await ask(id ? at(id) : MODELS, id ? "PUT" : "POST", body);
@@ -946,9 +1028,11 @@
         });
     }
 
-    const trying = row("Try it", "Asks the server, and fills in what it says.", [
-      button("Try", tryIt),
-    ]);
+    const trying = row(
+      "Try it",
+      "Asks the server, and fills in what it says.",
+      [button("Try", tryIt)],
+    );
     draw();
     root.replaceChildren(
       card(
@@ -958,7 +1042,8 @@
         line("Address", "Empty for the provider's usual one.", address),
         line(
           "API key",
-          "Never shown again." + (model.api_key ? " Empty keeps the stored one." : ""),
+          "Never shown again." +
+            (model.api_key ? " Empty keeps the stored one." : ""),
           key,
         ),
         line("Tokens at once", "How much it can read.", size),

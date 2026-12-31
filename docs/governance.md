@@ -49,7 +49,7 @@ role and permission-override editors.
   people already have. If somebody
   else chose the password, add a new account instead
 - Removing a person also deletes their extra rights and their stored GitHub token, and
-  switches off their schedules. A schedule whose maker was removed earlier does not run: the
+  switches off their schedules and the watches in their chats. A schedule whose maker was removed earlier does not run: the
   scheduler switches it off when it is due. The reason is in its run history
 - `admin.skills` can change the text of a skill. It then works in every chat and schedule
   that uses the skill, with the rights of the person it runs as

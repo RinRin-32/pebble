@@ -446,7 +446,7 @@ class TestOnMessage:
 
         _run(bot._on_message(event, say))  # type: ignore[attr-defined]
 
-        router.send_message.assert_awaited_once_with("ws-1", "hello")
+        router.send_message.assert_awaited_once_with("ws-1", "hello", writer="turnstone-user-1")
 
     def test_dm_routes_freely(self) -> None:
         bot, router, _ = _make_bot()
@@ -457,7 +457,7 @@ class TestOnMessage:
 
         _run(bot._on_message(event, say))  # type: ignore[attr-defined]
 
-        router.send_message.assert_awaited_once()
+        router.send_message.assert_awaited_once_with("ws-dm", "hello", writer="turnstone-user-1")
 
     def test_notification_reply_routes_to_origin_workstream(self) -> None:
         from pebble.channels.slack.routes import SlackRoute
@@ -482,7 +482,7 @@ class TestOnMessage:
 
         _run(bot._on_message(event, say))  # type: ignore[attr-defined]
 
-        router.send_message.assert_awaited_once_with(ws_id, "reply text")
+        router.send_message.assert_awaited_once_with(ws_id, "reply text", writer="turnstone-user-1")
         assert bot._notify_reply_routes[ws_id] == SlackRoute(  # type: ignore[attr-defined]
             channel="C01SAPU5414",
             user_id="U12345",
@@ -736,7 +736,8 @@ class TestWsEventDispatch:
         text = client.chat_postMessage.call_args[1]["text"]
         assert "Something went wrong" in text
 
-    def test_approve_request_auto_approve(self) -> None:
+    @pytest.mark.parametrize("may", [True, False])
+    def test_approve_request_auto_approve(self, may: bool) -> None:
         from pebble.channels._routing import PolicyVerdict
         from pebble.channels.slack.bot import TurnstoneSlackBot
         from pebble.channels.slack.config import SlackConfig
@@ -760,6 +761,8 @@ class TestWsEventDispatch:
             ),
         ):
             bot = TurnstoneSlackBot(config, server_url="http://localhost:8080", storage=storage)
+        router.auto_approves = AsyncMock(return_value=may)
+        router.why_asks = MagicMock(return_value="This is why.")
         bot.router = router  # type: ignore[attr-defined]
         bot._client = client  # type: ignore[attr-defined]
         bot.storage = None  # type: ignore[attr-defined]
@@ -770,7 +773,12 @@ class TestWsEventDispatch:
         route = SlackRoute(channel="C1", user_id="U1", thread_ts="123.456")
         _run(bot._on_ws_event("ws-1", route, event))  # type: ignore[attr-defined]
 
-        router.send_approval.assert_awaited_once_with("ws-1", "", approved=True)
+        router.auto_approves.assert_awaited_once_with("ws-1")
+        if may:
+            router.send_approval.assert_awaited_once_with("ws-1", "", approved=True)
+        else:  # it asks, and says why
+            router.send_approval.assert_not_awaited()
+            assert "_This is why._" in str(client.chat_postMessage.call_args[1]["blocks"])
 
     def test_approve_request_sends_approval_buttons(self) -> None:
         from pebble.channels.slack.routes import SlackRoute

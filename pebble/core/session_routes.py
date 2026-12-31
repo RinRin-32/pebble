@@ -2604,6 +2604,13 @@ def make_create_handler(
         ):
             enforcement_uid = body_acting
 
+        if body.get("auto_approve"):
+            from pebble.core.access import NEEDS_FULL_ACCESS, may_auto_approve
+            from pebble.core.storage._registry import get_storage as _get_storage
+
+            if not await asyncio.to_thread(may_auto_approve, _get_storage(), enforcement_uid):
+                return JSONResponse({"error": NEEDS_FULL_ACCESS}, status_code=403)
+
         # --- Per-kind pre-create validation ------------------------------
         # Interactive validates ws_id format, kind, parent ownership,
         # attachments+resume_ws combo. Coord 401s on empty uid.

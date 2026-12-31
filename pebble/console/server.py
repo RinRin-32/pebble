@@ -48,6 +48,7 @@ from pebble.console.history import list_history, set_pin
 from pebble.console.metrics import ConsoleMetrics
 from pebble.console.router import ConsoleRouter
 from pebble.core import approval_mode
+from pebble.core.access import AUTO_APPROVE_SETTING, NEEDS_FULL_ACCESS, may_auto_approve
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -2189,6 +2190,11 @@ async def create_workstream(request: Request) -> JSONResponse:
     auth = getattr(getattr(request, "state", None), "auth_result", None)
     uid: str = getattr(auth, "user_id", "") or ""
 
+    # The node asks too, but its answer would arrive here as a failed dispatch.
+    auto_approve = bool(body.get("auto_approve"))
+    if auto_approve and not may_auto_approve(request.app.state.auth_storage, uid):
+        return JSONResponse({"error": NEEDS_FULL_ACCESS}, status_code=403)
+
     # Pool — pick any available node
     if node_id == "pool":
         node_id = _pick_best_node(collector)
@@ -2221,6 +2227,8 @@ async def create_workstream(request: Request) -> JSONResponse:
         "user_id": uid,
         "project_id": project_id,
     }
+    if auto_approve:
+        ws_body["auto_approve"] = True
 
     client: httpx.AsyncClient = request.app.state.proxy_client
     headers = _proxy_auth_headers(request)
@@ -6479,8 +6487,17 @@ async def admin_list_schedules(request: Request) -> JSONResponse:
     if err:
         return err
     tasks = storage.list_scheduled_tasks()
+    may = {
+        maker: may_auto_approve(storage, maker)
+        for maker in {t.get("created_by") or "" for t in tasks if t.get("auto_approve")}
+    }
     for t in tasks:
         _normalize_task_dict(t)
+        t["problem"] = (
+            f"{NEEDS_FULL_ACCESS}. The person who made this schedule does not have it"
+            if t["auto_approve"] and not may[t.get("created_by") or ""]
+            else ""
+        )
     return JSONResponse({"schedules": tasks})
 
 
@@ -6525,6 +6542,8 @@ async def admin_create_schedule(request: Request) -> JSONResponse:
     # project-scoped schedule fail the attach.
     auth_result = getattr(getattr(request, "state", None), "auth_result", None)
     created_by = getattr(auth_result, "user_id", "") or ""
+    if auto_approve and not may_auto_approve(storage, created_by):
+        return JSONResponse({"error": NEEDS_FULL_ACCESS}, status_code=403)
 
     # Validate notify_targets
     from pebble.server import _validate_notify_targets
@@ -6672,6 +6691,13 @@ async def admin_update_schedule(request: Request) -> JSONResponse:
         updates["initial_message"] = str(body["initial_message"]).strip()[:4096]
     if "auto_approve" in body:
         updates["auto_approve"] = bool(body["auto_approve"])
+    if (
+        updates.get("auto_approve", bool(existing.get("auto_approve")))
+        and not only_off
+        and not may_auto_approve(storage, owner)
+    ):
+        whose = "" if owner == editor else ". The person who made this schedule does not have it"
+        return JSONResponse({"error": NEEDS_FULL_ACCESS + whose}, status_code=403)
     if "auto_approve_tools" in body:
         raw = body["auto_approve_tools"]
         updates["auto_approve_tools"] = raw if isinstance(raw, list) else []
@@ -7235,16 +7261,20 @@ def _split_permissions(text: str | None) -> set[str]:
     return {p.strip() for p in (text or "").split(",") if p.strip()}
 
 
+def _is_full_admin(request: Request) -> bool:
+    auth: AuthResult = request.state.auth_result
+    return auth.has_scope("service") or auth.permissions >= _FULL_ADMIN
+
+
 def _refuse_beyond_own(request: Request, rights: set[str]) -> JSONResponse | None:
     """Refuse to give, take or act with rights the caller does not hold.
 
     Who has the full administration may handle all of them: ``model.skills.write``
     is in no role until an administrator adds it.
     """
-    auth: AuthResult = request.state.auth_result
-    if auth.has_scope("service") or auth.permissions >= _FULL_ADMIN:
+    if _is_full_admin(request):
         return None
-    missing = rights - auth.permissions
+    missing = rights - request.state.auth_result.permissions
     if not missing:
         return None
     return JSONResponse(
@@ -7257,10 +7287,10 @@ def _refuse_extras_beyond_own(
     request: Request, storage: Any, extras: set[str]
 ) -> JSONResponse | None:
     """The same for the extra rights of a person, which are not in roles."""
-    auth: AuthResult = request.state.auth_result
-    if not extras or auth.has_scope("service") or auth.permissions >= _FULL_ADMIN:
+    if not extras or _is_full_admin(request):
         return None
-    missing = extras - set(storage.list_user_capabilities(auth.user_id))
+    held = storage.list_user_capabilities(request.state.auth_result.user_id)
+    missing = extras - set(held)
     if not missing:
         return None
     return JSONResponse(
@@ -7679,7 +7709,8 @@ async def admin_get_user_capabilities(request: Request) -> JSONResponse:
                     "label": "Turn on full access",
                     "help": (
                         "In their own chats, every step then runs without asking. "
-                        "Taking this away stops it at the next step."
+                        "Taking this away stops it at the next step. Also needed for "
+                        "schedules that approve every step."
                     ),
                 },
             ],
@@ -10243,6 +10274,15 @@ async def admin_update_setting(request: Request) -> JSONResponse:
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
+    # With only the right for settings these would be ways around the extra right.
+    never_asks = {AUTO_APPROVE_SETTING: False, "tools.skip_permissions": True}
+    if key in never_asks and typed_value == never_asks[key] and not _is_full_admin(request):
+        how = "on" if typed_value else "off"
+        return JSONResponse(
+            {"error": f"Only somebody with the full administration can switch this {how}"},
+            status_code=403,
+        )
+
     node_id = str(body.get("node_id", ""))
     audit_uid, ip = _audit_context(request)
 
@@ -10440,6 +10480,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     from pebble.core.mcp_registry import (
         MCPRegistryClient,
         MCPRegistryError,
+        pick_version,
         resolve_install_config,
         sanitize_registry_name,
     )
@@ -10460,6 +10501,7 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     if not registry_name:
         return JSONResponse({"error": "registry_name is required"}, status_code=400)
 
+    version = str(body.get("version") or "").strip()
     source = str(body.get("source", "")).strip()
     if source not in ("remote", "package"):
         return JSONResponse({"error": "source must be 'remote' or 'package'"}, status_code=400)
@@ -10502,19 +10544,15 @@ async def admin_registry_install(request: Request) -> JSONResponse:
     registry_url = _get_registry_url(request)
     async with MCPRegistryClient(base_url=registry_url) as client:
         try:
-            result = await client.search(q=registry_name, limit=100)
+            result = await client.search(q=registry_name, limit=100, version=version or "latest")
         except MCPRegistryError as exc:
             return JSONResponse({"error": f"Registry error: {exc}"}, status_code=502)
 
-    # Find the exact server by name
-    server = None
-    for s in result.servers:
-        if s.name == registry_name:
-            server = s
-            break
+    server = pick_version(result.servers, registry_name, version)
     if server is None:
+        which = f"'{registry_name}'" + (f" version '{version}'" if version else "")
         return JSONResponse(
-            {"error": f"Server '{registry_name}' not found in registry"},
+            {"error": f"Server {which} not found in registry"},
             status_code=404,
         )
 
