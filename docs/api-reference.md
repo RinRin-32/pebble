@@ -1420,7 +1420,7 @@ Regenerate the workstream title via LLM based on conversation content.
 ### `GET /v1/api/admin/settings`
 
 List `interface.*` settings with their current values and sources. Requires
-`read` scope on the server.
+the right `admin.settings`.
 
 **Response:** `200`
 
@@ -1442,8 +1442,8 @@ List `interface.*` settings with their current values and sources. Requires
 
 ### `POST|PUT /v1/api/admin/settings/{key}`
 
-Update an `interface.*` setting. Only keys in the `interface` section are
-accepted; other keys return `400`.
+Update an `interface.*` setting. Requires the right `admin.settings`. Only keys
+in the `interface` section are accepted; other keys return `400`.
 
 **Path parameters:**
 

@@ -388,20 +388,22 @@ def test_auth_forgets_the_rights_and_tells_the_menu() -> None:
     assert 'new Event("pebble:rights")' in store[: store.index("\n}\n")]
 
 
-@pytest.mark.parametrize("rights", ["read,write", "read"])
-def test_browser_logins_page(rights: str) -> None:
+def _logins(presses: list[str], rights: str = "read,write", failing: str = "") -> Any:
+    """What the page shows first, what it sends, and what it shows after *presses*."""
     logins = (_ROOT / "console/static/browser_logins.js").read_text("utf-8")
-    first, sent, then = _node(
+    return _node(
         f"""
         globalThis.window = globalThis;
         {_DOM}
         globalThis.sessionStorage = {{ getItem: () => {json.dumps(rights)} }};
-        const sent = [];
+        const sent = [], toasts = [];
+        globalThis.showToast = (text) => toasts.push(text);
         const sites = ["a.example", "b.example"].map((site) => ({{ site, saved: 1 }}));
         globalThis.authFetch = async (_, o) => {{
-          if (o.body) sent.push(JSON.parse(o.body));
+          sent.push(o.body ? JSON.parse(o.body) : o.method);
           const left = o.body ? sites.slice(1) : sites;
-          return {{ ok: true, json: async () => ({{ on: true, sites: left }}) }};
+          return {{ ok: o.method !== {json.dumps(failing)},
+            json: async () => ({{ on: true, sites: left }}) }};
         }};
         {_menu()}
         window.TS_ADMIN = {{ meta: _adminTabMeta }};
@@ -413,16 +415,43 @@ def test_browser_logins_page(rights: str) -> None:
           TS_SETTINGS.find("browser-logins").render(root);
           await wait();
           const first = root.text();
-          const forget = root.all().find((e) => e.attrs["aria-label"] === "Forget: a.example");
-          if (forget) forget.on.click();
-          await wait();
-          console.log(JSON.stringify([first, sent, root.text()]));
+          for (const name of {json.dumps(presses)}) {{
+            root.all().find((e) => (e.attrs["aria-label"] || e.own) === name).on.click();
+            await wait();
+          }}
+          console.log(JSON.stringify([first, sent, root.text(), toasts]));
         }})();
         """
     )
-    assert "a.example" in first and "b.example" in first
-    if "write" in rights:
-        assert "Switch off and forget all" in first
-        assert sent == [{"action": "forget", "site": "a.example"}] and "a.example" not in then
-    else:
-        assert "may only read" in first and "Forget" not in first and not sent
+
+
+def test_browser_logins_forget_and_switch_off() -> None:
+    first, sent, then, _ = _logins(["Forget: a.example", "Switch off and forget all"])
+    assert "a.example" in first and "b.example" in first and "a.example" not in then
+    assert sent == ["GET", {"action": "forget", "site": "a.example"}, {"action": "off"}]
+
+
+def test_browser_logins_only_to_look_at_for_who_may_only_read() -> None:
+    first = _logins([], rights="read")[0]
+    assert "a.example" in first and "may only read" in first
+    assert "Forget" not in first and "Switch off" not in first
+
+
+def test_browser_logins_are_read_again_after_a_failed_change() -> None:
+    _, sent, then, toasts = _logins(["Forget: a.example"], failing="POST")
+    assert sent[-1] == "GET" and "a.example" in then
+    assert toasts == ["Could not change this"]
+
+
+def test_browser_logins_say_when_the_browser_is_not_reachable() -> None:
+    assert "The browser is not reachable." in _logins([], failing="GET")[0]
+
+
+def test_each_settings_page_has_its_script() -> None:
+    html = (_ROOT / "console/static/index.html").read_text("utf-8")
+    scripts = re.findall(r'<script src="/static/(\w+\.js)"', html)
+    after = scripts[scripts.index("settings_pages.js") + 1 :]
+    code = "".join((_ROOT / "console/static" / name).read_text("utf-8") for name in after)
+    loaders = re.findall(r"window\.(load\w+)\(root", _PAGES.read_text("utf-8"))
+    assert "loadBrowserLogins" in loaders
+    assert [name for name in loaders if f"window.{name} = " not in code] == []

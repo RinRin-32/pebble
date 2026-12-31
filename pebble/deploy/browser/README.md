@@ -62,7 +62,7 @@ or touch, for a login or a captcha, and **Hand back** when done.
 
 ## Saved logins
 
-Off until a person switches them on for themselves under **System → Browser
+Off until a person switches them on for themselves under **Settings → Browser
 logins** in the console. The page lists their saved sites, each with **Forget**. It needs
 `PEBBLE_SECRET_KEY` on the console and the nodes.
 

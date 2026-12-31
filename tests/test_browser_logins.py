@@ -6,6 +6,7 @@ import json
 import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
@@ -767,6 +768,20 @@ def test_the_page_is_for_ones_own_logins(secret: None, monkeypatch: pytest.Monke
     monkeypatch.setattr(browser, "get_browser_url", lambda: "")
     assert http.get("/l").json() == {"unavailable": "No browser is set up."}
     assert len(asked) == 2
+
+
+def test_the_console_serves_the_page() -> None:
+    from pebble.console.server import create_app
+
+    app = create_app(collector=MagicMock(), jwt_secret="x" * 32, auth_storage=MagicMock())
+    v1 = next(r for r in app.routes if getattr(r, "path", "") == "/v1")
+    served = {
+        (method, r.endpoint)
+        for r in v1.routes
+        if getattr(r, "path", "") == "/api/browser/logins"
+        for method in r.methods
+    }
+    assert {("GET", tab.show), ("POST", tab.change)} <= served
 
 
 def test_changing_it_needs_more_than_reading() -> None:

@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A node's admin routes ask for the admin right.** Its settings and the routes that reload
+  or show settings, MCP servers and models were open to everybody who may approve, some to
+  everybody signed in, also through the console's `/node/{id}/`. Scripts that call them need
+  a token of somebody with `admin.settings`, `admin.mcp` or `admin.models`.
 - **A long command no longer holds up all chats of a node.** Some built-in judge rules took
   seconds on a long line, in every approval mode: 50 chained downloads were enough. They
   match the same commands as before, in a few milliseconds. The same goes for the list of

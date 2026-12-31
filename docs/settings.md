@@ -329,6 +329,8 @@ cluster-wide propagation):
 POST /v1/api/_internal/config-reload
 ```
 
+It takes the right `admin.settings`, `admin.judge` or `admin.models`.
+
 This triggers `ConfigStore.reload()`, which re-reads all settings from storage
 and atomically swaps the cache. The `version` counter increments on every
 reload.

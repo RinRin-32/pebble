@@ -57,7 +57,7 @@ class _InjectAuthMiddleware(BaseHTTPMiddleware):
             user_id="test-user",
             scopes=frozenset({"approve"}),
             token_source="config",
-            permissions=frozenset({"read", "write", "approve"}),
+            permissions=frozenset({"read", "write", "approve", "admin.settings"}),
         )
         return await call_next(request)
 
