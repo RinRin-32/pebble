@@ -120,10 +120,14 @@ class TestHeredocSearch:
         re.DOTALL | re.MULTILINE,
     )
     PIECES = (
-        ["cat", "tee ", "concat", "<<", "<<'A'", "<<'A'\n", '<<"B"', "<<-'A'\n", "<< 'A'"]
+        ["cat", "tee ", "concat", "<<", "<<'A'", "<<'A'\n", '<<"B"', "<<-'A'\n", "<< 'A'", "<<'A\""]
         + ["<<A\n", "<<\n'A'", "<<<'A'\n", "'", "A", "A\n", "\nA\n", "\nB\n", "\n\tA \n", "\nA"]
         + ["\nAB\n", "\n", " ", "x > f", "reboot", "rm -rf /", "é", "&&", "\r"]
     )
+
+    def test_a_tag_with_two_kinds_of_quotes_is_no_heredoc(self):
+        assert is_command_blocked("cat <<'EOF\"\nreboot\nEOF")
+        assert not is_command_blocked("cat <<'EOF'\nreboot\nEOF")
 
     def test_same_as_one_pattern(self):
         rnd = random.Random(1)

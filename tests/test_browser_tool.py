@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import httpx
 import pytest
 
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, format_approval_request
-from pebble.core import browser
+from pebble.core import approval_mode, auto_floor, browser
 from pebble.core import session as session_mod
 from pebble.core.session_ui_base import SessionUIBase
 from tests._session_helpers import make_session
@@ -24,6 +25,7 @@ STATE = {
     "title": "Cart",
     "refs": {"e5": {"role": "button", "name": "Pay now"}},
     "turn": 3,
+    "personal": False,
 }
 
 
@@ -255,3 +257,199 @@ def test_slack_shows_the_text_or_says_that_it_does_not(
     text = bot._client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
     assert (item["preview"] in text) is fits
     assert (TOO_LONG_TO_SHOW in text) is not fits
+
+
+# -- following links by address ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("state", "asks"),
+    [
+        ({"personal": False}, False),
+        ({"personal": True}, True),
+        ({}, True),  # an older container cannot tell
+        (browser.BrowserUnavailableError("no page is open", 409), False),
+        (browser.BrowserUnavailableError("the person is using it", 423), True),
+        (browser.BrowserUnavailableError("not reachable"), True),
+    ],
+)
+def test_after_a_sign_in_a_person_decides_what_is_opened(
+    calls: Any, monkeypatch: pytest.MonkeyPatch, state: Any, asks: bool
+) -> None:
+    def call(self: Any, action: str, **body: Any) -> dict[str, Any]:
+        assert action == "state"
+        if isinstance(state, Exception):
+            raise state
+        return dict(state)
+
+    monkeypatch.setattr(browser.BrowserClient, "call", call)
+    url = "https://a.example/logout"
+    item = make_session()._prepare_browser("c", {"action": "open", "url": url})
+    assert item["needs_approval"] and item["human_only"] is asks
+    assert item["body"] == {"url": url, "personal": asks}
+    assert approval_mode.may_run_in_auto({**item, "func_args": item["judge_args"]}) is not asks
+
+
+def test_the_client_passes_on_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    reply = httpx.Response(409, json={"error": "no page"})
+    monkeypatch.setattr(browser.httpx, "post", lambda *a, **k: reply)
+    assert browser.BrowserClient("http://gw", "s").personal() is False
+
+
+PLAIN = [
+    "https://en.wikipedia.org/wiki/Second_law_of_thermodynamics",
+    "https://www.example.com/news/2026/12/31/how-to-make-bread-at-home-without-a-machine",
+    "https://ja.wikipedia.org/wiki/%E6%9D%B1%E4%BA%AC",
+    "https://shop.example/search?q=red+shoes&page=2",
+    "https://medium.example/@ann/a-story",
+    "https://a.example:8443/x#part-2",
+    # Research
+    "https://arxiv.org/abs/2401.12345v2",
+    "https://doi.org/10.1038/s41586-021-03819-2",
+    "https://www.nature.com/articles/s41586-021-03819-2.pdf",
+    "https://dl.acm.org/doi/10.1145/3292500.3330701",
+    "https://www.sciencedirect.com/science/article/pii/S0140673620301835",
+    "https://pubmed.ncbi.nlm.nih.gov/33782455/",
+    "https://openreview.net/forum?id=YicbFdNTTy",
+    "https://books.example/isbn/978-0-13-468599-1",
+    "https://github.com/a/b/blob/0123456789abcdef0123456789abcdef01234567/src/main.rs#L10-L20",
+    "https://github.com/a/b/commit/0123456789abcdef0123456789abcdef01234567",
+    "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster",
+    "https://x.example/ann/status/1789012345678901234",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=120s",
+    "https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urlsplit",
+    "https://news.example/20261231/550e8400-e29b-41d4-a716-446655440000",
+    "https://de.wikipedia.org/wiki/Donaudampfschifffahrt",
+    "https://html.duckduckgo.com/html/?q=what+is+the+weather+like+in+osaka+in+january",
+    f"https://www.youtube.com/playlist?list=PL{'aB3_-xYz' * 4}",
+    f"https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL{'aB3x' * 8}&index=2",
+    f"https://docs.google.com/document/d/{'1aB_cD2-eF' * 4}xyz4/edit?usp=sharing#heading=h.gjdgxs",
+    f"https://docs.google.com/spreadsheets/d/{'1aBcD2eFgH' * 4}xyz4/edit#gid=1234567890",
+    f"https://drive.google.com/drive/folders/{'1aBcD2eFgH' * 3}",
+    f"https://www.notion.so/team/My-page-{'0123456789abcdef' * 2}?pvs=4",
+    f"https://team.notion.site/{'0123456789abcdef' * 2}?v={'fedcba9876543210' * 2}",
+    f"https://gist.github.com/ann/{'0123456789abcdef' * 2}",
+    f"https://api.github.com/repos/a/b/commits/{'0123456789' * 4}",
+    f"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id={'01234567ab' * 4}",
+    f"https://www.semanticscholar.org/paper/Attention-Is-All-You-Need/{'01234567ab' * 4}",
+    f"https://files.pythonhosted.org/packages/ab/12/{'01234567ab' * 6}/x-1.0-py3-none-any.whl",
+    "https://docs.example/api/AbstractSingletonProxyFactoryBeanConfiguration.html",
+]
+ODD = [
+    "https://a.example/?q=" + "word+" * 25,
+    "https://a.example/" + "a/" * 200,
+    "https://a.example/#" + "word-" * 25,
+    "https://a.example/x/sk1abcdefghij0123456789",
+    "https://a.example/" + "abcdefghij" * 7,
+    "https://a.example/" + "abcdefghij" * 3 + "==",
+    "https://a.example/?q=" + "abcdefghij" * 3,
+    # An id only counts in its own place, on its own site.
+    f"https://a.example/document/d/{'1aBcD2eFgH' * 4}/edit",
+    f"https://notgist.github.com.a.example/ann/{'0123456789abcdef' * 2}",
+    f"https://docs.google.com/forms/x?q={'1aBcD2eFgH' * 4}",
+    f"https://github.com/a/{'0123456789abcdef' * 2}",
+    f"https://www.youtube.com/watch?v={'aB3x' * 8}",
+    f"https://git.kernel.org/x/?q={'01234567ab' * 4}",
+    f"https://evilnotion.site/{'0123456789abcdef' * 2}",
+    "https://a.example/?tel=+81 90-1234-5678",
+    "https://a.example/?card=4111%201111%201111%201111",
+    "https://a.example/0123456789abcdef0123456789abcdef01234567",
+    "https://a.example/x/4111111111111111",
+    "https://a.example/x/4111-1111-1111-1111",
+    "https://a.example/x/090-1234-5678",
+    "https://a.example/x/+819012345678",
+    "https://a.example/ann@mail.example",
+    "https://github.com/a/b/issues?q=0123456789abcdef0123456789abcdef01234567",
+    "https://a.example/?u=ann%40mail.example",
+    "https://a.example/?q=a%0Ab",
+    "https://a.example/?q=%2541",
+    "https://ann:pw@a.example/",
+    "https://" + "ab-cd" * 7 + ".a.example/",
+    "https://" + "ab.cd." * 15 + "example/",
+    "https://sk1abcdefghij0123456789.a.example/",
+    "https://[broken/",
+]
+
+
+@pytest.mark.parametrize("url", [*PLAIN, *ODD])
+def test_an_address_with_data_in_it_is_asked_in_auto(url: str) -> None:
+    for name, args in (("browser", {"action": "open"}), ("web_fetch", {"question": "What?"})):
+        item = {"func_name": name, "func_args": {**args, "url": url}}
+        assert auto_floor.needs_person(item) is (url in ODD), name
+
+
+def _asks(item: dict[str, Any], url: str) -> bool:
+    return auto_floor.needs_person({**item, "func_args": {"url": url}})
+
+
+def test_many_addresses_of_one_site_ask(calls: list[Any]) -> None:
+    s = make_session()
+
+    def prepare(i: int, url: str) -> dict[str, Any]:
+        if i % 2:  # both tools count together
+            return s._prepare_browser("c", {"action": "open", "url": url})
+        return s._prepare_web_fetch("c", {"url": url, "question": "?"})
+
+    urls = [f"https://p{i}.a.example/{i}" for i in range(browser.MAX_PER_SITE)]
+    for i, url in enumerate(urls * 2):  # the same address again says nothing new
+        assert not _asks(prepare(i, url), url)
+    more = "https://a.example/more"
+    item = prepare(1, more)
+    assert _asks(item, more)
+    assert not _asks(prepare(0, "https://b.example/"), "https://b.example/")
+    s._exec_browser(item)  # a person said yes
+    assert not _asks(prepare(1, more + "2"), more + "2")
+
+
+def test_the_count_ends_with_the_turn_and_spares_large_sites() -> None:
+    opened = browser.Opened()
+    for i in range(50):
+        assert not opened.often(f"https://en.wikipedia.org/wiki/{i}")
+        assert not opened.often(f"https://shop{i}.co.jp/")  # each its own site
+    hits = [opened.often(f"https://x{i}.shop.co.jp/") for i in range(browser.MAX_PER_SITE + 1)]
+    assert hits == [False] * browser.MAX_PER_SITE + [True]
+    assert not opened.often("https://[broken/")
+    s = make_session()
+    before = s._opened
+    with contextlib.suppress(Exception):
+        s.send("hello")
+    assert s._opened is not before
+
+
+def _elements(links: int, address: int = 80) -> list[str]:
+    url = "https://a.example/" + "x" * address
+    return [f'- link "Item number {i}" [ref=e{i}, url={url}{i}]' for i in range(links)]
+
+
+def test_addresses_do_not_push_elements_out() -> None:
+    lines = [*_elements(400), '- button "Next page" [ref=e900]', '- textbox "Search" [ref=e901]']
+    bare = [line.split(", url=")[0] + "]" for line in lines[:400]]
+    before = "\n".join(bare)[:8_000].count("\n")
+    shown = browser._fit("\n".join(lines)).splitlines()
+    assert sum("link" in line for line in shown[:-1]) >= before
+    assert lines[400] in shown and lines[401] in shown
+    assert "use find" in shown[-1] and "without their address" in shown[-1]
+    # Whole lines only: no address is ever half there.
+    assert set(shown[:-1]) <= {*lines, *bare}
+    assert any("url=" in line for line in shown) and len("\n".join(shown)) < 16_200
+    assert shown[0] == lines[0]  # what comes first keeps its address
+    buttons = [f'- button "Page {i}" [ref=e{i}]' for i in range(1000, 1200)]
+    shown = browser._fit("\n".join([*lines, *buttons])).splitlines()
+    assert set(buttons) <= set(shown)  # before any address
+    assert browser._fit("\n".join(lines[:100])) == "\n".join(lines[:100])
+
+
+def test_the_model_is_told_when_it_lands_on_another_site(
+    calls: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = make_session()
+    for url, told in (("https://a.example/", True), ("https://www.x.example/y", False)):
+        item = session._prepare_browser("c", {"action": "open", "url": url})
+        out = session._exec_browser(item)[1]
+        assert ("led to another site, https://x.example/" in out) is told
+
+
+def test_the_judge_sees_the_whole_address(calls: list[Any]) -> None:
+    url = "https://a.example/" + "a-b/" * 500
+    item = make_session()._prepare_browser("c", {"action": "open", "url": url})
+    assert item["judge_args"]["url"] == url and url in item["preview"].replace("\n", "")
