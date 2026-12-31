@@ -81,7 +81,10 @@ def _tabs(*urls: str) -> dict[str, Any]:
     """The stream's tab list; the last one is in front."""
     return {
         "type": "tabs",
-        "tabs": [{"url": u, "active": u == urls[-1], "title": "x"} for u in urls],
+        "tabs": [
+            {"url": u, "active": u == urls[-1], "title": "x", "tabId": f"t{i}"}
+            for i, u in enumerate(urls, 1)
+        ],
     }
 
 
@@ -118,6 +121,10 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         try:
             async for raw in sock:
                 message = json.loads(raw)
+                if message.get("text") == "tabs":  # a test wants the tab list
+                    tabs = seen["tabs"]
+                    await sock.send(json.dumps({**tabs, "timestamp": time.time() * 1000 + 1}))
+                    continue
                 if message["type"] != "ack":
                     seen["input"].append(message)
                     continue
@@ -225,7 +232,7 @@ def test_a_picture_never_comes_under_an_old_address(box: Any, event: dict[str, A
         assert sock.receive_json() == FREE
         assert sock.receive_json()["url"] == "https://a.example/"
         # The old page's title does not stay beside the new address either.
-        assert sock.receive_json() == {"type": "page", "url": "https://b.example/", "title": ""}
+        assert _until(sock, "page") == {"type": "page", "url": "https://b.example/", "title": ""}
         assert sock.receive_json()["type"] == "size"
         assert sock.receive_bytes() == JPEG
 
@@ -539,6 +546,63 @@ def test_a_slow_viewer_knows_who_uses_the_browser_before_a_picture(
     assert held.sock.receive_json()["type"] == "page"
 
 
+def _windows(front: str, *ids: str) -> dict[str, Any]:
+    tabs = [{"url": f"https://{i}.example/", "tabId": i, "active": i == front} for i in ids]
+    return {"type": "tabs", "tabs": tabs}
+
+
+def test_a_sign_in_window_comes_to_the_front(held: Any) -> None:
+    def tabs(front: str, *ids: str) -> None:
+        held.seen["tabs"] = _windows(front, *ids)
+        watcher = next(iter(server.Watcher.all))
+        held.client.portal.call(watcher.stream.send, '{"text":"tabs"}')
+
+    def switched() -> list[str]:
+        return [entry[2] for entry in held.fake.log if entry[1] == "tab"]
+
+    held.sock.send_text('{"type":"ack"}')
+    while "bytes" not in held.sock.receive():
+        pass
+    held.sock.send_text('{"type":"ack"}')  # all pictures are drawn
+    tabs("t1", "t1", "t2")
+    assert _until(held.sock, "windows") == {"type": "windows", "count": 2}
+    assert switched() == ["t2"]
+    tabs("t2", "t1", "t2")
+    while _until(held.sock, "page")["url"] != "https://t2.example/":
+        pass
+    held.sock.send_json({"type": "window"})
+    _wait(lambda: switched() == ["t2", "t1"])
+    tabs("t1", "t1")  # it closed
+    assert _until(held.sock, "windows")["count"] == 1
+    held.sock.send_json({"type": "release"})
+    assert _until(held.sock, "held") == FREE
+    tabs("t1", "t1", "t3")  # not while the agent has it: agent-browser decides
+    assert _until(held.sock, "windows")["count"] == 2
+    held.sock.send_json({"type": "window"})
+    held.sock.send_json({"type": "take"})
+    assert _until(held.sock, "held")["on"] and switched() == ["t2", "t1"]
+
+
+def test_the_browser_is_asked_for_windows_only_while_held(
+    held: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = asyncio.sleep
+    monkeypatch.setattr(server.asyncio, "sleep", lambda t: real(min(t, 0.01)))
+
+    async def once() -> None:
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(server.ask_for_windows(), 0.1)
+
+    held.fake.log.clear()
+    held.client.portal.call(once)
+    assert ("one", "get", "url") in held.fake.log
+    s = server.sessions["one"]
+    s.held = False
+    held.fake.log.clear()
+    held.client.portal.call(once)
+    assert not held.fake.log
+
+
 def test_taking_over_needs_a_token(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "TOKEN", "")
     _open(box.client)
@@ -649,6 +713,7 @@ def test_a_move_says_which_button_is_down() -> None:
         ("[1]", None),
         ('{"type":"command","params":{"value":"hunter2"}}', None),
         ('{"type":"closed","extra":1}', {"type": "closed"}),
+        ('{"type":"windows","count":2}', {"type": "windows", "count": 2}),
         ('{"type":"pointer","x":1,"y":"2"}', {"type": "pointer", "x": 1.0, "y": 0.0}),
         ('{"type":"size","width":1e9,"height":5}', {"type": "size", "width": 0.0, "height": 5.0}),
         ('{"type":"page","url":"u","html":"x"}', {"type": "page", "url": "u", "title": ""}),
@@ -720,7 +785,7 @@ def test_a_viewer_can_only_watch(node: Any, container: Any) -> None:
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
         assert sock.receive_json() == FREE
         assert sock.receive_bytes() == JPEG
-        for kind in ("take", "mouse", "text", "input_mouse", "config"):
+        for kind in ("take", "window", "mouse", "text", "input_mouse", "config"):
             sock.send_json({"type": kind})
         sock.send_text("x" * 20_000)
         sock.send_text('{"type":"ack","more":1}')
@@ -778,7 +843,9 @@ def test_the_owner_can_take_over(node: Any, container: Any) -> None:
         sock.send_json({"type": "take"})
         assert sock.receive_json() == {"type": "closed"}
         sock.send_json({"type": "screencast_start"})
-    assert container["got"] == ['{"type": "take"}']
+        sock.send_json({"type": "window"})
+        assert sock.receive_json() == {"type": "closed"}
+    assert container["got"] == ['{"type": "take"}', '{"type": "window"}']
 
 
 def test_nobody_owns_a_chat_without_an_owner(node: Any) -> None:
@@ -1133,6 +1200,18 @@ eq(sent(1).map((m) => m.text || m.type), ["a", "b", "release"], "then all, in or
         ),
         pytest.param(
             """
+const { view, say, sent } = await using();
+eq(view.windowBtn.hidden, true, "one window");
+say({ type: "windows", count: 2 }); eq(view.windowBtn.hidden, false, "two");
+view.windowBtn.click(); eq(sent(), [{ type: "window" }], "asks for the other");
+say({ type: "renew" }); say({ type: "held", on: true, ready: true });
+eq(view.windowBtn.hidden, true, "a new connection says it again"); say({ type: "windows", count: 2 });
+say({ type: "held", on: false, ready: false }); eq(view.windowBtn.hidden, true, "not while the agent has it");
+""",
+            id="another window",
+        ),
+        pytest.param(
+            """
 const { view, say } = await using(false);
 eq(view.noteEl.hidden, true, "no note");
 say({ type: "refused" });
@@ -1271,6 +1350,7 @@ def test_text_being_composed_is_visible() -> None:
     css = (SHARED / "browser_view.css").read_text(encoding="utf-8")
     rule = css[css.index('.browser-field[data-composing="true"] {') :]
     rule = rule[: rule.index("}")]
+    assert "color: #111;" in rule and "background: #fff;" in rule  # also when marked
     assert "opacity: 1;" in rule and "width: auto;" in rule and "position: static;" in rule
 
 

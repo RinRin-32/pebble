@@ -50,6 +50,8 @@ or touch, for a login or a captcha, and **Hand back** when done.
   what was approved before does not run any more.
 - Other people who can read the chat see no pictures meanwhile. After the
   hand-back they see the page again as it is then: address, title and pictures.
+- A window that a page opens, such as a sign-in, comes to the front, and the
+  page before it is back when it closes. **Other window** switches between them.
 - After 5 minutes without input the browser is handed back by itself.
 - What was typed is not logged. The container remembers it until the browser is
   closed, to take it out of what the agent reads: fields come without their

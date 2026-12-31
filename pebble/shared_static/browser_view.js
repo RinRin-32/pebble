@@ -81,6 +81,7 @@ class BrowserFeed {
     this.timer = 0;
     this.owner = false;
     this.held = { on: false, ready: false };
+    this.windows = 1; // open ones
     this.refused = false; // taking over is not set up
     this.waiting = []; // input for the next connection
   }
@@ -143,6 +144,7 @@ class BrowserFeed {
     const socket = new WebSocket(url);
     socket.binaryType = "blob";
     this.socket = socket;
+    this.windows = 1; // it says so if there are more
     socket.onmessage = async (e) => {
       if (socket !== this.socket) return;
       if (typeof e.data === "string") {
@@ -184,6 +186,9 @@ class BrowserFeed {
     this.tries = 0;
     if (msg.type === "renew") {
       this.renew();
+    } else if (msg.type === "windows") {
+      this.windows = msg.count;
+      this.render();
     } else if (msg.type === "refused") {
       this.refused = true;
       this.render();
@@ -236,6 +241,7 @@ const NO_FEED = {
   page: { url: "", title: "" },
   picture: null,
   owner: false,
+  windows: 1,
   refused: false,
   held: { on: false, ready: false },
 };
@@ -334,6 +340,7 @@ export class BrowserView {
     this.keysBtn = button("Keyboard", () =>
       this.input.field.focus({ preventScroll: true }),
     );
+    this.windowBtn = button("Other window", () => send({ type: "window" }));
     this.takeBtn = button("Take over", () => {
       send({ type: this.feed.held.on ? "release" : "take" });
     });
@@ -369,6 +376,7 @@ export class BrowserView {
     this.takeBtn.textContent = on ? "Hand back" : "Take over";
     this.keysBtn.hidden =
       !(feed.owner && ready) || !matchMedia("(pointer: coarse)").matches;
+    this.windowBtn.hidden = !(feed.owner && ready && feed.windows > 1);
     this.root.dataset.using = String(feed.owner && ready);
     this.input.setActive(feed.owner && ready);
   }

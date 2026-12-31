@@ -29,7 +29,7 @@ log = get_logger(__name__)
 
 MAX_FRAME_BYTES = 4 * 1024 * 1024
 MAX_INPUT = 16 * 1024
-INPUT = frozenset({"take", "release", "mouse", "key", "text"})
+INPUT = frozenset({"take", "release", "mouse", "key", "text", "window"})
 MAX_FRAME_SIDE = 4096  # pixels; a small file can hold a picture that fills the memory
 MAX_PER_USER = 8  # views at once, on this node
 # The page reconnects after this, and with that login and access to the chat
@@ -96,6 +96,8 @@ def clean(raw: str | bytes) -> dict[str, Any] | bytes | None:
             "on": message.get("on") is True,
             "ready": message.get("ready") is True,
         }
+    if kind == "windows":
+        return {"type": "windows", "count": int(number("count"))}
     if kind in ("closed", "refused"):
         return {"type": kind}
     return None

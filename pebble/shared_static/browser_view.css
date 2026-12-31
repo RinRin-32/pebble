@@ -179,8 +179,9 @@ button.browser-host {
   height: auto;
   margin: 6px 10px;
   padding: 6px 8px;
-  color: var(--ink-1);
-  background: var(--panel);
+  /* As on a page: the browser marks this text in a light color. */
+  color: #111;
+  background: #fff;
   border: 1px solid var(--accent);
   border-radius: 6px;
   opacity: 1;

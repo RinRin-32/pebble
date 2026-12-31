@@ -97,6 +97,9 @@ class Session:
     # `unseen` until the agent has looked at what they left.
     turn: int = 0
     unseen: bool = False
+    # Open windows, oldest first, and the one in front.  [] until the stream said.
+    windows: list[str] = field(default_factory=list)
+    front: str = ""
     free: asyncio.Event = field(default_factory=asyncio.Event)
     typed: Typed = field(default_factory=lambda: Typed())
 
@@ -377,7 +380,7 @@ class Watcher:
     """One open live view: pictures of a session's page, never its content.
 
     To the viewer: ``page`` (url, title), ``size`` and ``pointer`` (CSS pixels
-    of the page), ``held``, ``refused`` (a take-over), ``closed``, and JPEG frames as binary messages.  The
+    of the page), ``held``, ``refused`` (a take-over), ``windows`` (count), ``closed``, and JPEG frames as binary messages.  The
     viewer answers each frame with ``{"type": "ack"}`` once it is drawn, and only
     then is the next one asked for, so a slow connection skips frames.
 
@@ -440,6 +443,9 @@ class Watcher:
                         take(s)
                     else:
                         tell_viewers(s, "refused")
+                elif kind == "window" and s.held and s.ready:
+                    s.held_at = time.monotonic()
+                    await self.next_window(s)
                 elif kind == "release" and s.held:
                     release(s)
                 elif s.held and s.ready:
@@ -455,6 +461,28 @@ class Watcher:
             with contextlib.suppress(WebSocketException):
                 for event in to_input(message):
                     await stream.send(json.dumps(event))
+
+    async def next_window(self, s: Session) -> None:
+        if len(s.windows) > 1 and s.front in s.windows:
+            at = (s.windows.index(s.front) + 1) % len(s.windows)
+            await to_front(s, s.windows[at])
+
+    async def see_windows(self, tabs: list[dict[str, Any]]) -> None:
+        """Follow a window that the page opened for the person, such as a sign-in.
+
+        agent-browser follows one only after the agent's own click, and goes back
+        by itself when the window closes.
+        """
+        s = sessions.get(self.name)
+        if s is None:
+            return
+        before, s.windows = s.windows, [str(t.get("tabId")) for t in tabs]
+        s.front = next((str(t.get("tabId")) for t in tabs if t.get("active") is True), "")
+        new = [w for w in s.windows if w not in before]
+        if before and new and s.held and new[-1] != s.front:
+            await to_front(s, new[-1])
+        if len(tabs) > 1 or "windows" in self.sent:
+            await self.tell("windows", count=len(tabs))
 
     async def deliver(self) -> None:
         while True:
@@ -512,6 +540,8 @@ class Watcher:
                         continue
                     message = json.loads(raw)
                     kind = message.get("type") if isinstance(message, dict) else None
+                    if kind == "tabs":
+                        await self.see_windows(message.get("tabs") or [])
                     if kind in ("url", "tabs"):
                         at = message.get("timestamp")
                         if isinstance(at, int | float) and at < asked:
@@ -546,6 +576,22 @@ class Watcher:
         self.drawn.clear()
         await self.ws.send_bytes(jpeg)
         await self.drawn.wait()
+
+
+async def to_front(s: Session, window: str) -> None:
+    if re.fullmatch(r"t\d{1,6}", window):
+        with contextlib.suppress(BrowserError):
+            await run(s.name, "tab", window)
+
+
+async def ask_for_windows() -> None:
+    """The stream lists the windows only when a command runs."""
+    while True:
+        await asyncio.sleep(1)
+        for s in list(sessions.values()):
+            if s.held and s.ready and time.monotonic() - s.held_at < 30:
+                with contextlib.suppress(BrowserError):
+                    await run(s.name, "get", "url")
 
 
 def tell_viewers(s: Session, kind: str, **fields: Any) -> None:
@@ -731,11 +777,12 @@ async def reap() -> None:
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-    task = asyncio.create_task(reap())
+    tasks = [asyncio.create_task(reap()), asyncio.create_task(ask_for_windows())]
     try:
         yield
     finally:
-        task.cancel()
+        for task in tasks:
+            task.cancel()
 
 
 async def health(_request: Request) -> JSONResponse:
