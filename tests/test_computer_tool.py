@@ -12,8 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pebble import server as node_mod
 from pebble.core import computer
 from pebble.core import session as session_mod
+from pebble.core.auth import AuthResult
 from pebble.core.devices import DeviceError, step_hash
 from pebble.core.session_routes import (
     SessionEndpointConfig,
@@ -21,6 +23,7 @@ from pebble.core.session_routes import (
     make_approve_handler,
     make_retry_handler,
 )
+from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.tools import TASK_AGENT_TOOLS
 from pebble.core.trajectory import EffectStatus
 from pebble.core.web_helpers import person_id
@@ -304,6 +307,86 @@ def test_the_picture_goes_only_to_a_model_that_sees(session: Any) -> None:
     out = _run(session, action="observe", app=APP)
     assert isinstance(out, str) and JPEG not in out
     assert session._device_client.sent[-1][1]["screenshot"] is False
+
+
+def test_the_owner_sees_each_step(session: Any) -> None:
+    told = session.ui.on_computer_view = MagicMock()
+    _look(session)
+    view = session.computer_view
+    assert (view["app"], view["device"], view["mark"]) == (APP, "My Mac", None)
+    assert view["image"] == f"data:image/jpeg;base64,{JPEG}"
+    _run(session, action="click", ref="e2")
+    middle = {"left": 100 * 60 / 460, "top": 100 * 350 / 816}
+    assert session.computer_view["mark"] == middle
+    _run(session, action="click", x=46, y=816)
+    assert session.computer_view["mark"] == {"left": 10, "top": 100}
+    _run(session, action="key", keys="return")
+    assert session.computer_view["mark"] is None
+    # Everybody reads the events, so they say nothing.
+    assert told.call_args_list == [((), {})] * 4
+    # What the model is not shown is not kept for the page either.
+    session._get_capabilities().supports_vision = False
+    _look(session)
+    assert session.computer_view["image"] == ""
+
+
+@pytest.mark.parametrize(
+    ("after", "params"),
+    [
+        ({"width": 461}, {"x": 1, "y": 1}),
+        ({}, {"x": 461, "y": 1}),
+        ({}, {"x": -1, "y": 1}),
+        ({}, {"ref": "gone"}),
+        ({}, {"x": "1", "y": 1}),
+        ({"width": 0}, {"x": 0, "y": 0}),
+    ],
+)
+def test_no_mark_where_it_is_not_known(after: dict[str, Any], params: dict[str, Any]) -> None:
+    before = {**VIEW, "width": 0} if after.get("width") == 0 else VIEW
+    assert computer.mark_at(before, {**VIEW, **after}, params) is None
+
+
+def test_a_step_of_a_list_says_which_one(session: Any) -> None:
+    session._show_computer(VIEW, VIEW, {"ref": "e2"}, "My Mac", 4, 9)
+    assert (session.computer_view["step"], session.computer_view["steps"]) == (4, 9)
+
+
+def test_the_event_carries_nothing() -> None:
+    ui = SessionUIBase("ws-1", "ann")
+    sent: list[dict[str, Any]] = []
+    ui._enqueue = lambda data: sent.append(data) or 0  # type: ignore[method-assign,func-returns-value]
+    ui.on_computer_view()
+    assert sent == [{"type": "computer_view"}]
+
+
+@pytest.mark.parametrize(
+    ("user", "source", "scopes", "status"),
+    [
+        ("ann", "test", ("read", "write", "approve"), 200),
+        ("bob", "test", ("read", "write", "approve"), 404),
+        ("ann", "coordinator", ("read", "write", "approve"), 404),
+        ("ann", "test", ("read", "write", "approve", "service"), 404),
+        ("ann", "test", ("read",), 404),
+        ("", "test", ("read", "write", "approve"), 404),
+    ],
+)
+def test_the_picture_goes_only_to_the_owner_in_person(
+    user: str, source: str, scopes: tuple[str, ...], status: int
+) -> None:
+    view = {"app": "Notes", "image": JPEG}
+    live = SimpleNamespace(
+        user_id="ann" if user else "", session=SimpleNamespace(computer_view=view)
+    )
+    request = _auth(user, source, *scopes)
+    request.state.auth_result = AuthResult(user, frozenset(scopes), source)
+    request.path_params = {"ws_id": "ws-1"}
+    request.app = SimpleNamespace(
+        state=SimpleNamespace(workstreams=SimpleNamespace(get=lambda ws_id: live))
+    )
+    answer = asyncio.run(node_mod.computer_view(request))
+    assert answer.status_code == status
+    assert (JPEG in bytes(answer.body).decode()) is (status == 200)
+    assert answer.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize("data", [None, 5, "", "%%%", "aGVsbG8="])

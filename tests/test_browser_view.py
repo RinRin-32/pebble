@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import threading
@@ -390,14 +392,31 @@ def held(box: Any) -> Iterator[Any]:
         yield box
 
 
+@contextlib.contextmanager
+def _within(seconds: float) -> Iterator[None]:
+    """Fail instead of waiting for ever for a message."""
+
+    def late(*_: Any) -> None:
+        raise AssertionError(f"nothing came within {seconds} seconds")
+
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
 def _until(sock: Any, kind: str) -> dict[str, Any]:
     """The next message of this kind."""
-    while True:
-        message = sock.receive()
-        if message.get("text"):
-            found = json.loads(message["text"])
-            if found["type"] == kind:
-                return dict(found)
+    with _within(10):
+        while True:
+            message = sock.receive()
+            if message.get("text"):
+                found = json.loads(message["text"])
+                if found["type"] == kind:
+                    return dict(found)
 
 
 def _wait(done: Callable[[], Any]) -> None:
@@ -535,6 +554,35 @@ def test_typing_while_the_view_connects_is_not_lost(held: Any) -> None:
         sock.send_json({"type": "text", "text": "ü"})
         _wait(lambda: len(typed()) == 2)
     assert typed() == ["é", "ü"]
+
+
+def test_what_was_typed_just_before_the_hand_back_arrives(
+    held: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = server.Watcher.use
+
+    async def slow(*args: Any) -> None:
+        await asyncio.sleep(0.1)
+        await real(*args)
+
+    monkeypatch.setattr(server.Watcher, "use", slow)
+    began = time.monotonic()
+    for text in "xy":
+        held.sock.send_json({"type": "text", "text": text})
+    held.sock.send_json({"type": "release"})
+    assert _until(held.sock, "held") == FREE
+    assert time.monotonic() - began < server.SETTLE_SECONDS  # and no longer than needed
+    _wait(lambda: [m["text"] for m in held.seen["input"] if "text" in m] == ["x", "y"])
+
+
+def test_a_dead_page_does_not_hold_up_the_hand_back(held: Any) -> None:
+    for watcher in server.Watcher.all:
+        watcher.linked.clear()
+    for _ in range(5):
+        held.sock.send_json({"type": "text", "text": "x"})
+    held.sock.send_json({"type": "release"})
+    with _within(4):  # not 5 seconds for each
+        assert _until(held.sock, "held") == FREE
 
 
 def test_a_slow_viewer_knows_who_uses_the_browser_before_a_picture(
@@ -1225,7 +1273,7 @@ ok(!view.noteEl.hidden && view.noteEl.textContent.includes("PEBBLE_BROWSER_TOKEN
         pytest.param(
             """
 const rp = new RightPanel(new FakeElement("div"), { viewport: () => 1600 });
-const panel = new V.BrowserPanel(rp, { isWide: () => true, nameOf: (id) => "Chat " + id });
+const panel = new V.BrowserPanel(rp, { isWide: () => true, nameOf: (id) => "Chat " + id, view: () => new V.BrowserView() });
 panel.follow(chat("a"));
 ok(!sockets.length && rp.tabs.size === 0, "nothing before the first use");
 panel.open(chat("a"), true); see(0);
@@ -1234,20 +1282,22 @@ eq(shows(), ["browser", "Chat a", "a"], "opened");
 panel.follow(chat("b"));
 eq(shows(), ["browser", "Chat b", "b"], "follows the focus");
 eq(sockets.map((s) => s.readyState), [3, 1], "one connection");
-panel.open(chat("a"), true);
+eq(panel.open(chat("a"), true, 1), "shown", "again");
 eq(shows(), ["browser", "Chat a", "a"], "an open panel shows who asks");
 rp.close();
-panel.open(chat("a"), true);
-ok(!rp.isOpen(), "a closed panel stays closed");
-panel.open(chat("a"), false);
-ok(rp.isOpen(), "until it is asked for");
+eq([panel.open(chat("a"), true, 1), rp.isOpen()], ["closed", false], "a closed panel stays closed");
+eq([panel.open(chat("a"), false, 1), rp.isOpen()], ["shown", true], "until it is asked for");
+rp.close();
+eq([panel.open(chat("a"), true, 2), rp.isOpen()], ["shown", true], "or the next turn");
+rp.addTab("preview", "Preview"); rp.show("preview");
+eq([panel.open(chat("a"), true, 3), rp.active], ["", "preview"], "another tab is not taken away");
 """,
             id="the panel follows the focused chat",
         ),
         pytest.param(
             """
 const rp = new RightPanel(new FakeElement("div"), { viewport: () => 1600 });
-const panel = new V.BrowserPanel(rp, { isWide: () => true, nameOf: (id) => "Chat " + id });
+const panel = new V.BrowserPanel(rp, { isWide: () => true, nameOf: (id) => "Chat " + id, view: () => new V.BrowserView() });
 const panes = { "interactive a": { _ctl: { base: "/n" } }, "interactive b": { _ctl: { base: "" } },
   "interactive slow": {}, "coordinator c": { _ctl: {} } };
 const paneOf = (type, id) => panes[type + " " + id] || null;
@@ -1300,8 +1350,6 @@ ok(host.textContent.startsWith("https://shop.example/?"), "a tap shows it in ful
 ok(!host.textContent.includes("abcdefghij"), "without the key");
 host.click();
 eq(host.textContent, "shop.example", "and back");
-const card = V.buildBrowserCard(chat("a"), () => {});
-ok(card.querySelector(".browser-host").tagName === "SPAN", "no button in a button");
 """,
             id="the address is always there",
         ),
@@ -1336,7 +1384,7 @@ def test_the_shell_and_chat_drive_the_panel() -> None:
     connect = chat[chat.index("    connect() {\n      active = true;") :][:300]
     assert "TS_SHELL.followBrowser({ base: base, wsId: wsId })" in connect
     assert "\n    this._browserStarted(items);\n    if (!autoApproved) {" in chat
-    assert "pane._browserCard.release()" in chat[chat.index("    destroy() {") :]
+    assert "pane._live.release()" in chat[chat.index("    destroy() {") :]
     shell = (SHARED / "shell.js").read_text(encoding="utf-8")
     assert "followBrowser: (ctx) => browserPanel.follow(ctx)" in shell
     assert "browserPanel.focusOn(pm.getActive()," in shell

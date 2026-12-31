@@ -1676,6 +1676,8 @@ class ChatSession:
         # {"device_id", "device", "view"}.
         self._device_client: DeviceClient | None = None
         self._computer_seen: dict[str, Any] | None = None
+        # The newest picture of the owner's Mac, for the owner only (server.py).
+        self.computer_view: dict[str, Any] | None = None
         self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -2232,6 +2234,7 @@ class ChatSession:
         if self._device_client is None or self._device_client.ws_id != self._ws_id:
             self._device_client = DeviceClient(self._ws_id, owner)
             self._computer_seen = None
+            self.computer_view = None
             self._agenda_seen = agenda.Seen()
         return self._device_client
 
@@ -19414,6 +19417,8 @@ class ChatSession:
                 "app": app,
                 "view": {k: v for k, v in data.items() if k != "screenshot"},
             }
+            before = (seen or {}).get("view") or {}
+            self._show_computer(data, before, item["params"], device)
             output = self._truncate_output(computer.format_view(data, device, item["find"]))
             if image:
                 self._report_tool_result(call_id, "computer", output)
@@ -19423,6 +19428,33 @@ class ChatSession:
                 ]
         self._report_tool_result(call_id, "computer", output)
         return call_id, output
+
+    def _show_computer(
+        self,
+        data: dict[str, Any],
+        before: dict[str, Any],
+        params: dict[str, Any],
+        device: str,
+        step: int = 0,
+        steps: int = 0,
+    ) -> None:
+        """Keep the window the Mac just sent for the owner to look at.
+
+        Everyone who reads the chat gets the event, so it says nothing.  The
+        picture is what the model gets: none if it cannot see pictures.
+        """
+        sees = self._get_capabilities().supports_vision
+        self.computer_view = {
+            "app": computer.line(computer.app_name(data)),
+            "device": computer.line(device),
+            "step": step,
+            "steps": steps,
+            "mark": computer.mark_at(before, data, params),
+            "image": (computer.screenshot(data, _IMAGE_SIZE_CAP) if sees else None) or "",
+        }
+        notify = getattr(self.ui, "on_computer_view", None)
+        if notify is not None:
+            notify()
 
     def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
         """Run one call on the owner's calendar or reminders."""

@@ -101,6 +101,27 @@ def format_view(view: dict[str, Any], device: str, find: str = "") -> str:
     )
 
 
+def mark_at(before: dict[str, Any], after: dict[str, Any], params: dict[str, Any]) -> Any:
+    """Where a step landed, in percent of the window; None if that is not known.
+
+    Positions count in the window the step was aimed at, so they say nothing about
+    one of another size.
+    """
+    x, y = _number(params.get("x")), _number(params.get("y"))
+    element = find_element(before, str(params.get("ref"))) if params.get("ref") else None
+    if element:
+        left, top, w, h = (_number(element.get(k)) for k in ("x", "y", "w", "h"))
+        if None not in (left, top, w, h):
+            x, y = (left or 0) + (w or 0) / 2, (top or 0) + (h or 0) / 2
+    size = [_number(before.get(k)) for k in ("width", "height")]
+    if x is None or y is None or size != [_number(after.get(k)) for k in ("width", "height")]:
+        return None
+    width, height = size
+    if not width or not height or not (0 <= x <= width and 0 <= y <= height):
+        return None
+    return {"left": 100 * x / width, "top": 100 * y / height}
+
+
 def screenshot(view: dict[str, Any], limit: int) -> str | None:
     """The view's JPEG as a data URI, or None if there is no usable one."""
     data = view.get("screenshot")

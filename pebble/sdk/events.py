@@ -198,6 +198,13 @@ class ToolResultEvent(ServerEvent):
 
 
 @dataclass
+class ComputerViewEvent(ServerEvent):
+    """There is a new picture of the owner's Mac; only the owner can fetch it."""
+
+    type: str = "computer_view"
+
+
+@dataclass
 class ToolOutputChunkEvent(ServerEvent):
     type: str = "tool_output_chunk"
     call_id: str = ""
@@ -510,6 +517,7 @@ _SERVER_REGISTRY: dict[str, type[ServerEvent]] = {
         ApprovalResolvedEvent,
         ToolResultEvent,
         ToolOutputChunkEvent,
+        ComputerViewEvent,
         StatusEvent,
         InfoEvent,
         ErrorEvent,
