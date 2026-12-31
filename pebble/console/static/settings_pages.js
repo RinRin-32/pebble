@@ -128,6 +128,17 @@
     return el("p", "set-note", text);
   }
 
+  /** A link to the web, as a list: empty when it is no web address. */
+  function webLink(text, address, name = "") {
+    if (!/^https?:\/\//i.test(address || "")) return [];
+    const a = el("a", "set-btn", text + " ↗");
+    a.href = address;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    if (name) a.setAttribute("aria-label", text + ": " + name);
+    return [a];
+  }
+
   /** What is stored but not offered stays visible, so a save keeps it. */
   function select(label, choices, chosen, onChange = () => {}) {
     const s = el("select");
@@ -211,6 +222,7 @@
     saving,
     radios,
     note,
+    webLink,
     select,
     input,
     line,
@@ -466,7 +478,7 @@
       lead: "What agents can do.",
       icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3",
       tabs: { skills: "Skills", "skills-graph": "Map of skills", mcp: "MCP servers" },
-      loads: { mcp: "loadMcpServers" },
+      loads: { skills: "loadSkills", mcp: "loadMcpServers" },
     },
     {
       id: "automation",
@@ -688,12 +700,13 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model|mcp)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|model|skill|mcp)-([\w-]+)$/.exec(id);
       if (one) {
         const [tab, page] = {
           user: ["users", window.personPage],
           role: ["roles", window.rolePage],
           model: ["models", window.modelPage],
+          skill: ["skills", window.skillPage],
           mcp: ["mcp", window.mcpPage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;

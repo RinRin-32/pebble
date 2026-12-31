@@ -376,6 +376,9 @@ label.set-row {
   flex-wrap: wrap;
   gap: 10px;
 }
+.set-fold > .set-buttons {
+  margin: 6px 18px 16px;
+}
 .set-tag {
   padding: 3px 11px;
   border-radius: 20px;

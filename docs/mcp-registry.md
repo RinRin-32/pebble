@@ -16,7 +16,7 @@ Three sources of MCP servers coexist in Turnstone:
 
 ## In the settings
 
-Settings → Skills and tools → MCP servers → "Find one" searches the registry. Anybody can put a server there and nobody has checked them, so look at the source first.
+Settings → Skills and MCP servers → MCP servers → "Find one" searches the registry. Anybody can put a server there and nobody has checked them, so look at the source first.
 
 Each result has its description, how it runs (somewhere else, or as a program from npm or PyPI), its version and a link to its source. "Add" works in one of two ways:
 
