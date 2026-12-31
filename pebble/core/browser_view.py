@@ -19,6 +19,7 @@ import struct
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.config import get_browser_headers
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -34,6 +35,7 @@ MAX_PER_USER = 8  # views at once, on this node
 # The page reconnects after this, and with that login and access to the chat
 # are checked again.
 WATCH_SECONDS = 120.0
+RENEW_SECONDS = 5.0  # for the page to close its end, so nothing typed is lost
 ACK = '{"type":"ack"}'
 
 
@@ -94,8 +96,8 @@ def clean(raw: str | bytes) -> dict[str, Any] | bytes | None:
             "on": message.get("on") is True,
             "ready": message.get("ready") is True,
         }
-    if kind == "closed":
-        return {"type": "closed"}
+    if kind in ("closed", "refused"):
+        return {"type": kind}
     return None
 
 
@@ -133,7 +135,7 @@ async def relay(
 async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -> None:
     from starlette.websockets import WebSocketDisconnect
     from websockets.asyncio.client import connect
-    from websockets.exceptions import WebSocketException
+    from websockets.exceptions import InvalidStatus, WebSocketException
 
     target = f"ws{base_url.rstrip('/').removeprefix('http')}/v1/{ws_id}/watch"
 
@@ -144,7 +146,9 @@ async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -
                 await upstream.send(message)
 
     async def down(upstream: Any) -> None:
-        private = False  # the owner is using it, and this is somebody else
+        # The owner is using it, and this is somebody else.  Until the container
+        # says they are not, they may be.
+        private = not owner
         skipped = False
         async for raw in upstream:
             message = clean(raw)
@@ -168,13 +172,20 @@ async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -
         await websocket.send_json({"type": "owner"})
     try:
         async with connect(
-            target, max_size=MAX_FRAME_BYTES, open_timeout=10, proxy=None
+            target,
+            additional_headers=get_browser_headers(),
+            max_size=MAX_FRAME_BYTES,
+            open_timeout=10,
+            proxy=None,
         ) as upstream:
             pumps = [asyncio.create_task(up(upstream)), asyncio.create_task(down(upstream))]
             try:
-                await asyncio.wait(
+                done, _ = await asyncio.wait(
                     pumps, timeout=WATCH_SECONDS, return_when=asyncio.FIRST_COMPLETED
                 )
+                if not done:
+                    await websocket.send_json({"type": "renew"})
+                    await asyncio.wait(pumps[:1], timeout=RENEW_SECONDS)
             finally:
                 for task in pumps:
                     task.cancel()
@@ -188,6 +199,11 @@ async def _relay(websocket: WebSocket, base_url: str, ws_id: str, owner: bool) -
     except (OSError, TimeoutError, WebSocketException) as exc:
         # An older container has no live view and answers the handshake with 4xx.
         log.warning("browser_view.unreachable: %s", type(exc).__name__)
+        if isinstance(exc, InvalidStatus) and exc.response.status_code in (401, 403):
+            log.warning(
+                "browser_view.refused: check that PEBBLE_BROWSER_TOKEN is the same "
+                "here and on the browser container"
+            )
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
             await websocket.send_json({"type": "unavailable"})
     with contextlib.suppress(RuntimeError, WebSocketDisconnect):

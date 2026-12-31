@@ -171,6 +171,20 @@ button.browser-host {
   opacity: 0;
   resize: none;
 }
+/* The page cannot show text that is still being composed. */
+.browser-field[data-composing="true"] {
+  position: static;
+  flex: none;
+  width: auto;
+  height: auto;
+  margin: 6px 10px;
+  padding: 6px 8px;
+  color: var(--ink-1);
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  opacity: 1;
+}
 
 .browser-mark {
   position: absolute;

@@ -81,7 +81,16 @@ class BrowserFeed {
     this.timer = 0;
     this.owner = false;
     this.held = { on: false, ready: false };
+    this.refused = false; // taking over is not set up
     this.waiting = []; // input for the next connection
+  }
+
+  /** The server wants to check access again: a new connection, right away. */
+  renew() {
+    const old = this.socket;
+    this.socket = null;
+    old.close(); // what was sent before this still arrives
+    this.sync();
   }
 
   /** Input for the page, in order, across a renewed connection. */
@@ -96,9 +105,11 @@ class BrowserFeed {
   sendWaiting() {
     const waiting = this.waiting;
     this.waiting = [];
-    if (!this.held.ready) return;
-    for (const { at, message } of waiting)
-      if (Date.now() - at < WAITING_MS) this.send(message);
+    for (const { at, message } of waiting) {
+      const always = message.type === "take" || message.type === "release";
+      if ((this.held.ready || always) && Date.now() - at < WAITING_MS)
+        this.send(message);
+    }
   }
 
   add(view) {
@@ -171,7 +182,12 @@ class BrowserFeed {
       return;
     }
     this.tries = 0;
-    if (msg.type === "page") {
+    if (msg.type === "renew") {
+      this.renew();
+    } else if (msg.type === "refused") {
+      this.refused = true;
+      this.render();
+    } else if (msg.type === "page") {
       this.page = { url: String(msg.url || ""), title: String(msg.title || "") };
       if (this.state !== "live") this.state = "waiting";
       this.render();
@@ -220,6 +236,7 @@ const NO_FEED = {
   page: { url: "", title: "" },
   picture: null,
   owner: false,
+  refused: false,
   held: { on: false, ready: false },
 };
 
@@ -329,20 +346,22 @@ export class BrowserView {
       leave: () => this.takeBtn.focus(),
     });
     this.input.field.hidden = true;
-    this.root.append(this.input.field);
+    this.root.insertBefore(this.input.field, this.stage);
   }
 
   renderControls(feed) {
     const { on, ready } = feed.held;
     const live = feed.state === "live" || feed.state === "waiting";
     this.noteEl.textContent = !on
-      ? ""
+      ? feed.refused
+        ? "Taking over is not set up: PEBBLE_BROWSER_TOKEN is missing."
+        : ""
       : !feed.owner
         ? "The owner of this chat is using the browser."
         : ready
           ? "You are using the browser. The agent waits."
           : "Waiting for the agent to finish its step…";
-    this.noteEl.hidden = !on;
+    this.noteEl.hidden = !on && !feed.refused;
     // Somebody else's view stays blank while the owner is at it.
     this.root.dataset.blank = String(on && !feed.owner);
     if (!this.input) return;

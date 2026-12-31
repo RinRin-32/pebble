@@ -9,11 +9,18 @@ const MAX_ZOOM = 5;
 // something to delete.
 const FILLER = "\u200b\u200b";
 
-/** Where a point on the screen is on the page, or null beside the picture. */
-export function pagePoint(rect, size, clientX, clientY) {
+/**
+ * Where a point on the screen is on the page.  Beside the picture: null, or
+ * with `nearest` the closest point on it.
+ */
+export function pagePoint(rect, size, clientX, clientY, nearest) {
   if (!size || !(rect.width > 0) || !(rect.height > 0)) return null;
-  const x = ((clientX - rect.left) / rect.width) * size.width;
-  const y = ((clientY - rect.top) / rect.height) * size.height;
+  let x = ((clientX - rect.left) / rect.width) * size.width;
+  let y = ((clientY - rect.top) / rect.height) * size.height;
+  if (nearest) {
+    x = Math.min(size.width, Math.max(0, x));
+    y = Math.min(size.height, Math.max(0, y));
+  }
   if (x < 0 || y < 0 || x > size.width || y > size.height) return null;
   return { x: Math.round(x), y: Math.round(y) };
 }
@@ -67,6 +74,7 @@ export class BrowserInput {
     this.pinch = null;
     this.wheel = null;
     this.lastMove = 0;
+    this.pressed = null; // the mouse button that is down
     this.lastDown = { at: 0, x: 0, y: 0, clicks: 0 };
 
     const field = document.createElement("textarea");
@@ -91,6 +99,7 @@ export class BrowserInput {
     this.active = active;
     this.touches.clear();
     this.pinch = null;
+    this.pressed = null;
     this.field.hidden = !active;
     if (!active) {
       this.setZoom(1);
@@ -102,8 +111,16 @@ export class BrowserInput {
   // -- keyboard ---------------------------------------------------------------
 
   resetField() {
+    this.setComposing(false);
+    this.sent = ""; // what of the field's text is already sent
     this.field.value = FILLER;
     this.field.setSelectionRange(FILLER.length, FILLER.length);
+  }
+
+  /** The field shows what is being composed, as the page cannot. */
+  setComposing(on) {
+    this.composing = on;
+    this.field.dataset.composing = String(on);
   }
 
   text(text) {
@@ -132,7 +149,7 @@ export class BrowserInput {
       this.key(press.key, press.code, press.mods);
     });
     field.addEventListener("beforeinput", (e) => {
-      if (e.isComposing || e.inputType === "insertCompositionText") return;
+      if (this.composing || e.isComposing) return;
       if (e.inputType.startsWith("delete")) {
         e.preventDefault();
         this.key("Backspace", "Backspace", 0);
@@ -142,24 +159,35 @@ export class BrowserInput {
       }
     });
     // Everything else arrives as text: typing, suggestions, dictation, paste.
-    const flush = () => {
-      this.text(field.value);
-      this.resetField();
-    };
     field.addEventListener("input", (e) => {
-      if (!e.isComposing) flush();
+      if (this.composing || e.isComposing) return;
+      const { value } = field;
+      this.text(
+        value.startsWith(this.sent) ? value.slice(this.sent.length) : value,
+      );
+      this.resetField();
     });
-    field.addEventListener("compositionend", () => setTimeout(flush, 0));
+    field.addEventListener("compositionstart", () => this.setComposing(true));
+    field.addEventListener("compositionend", (e) => {
+      this.text(e.data);
+      this.sent = field.value;
+      this.setComposing(false);
+      // The next one may begin at once, and needs the field as it is.
+      setTimeout(() => {
+        if (!this.composing) this.resetField();
+      }, 0);
+    });
   }
 
   // -- pointer ----------------------------------------------------------------
 
-  point(e) {
+  point(e, nearest) {
     return pagePoint(
       this.on.canvas.getBoundingClientRect(),
       this.on.size(),
       e.clientX,
       e.clientY,
+      nearest,
     );
   }
 
@@ -220,6 +248,7 @@ export class BrowserInput {
       const at = this.point(e);
       if (!at) return;
       const button = ["left", "middle", "right"][e.button] || "left";
+      this.pressed = button;
       this.mouse("down", at, {
         button,
         clicks: this.clicksAt(at),
@@ -233,20 +262,27 @@ export class BrowserInput {
       }
       if (Date.now() - this.lastMove < MOVE_MS) return;
       this.lastMove = Date.now();
-      const at = this.point(e);
-      if (at) this.mouse("move", at);
+      const at = this.point(e, this.pressed);
+      if (at) this.mouse("move", at, this.pressed && { button: this.pressed });
     });
+    const letGo = (e) => {
+      const button = this.pressed;
+      const at = button && this.point(e, true);
+      this.pressed = null;
+      if (at)
+        this.mouse("up", at, { button, clicks: this.lastDown.clicks || 1 });
+    };
     listen("pointerup", (e) => {
       if (e.pointerType === "touch") {
         this.touchUp(e);
         return;
       }
-      const at = this.point(e);
-      if (!at) return;
-      const button = ["left", "middle", "right"][e.button] || "left";
-      this.mouse("up", at, { button, clicks: this.lastDown.clicks || 1 });
+      letGo(e);
     });
-    listen("pointercancel", (e) => this.touches.delete(e.pointerId));
+    listen("pointercancel", (e) => {
+      this.touches.delete(e.pointerId);
+      if (e.pointerType !== "touch") letGo(e);
+    });
   }
 
   // One finger taps and scrolls the page; two enlarge and move the picture.

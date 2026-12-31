@@ -1725,13 +1725,19 @@ async def browser_view_socket(websocket: WebSocket) -> None:
 
 
 def _owns_ws(websocket: WebSocket, ws_id: str, mgr: SessionManager) -> bool:
-    """Whether the caller is the chat's recorded owner.  Nobody owns an unowned one."""
+    """Whether the caller is the chat's recorded owner, in person.
+
+    Nobody owns an unowned one.  Taking over needs what approving a tool does.
+    """
     from pebble.core.memory import get_workstream_row
-    from pebble.core.web_helpers import auth_user_id
+    from pebble.core.web_helpers import person_id
+
+    if not websocket.state.auth_result.has_scope("approve"):
+        return False
 
     live = mgr.get(ws_id)
     owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
-    return bool(owner) and owner == auth_user_id(websocket)  # type: ignore[arg-type]
+    return bool(owner) and owner == person_id(websocket)  # type: ignore[arg-type]
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:
