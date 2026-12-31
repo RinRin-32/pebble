@@ -100,7 +100,7 @@ _CHAT = {"channel_type": "discord", "channel_user_id": "1"}
 # ----- acting as somebody else -----
 def test_no_token_for_somebody_with_more_rights(site: _Site) -> None:
     assert site.do("people", "POST", "users/ann/tokens", {}) == 403
-    assert "do not hold" in site.error
+    assert site.error == "This person may do more than you"
     assert site.db.list_api_tokens("ann") == []
 
 
@@ -153,6 +153,14 @@ def test_no_right_beyond_ones_own_into_or_out_of_a_role(site: _Site) -> None:
         before = site.db.get_role(role)["permissions"]
         assert site.do("roles", "PUT", f"roles/{role}", {"permissions": wanted}) == 403
         assert site.db.get_role(role)["permissions"] == before
+
+
+def test_a_refusal_names_at_most_three_rights(site: _Site) -> None:
+    assert site.do("people", "POST", "users/vic/roles", {"role_id": "builtin-admin"}) == 403
+    more = len(_ADMIN - {"read", "admin.users"}) - 3
+    assert site.error.endswith(
+        f"admin.audit, admin.cluster.inspect, admin.coordinator and {more} more"
+    )
 
 
 def test_a_role_with_more_rights_can_still_be_changed_in_ones_own(site: _Site) -> None:

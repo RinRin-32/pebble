@@ -7240,9 +7240,11 @@ def _refuse_beyond_own(request: Request, rights: set[str]) -> JSONResponse | Non
     missing = rights - auth.permissions
     if not missing:
         return None
+    names = ", ".join(sorted(missing)[:3])
+    if len(missing) > 3:
+        names += f" and {len(missing) - 3} more"
     return JSONResponse(
-        {"error": f"This includes permissions you do not hold: {', '.join(sorted(missing))}"},
-        status_code=403,
+        {"error": f"This includes permissions you do not hold: {names}"}, status_code=403
     )
 
 
@@ -7264,9 +7266,11 @@ def _refuse_extras_beyond_own(
 
 def _refuse_acting_for(request: Request, storage: Any, user_id: str) -> JSONResponse | None:
     """Refuse to act for, or remove, a person who may do more than the caller."""
-    return _refuse_beyond_own(
+    if _refuse_beyond_own(
         request, storage.get_user_permissions(user_id)
-    ) or _refuse_extras_beyond_own(request, storage, set(storage.list_user_capabilities(user_id)))
+    ) or _refuse_extras_beyond_own(request, storage, set(storage.list_user_capabilities(user_id))):
+        return JSONResponse({"error": "This person may do more than you"}, status_code=403)
+    return None
 
 
 def _check_admin_lockout(
