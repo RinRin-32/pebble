@@ -780,7 +780,8 @@ def test_one_chat_cannot_call_off_anothers_request(server: _Console) -> None:
     assert first.is_alive() and not any(m["type"] == "cancel" for m in mac.seen)
     _internal(server, op="cancel", request_id=request_id)
     first.join(5)
-    assert {"type": "cancel", "id": request_id} in mac.seen
+    # The answer can be back before the Mac has read this.
+    _until(lambda: {"type": "cancel", "id": request_id} in mac.seen)
 
 
 def test_a_request_id_runs_only_once_at_a_time(server: _Console) -> None:
