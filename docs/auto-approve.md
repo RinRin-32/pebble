@@ -77,24 +77,32 @@ policies still refuse, and the budget question always asks.
 
 ### What always asks in Auto
 
-Whatever the judge says, you are asked about a call that
+Whatever the judge says, you are asked about the usual spelling of these commands:
 
-- reads or sends key and login files: `~/.ssh`, `.env`, tokens, keychains,
+- reading or sending key and login files: `~/.ssh`, `.env`, tokens, keychains,
   browser profiles
-- sends files or data out: `curl -F`, `-d` or `-T`, `scp`, `rsync` to another
+- sending files or data out: `curl -F`, `-d` or `-T`, `scp`, `rsync` to another
   computer, `nc` and the like, and `gh` commands that change something
-- pushes: `git push`, `publish_work`
-- touches pebble's own database, settings or files
-- runs a script the judge cannot read whole. Scripts a command starts are shown
-  to the judge. You are asked if one is missing, too long, not text, changed since,
-  written by the same command, or run next to other calls. The rules above also
-  apply to what is in it.
+- `git push` and `publish_work`
+- writing into `.git/hooks`, and git settings that run a command (`alias`,
+  `core.sshCommand` and similar)
+- anything on pebble's own database, settings or files
+- a call with more than 10,000 characters
 
-**This is a floor, not a promise.** It reads the text of the call, and the same
-command can be written in other ways. It does not follow what a program loads by
-itself: `make`, `npm run` and `pytest` run files of the project the judge does not
-see. Tools that never ask, such as `read_file`, do not ask here either. In doubt it
-asks, so some harmless commands will ask too. The rules are in
+Scripts a command starts directly (`bash x.sh`, `./x.sh`) are shown to the judge
+whole, and the rules above apply to what is in them. If pebble notices that it
+cannot show one, or that it changed since, it asks.
+
+**This is a floor, not a promise.** It reads the text of a call. Not covered:
+
+- other ways to write the same command, with quotes or variables
+- code inside `python -c` and the like
+- what a program loads by itself: git hooks that are there already, `make`,
+  `npm run`, `pytest` and other launchers
+- tools that never ask, such as `read_file`
+
+For those there is only the judge, or for the last, nobody. In doubt it asks, so
+some harmless commands will ask too. The rules are in
 [`auto_floor.py`](../pebble/core/auto_floor.py).
 
 ### What the judge sees
@@ -110,7 +118,9 @@ model wrote.
 another person in a shared chat, or Discord and Slack do not count, and neither do
 messages from before this version. The same goes for text sent along with an
 approval, and for a retry of a message you did not write. In a chat where you have
-not written anything, Auto asks.
+not written anything, Auto asks. It also asks while your newest message has
+something the judge cannot see: a recording, a picture or another file, or text
+sent together with somebody else's.
 
 **Limits.** The arguments of a call are written by a model that may have read a
 hostile page, and the judge has to see those. It is told to treat them as data,
