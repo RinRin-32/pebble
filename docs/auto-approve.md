@@ -84,8 +84,10 @@ Whatever the judge says, you are asked about the usual spelling of these command
   computer, `nc` and the like, and `gh` commands that change something
 - `git push` and `publish_work`
 - opening an address (`browser`, `web_fetch`) that is long or carries unusual data,
-  such as a key, a phone number or a mail address. Ordinary links, papers and code
-  do not ask
+  such as a key, a phone number in its usual form or a mail address. Ordinary links,
+  papers and code do not ask
+- opening more than 10 addresses of one site in one turn, except on a few large ones
+  such as Wikipedia, GitHub or arXiv. After a yes it counts from the start
 - opening an address in the browser after you took it over, or after something was
   typed into a page, until it is closed
 - writing into `.git/hooks`, and git settings that run a command (`alias`,
@@ -101,6 +103,8 @@ cannot show one, or that it changed since, it asks.
 
 - other ways to write the same command, with quotes or variables
 - code inside `python -c` and the like
+- in an address: plain words, or something sent in pieces, also as names of
+  subdomains. Only the count for each site slows that down
 - what a program loads by itself: git hooks that are there already, `make`,
   `npm run`, `pytest` and other launchers
 - tools that never ask, such as `read_file`

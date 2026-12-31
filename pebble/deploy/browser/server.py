@@ -48,6 +48,7 @@ IDLE_SECONDS = float(os.environ.get("BROWSER_IDLE_SECONDS", "600"))
 YIELD_SECONDS = float(os.environ.get("BROWSER_YIELD_SECONDS", "120"))
 COMMAND_TIMEOUT = 45.0
 MAX_CHARS = 60_000
+MAX_ELEMENTS = 200_000  # with the addresses of links; MAX_CHARS without them
 ASK_SECONDS = 5.0  # for the address when a view opens
 MAX_INPUTS = 1000  # a person's, waiting for the page
 SETTLE_SECONDS = 1.0
@@ -211,6 +212,22 @@ def with_links(snapshot: str) -> str:
     return "\n".join(_LINK.sub(show, line) for line in snapshot.splitlines())
 
 
+def fit(elements: str) -> str:
+    """Whole lines only, since half an address is another address."""
+    if len(elements) <= MAX_ELEMENTS:
+        return elements
+    lines = elements.splitlines()
+    size = len(elements)
+    for i in range(len(lines) - 1, -1, -1):  # addresses go first, from the end
+        if size <= MAX_ELEMENTS:
+            break
+        short = _LINK.sub(r"\1]", lines[i])
+        size -= len(lines[i]) - len(short)
+        lines[i] = short
+    short = "\n".join(lines)
+    return short if len(short) <= MAX_ELEMENTS else short[: short.rfind("\n", 0, MAX_ELEMENTS)]
+
+
 def personal(s: Session) -> bool:
     """Whether the page may know who is using it."""
     return s.turn > 0 or s.held or s.typed_into
@@ -279,7 +296,7 @@ async def look(s: Session) -> dict[str, Any]:
         "url": s.typed.hide(s.url),
         "title": s.typed.hide(s.title),
         "text": s.typed.hide(text)[:MAX_CHARS],
-        "elements": s.typed.hide_fields(with_links(str(data.get("snapshot", ""))))[:MAX_CHARS],
+        "elements": fit(s.typed.hide_fields(with_links(str(data.get("snapshot", ""))))),
     }
 
 
@@ -308,7 +325,8 @@ async def act(s: Session, action: str, body: dict[str, Any]) -> None:
     if action == "press":
         if not isinstance(value, str) or not _KEY.fullmatch(value):
             raise BrowserError("value must be a key such as Enter, Tab or Control+a")
-        s.typed_into = s.typed_into or len(value) == 1
+        *held, key = value.split("+")
+        s.typed_into = s.typed_into or (len(key) == 1 and set(held) <= {"Shift"})
         if ref:
             await run(s.name, "focus", f"@{ref}")
         await run(s.name, "press", value)

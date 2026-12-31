@@ -236,6 +236,20 @@ def test_only_addresses_that_open_can_follow_are_listed(line: str, shown: str | 
     assert server.with_links(f"- main\n  {line}") == f"- main\n  {shown or line}"
 
 
+def test_a_long_list_loses_addresses_before_elements() -> None:
+    url = "https://a.example/" + "x" * 200
+    lines = [f'- link "{i}" [ref=e{i}, url={url}{i}]' for i in range(1500)]
+    lines.append('- button "Next" [ref=e9000]')
+    bare = [f'- link "{i}" [ref=e{i}]' for i in range(1500)]
+    shown = server.fit("\n".join(lines)).splitlines()
+    assert len(shown) == len(lines) and shown[-1] == lines[-1] and shown[0] == lines[0]
+    assert set(shown) <= {*lines, *bare} and len("\n".join(shown)) <= server.MAX_ELEMENTS
+    # Even without addresses there may be too much; then it ends with a whole line.
+    many = [f'- button "{"y" * 60}" [ref=e{i}]' for i in range(5000)]
+    shown = server.fit("\n".join(many)).splitlines()
+    assert 1000 < len(shown) < 5000 and set(shown) <= set(many)
+
+
 def test_links_are_asked_for(box: tuple[TestClient, _Fake]) -> None:
     client, fake = box
     _open(client)
@@ -252,6 +266,9 @@ def _personal(client: TestClient) -> Any:
         ("click", None, False),
         ("press", "Enter", False),
         ("press", "a", True),
+        ("press", "Shift+A", True),
+        ("press", "Control+a", False),
+        ("press", "Control+Shift+a", False),
         ("fill", "ann", True),
     ],
 )

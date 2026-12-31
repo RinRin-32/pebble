@@ -151,6 +151,8 @@ def needs_person(item: dict[str, Any]) -> bool:
     args = item.get("func_args")
     if name in _OPENS and isinstance(args, dict) and carries_data(str(args.get("url", ""))):
         return True
+    if item.get("often"):  # one of many addresses of one site
+        return True
     if name in _ONLY_PATH and isinstance(args, dict):
         args = args.get("path")
     texts = _strings(args)

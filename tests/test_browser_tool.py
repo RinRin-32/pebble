@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import shutil
 import subprocess
@@ -320,13 +321,36 @@ PLAIN = [
     "https://news.example/20261231/550e8400-e29b-41d4-a716-446655440000",
     "https://de.wikipedia.org/wiki/Donaudampfschifffahrt",
     "https://html.duckduckgo.com/html/?q=what+is+the+weather+like+in+osaka+in+january",
+    f"https://www.youtube.com/playlist?list=PL{'aB3_-xYz' * 4}",
+    f"https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL{'aB3x' * 8}&index=2",
+    f"https://docs.google.com/document/d/{'1aB_cD2-eF' * 4}xyz4/edit?usp=sharing#heading=h.gjdgxs",
+    f"https://docs.google.com/spreadsheets/d/{'1aBcD2eFgH' * 4}xyz4/edit#gid=1234567890",
+    f"https://drive.google.com/drive/folders/{'1aBcD2eFgH' * 3}",
+    f"https://www.notion.so/team/My-page-{'0123456789abcdef' * 2}?pvs=4",
+    f"https://team.notion.site/{'0123456789abcdef' * 2}?v={'fedcba9876543210' * 2}",
+    f"https://gist.github.com/ann/{'0123456789abcdef' * 2}",
+    f"https://api.github.com/repos/a/b/commits/{'0123456789' * 4}",
+    f"https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id={'01234567ab' * 4}",
+    f"https://www.semanticscholar.org/paper/Attention-Is-All-You-Need/{'01234567ab' * 4}",
+    f"https://files.pythonhosted.org/packages/ab/12/{'01234567ab' * 6}/x-1.0-py3-none-any.whl",
+    "https://docs.example/api/AbstractSingletonProxyFactoryBeanConfiguration.html",
 ]
 ODD = [
     "https://a.example/?q=" + "word+" * 25,
     "https://a.example/" + "a/" * 200,
     "https://a.example/#" + "word-" * 25,
     "https://a.example/x/sk1abcdefghij0123456789",
-    "https://a.example/" + "abcdefghij" * 3,
+    "https://a.example/" + "abcdefghij" * 7,
+    "https://a.example/" + "abcdefghij" * 3 + "==",
+    "https://a.example/?q=" + "abcdefghij" * 3,
+    # An id only counts in its own place, on its own site.
+    f"https://a.example/document/d/{'1aBcD2eFgH' * 4}/edit",
+    f"https://notgist.github.com.a.example/ann/{'0123456789abcdef' * 2}",
+    f"https://docs.google.com/forms/x?q={'1aBcD2eFgH' * 4}",
+    f"https://github.com/a/{'0123456789abcdef' * 2}",
+    f"https://www.youtube.com/watch?v={'aB3x' * 8}",
+    f"https://git.kernel.org/x/?q={'01234567ab' * 4}",
+    f"https://evilnotion.site/{'0123456789abcdef' * 2}",
     "https://a.example/?tel=+81 90-1234-5678",
     "https://a.example/?card=4111%201111%201111%201111",
     "https://a.example/0123456789abcdef0123456789abcdef01234567",
@@ -352,6 +376,63 @@ def test_an_address_with_data_in_it_is_asked_in_auto(url: str) -> None:
     for name, args in (("browser", {"action": "open"}), ("web_fetch", {"question": "What?"})):
         item = {"func_name": name, "func_args": {**args, "url": url}}
         assert auto_floor.needs_person(item) is (url in ODD), name
+
+
+def _asks(item: dict[str, Any], url: str) -> bool:
+    return auto_floor.needs_person({**item, "func_args": {"url": url}})
+
+
+def test_many_addresses_of_one_site_ask(calls: list[Any]) -> None:
+    s = make_session()
+
+    def prepare(i: int, url: str) -> dict[str, Any]:
+        if i % 2:  # both tools count together
+            return s._prepare_browser("c", {"action": "open", "url": url})
+        return s._prepare_web_fetch("c", {"url": url, "question": "?"})
+
+    urls = [f"https://p{i}.a.example/{i}" for i in range(browser.MAX_PER_SITE)]
+    for i, url in enumerate(urls * 2):  # the same address again says nothing new
+        assert not _asks(prepare(i, url), url)
+    more = "https://a.example/more"
+    item = prepare(1, more)
+    assert _asks(item, more)
+    assert not _asks(prepare(0, "https://b.example/"), "https://b.example/")
+    s._exec_browser(item)  # a person said yes
+    assert not _asks(prepare(1, more + "2"), more + "2")
+
+
+def test_the_count_ends_with_the_turn_and_spares_large_sites() -> None:
+    opened = browser.Opened()
+    for i in range(50):
+        assert not opened.often(f"https://en.wikipedia.org/wiki/{i}")
+        assert not opened.often(f"https://shop{i}.co.jp/")  # each its own site
+    hits = [opened.often(f"https://x{i}.shop.co.jp/") for i in range(browser.MAX_PER_SITE + 1)]
+    assert hits == [False] * browser.MAX_PER_SITE + [True]
+    assert not opened.often("https://[broken/")
+    s = make_session()
+    before = s._opened
+    with contextlib.suppress(Exception):
+        s.send("hello")
+    assert s._opened is not before
+
+
+def _elements(links: int, address: int = 80) -> list[str]:
+    url = "https://a.example/" + "x" * address
+    return [f'- link "Item number {i}" [ref=e{i}, url={url}{i}]' for i in range(links)]
+
+
+def test_addresses_do_not_push_elements_out() -> None:
+    lines = [*_elements(400), '- button "Next page" [ref=e900]', '- textbox "Search" [ref=e901]']
+    bare = [line.split(", url=")[0] + "]" for line in lines[:400]]
+    before = "\n".join(bare)[:8_000].count("\n")
+    shown = browser._fit("\n".join(lines)).splitlines()
+    assert sum("link" in line for line in shown[:-1]) >= before
+    assert lines[400] in shown and lines[401] in shown
+    assert "use find" in shown[-1] and "without their address" in shown[-1]
+    # Whole lines only: no address is ever half there.
+    assert set(shown[:-1]) <= {*lines, *bare}
+    assert any("url=" in line for line in shown) and len("\n".join(shown)) < 16_200
+    assert browser._fit("\n".join(lines[:100])) == "\n".join(lines[:100])
 
 
 def test_the_model_is_told_when_it_lands_on_another_site(
