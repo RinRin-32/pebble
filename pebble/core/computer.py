@@ -10,7 +10,7 @@ import base64
 import binascii
 from typing import Any
 
-ACT_ACTIONS = ("click", "type", "key")
+ACT_ACTIONS = ("open", "click", "type", "key")
 ACTIONS = ("list_apps", "observe", "scroll", "end", *ACT_ACTIONS)
 
 _MAX_ELEMENTS = 400
@@ -93,11 +93,15 @@ def format_view(view: dict[str, Any], device: str, find: str = "") -> str:
     shown = "\n".join(rows[:_MAX_ELEMENTS])
     if more > 0:
         shown += f"\n... [{more} more; use find to filter]"
+    if view.get("more") is True:
+        shown += "\n... [the window has more elements than the Mac sent; scroll to see others]"
+    note = line(view.get("note"), 300)
     size = f"{view.get('width')}x{view.get('height')}"
     return (
         f"{describe_place(view, device)} ({size})\n\n"
         f"Elements (ref in brackets; x,y,width,height):\n"
         f"{shown or ('(nothing matches)' if find else '(none)')}"
+        f"{f'{chr(10)}{chr(10)}Note from the Mac: {note}' if note else ''}"
     )
 
 

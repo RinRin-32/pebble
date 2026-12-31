@@ -11316,24 +11316,24 @@ class ChatSession:
             "find": text("find").strip(),
         }
 
-        if action in ("list_apps", "observe"):
+        if action in ("list_apps", "observe", "open"):
             device = devices.find("computer")
             if device is None:
                 return refuse("no Mac is connected with computer use switched on")
             name = computer.line(device.get("name"))
             item.update(device_id=str(device.get("device_id")), device=name)
             what = "list apps"
-            if action == "observe":
+            if action != "list_apps":
                 app = computer.line(text("app"), 200)
                 if not app:
-                    return refuse("observe needs an app, use action=list_apps")
-                what = f"look at {app}"
+                    return refuse(f"{action} needs an app, use action=list_apps")
+                what = f"look at {app}" if action == "observe" else f"open {app}"
                 item["params"] = {
                     "app": app,
                     "screenshot": bool(self._get_capabilities().supports_vision),
                 }
                 # Looking again at what is already open does not ask again.
-                item["needs_approval"] = not (
+                item["needs_approval"] = action == "open" or not (
                     seen and (seen["app"], seen["device_id"]) == (app, item["device_id"])
                 )
             item.update(
@@ -11341,6 +11341,8 @@ class ChatSession:
                 preview=f"    {what} on {name}",
                 judge_args={"action": action, "app": item["params"].get("app", ""), "device": name},
             )
+            if action == "open":
+                item.update(self._acting(item))
             return item
 
         if seen is None:
@@ -11409,7 +11411,7 @@ class ChatSession:
             direction = text("direction") or "down"
             if direction not in ("up", "down", "left", "right"):
                 return refuse("direction must be up, down, left or right")
-            params.update(direction=direction, amount=whole("amount", 5, 50))
+            params.update(direction=direction, amount=whole("amount", 3, 50))
             shown = f"scroll {direction}" + (f" over {target}" if target else "")
         place = computer.describe_place(view, seen["device"])
         acting = action in computer.ACT_ACTIONS
@@ -11423,14 +11425,19 @@ class ChatSession:
             item["preview"] += "\n" + approval_text.typed(typed)
             item["judge_args"]["text"] = typed
         if acting:
-            item.update(
-                approval_label="computer_act",
-                human_only=True,
-                every_time=True,
-                exact=True,
-                grant=step_hash(item["device_id"], action, params),
-            )
+            item.update(self._acting(item))
         return item
+
+    @staticmethod
+    def _acting(item: dict[str, Any]) -> dict[str, Any]:
+        """What makes a step one the owner is asked about every time."""
+        return {
+            "approval_label": "computer_act",
+            "human_only": True,
+            "every_time": True,
+            "exact": True,
+            "grant": step_hash(item["device_id"], item["action"], item["params"]),
+        }
 
     def _prepare_calendar(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         return self._prepare_agenda("calendar", call_id, args)
@@ -19376,7 +19383,7 @@ class ChatSession:
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
         # The Mac may first ask the person whether this app is fine.
-        timeout = 120 if action == "observe" else 30
+        timeout = 120 if action in ("observe", "open") else 30
         data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data

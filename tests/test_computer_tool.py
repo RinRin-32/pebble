@@ -419,3 +419,31 @@ def test_the_first_message_counts_only_from_the_owner(
     assert done.wait(5) and seen == [writer]
     if ws.worker_thread:
         ws.worker_thread.join(5)
+
+
+def test_opening_an_app_asks_every_time(session: Any) -> None:
+    item = session._prepare_computer("c", {"action": "open", "app": APP})
+    assert item["needs_approval"] and item["every_time"] and item["human_only"]
+    assert f"open {APP} on My Mac" in item["preview"] and item["approver"] == "ann"
+    assert item["params"] == {"app": APP, "screenshot": True}
+    assert item["grant"] == step_hash(HELLO["device_id"], "open", item["params"])
+    session._exec_computer(item)
+    assert session._prepare_computer("c", {"action": "click", "ref": "e2"})["needs_approval"]
+    assert session._prepare_computer("c", {"action": "open", "app": APP})["needs_approval"]
+    assert "needs an app" in session._prepare_computer("c", {"action": "open"})["error"]
+
+
+@pytest.mark.parametrize(("asked", "sent"), [(None, 3), (0, 1), (7, 7), (99, 50)])
+def test_scrolling_counts_notches(session: Any, asked: int | None, sent: int) -> None:
+    _look(session)
+    args = {"action": "scroll", **({} if asked is None else {"amount": asked})}
+    assert session._prepare_computer("c", args)["params"]["amount"] == sent
+
+
+def test_a_cut_list_and_a_note_reach_the_model(session: Any) -> None:
+    session._devices()
+    plain = _run(session, action="observe", app=APP)[0]["text"]
+    assert "more elements" not in plain and "Note from the Mac" not in plain
+    session._device_client.answer = {**VIEW, "more": True, "note": "the app was not in\nfront"}
+    text = _run(session, action="observe", app=APP)[0]["text"]
+    assert "more elements" in text and "Note from the Mac: the app was not in front" in text
