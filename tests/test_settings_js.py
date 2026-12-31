@@ -22,7 +22,8 @@ _AUTH = _ROOT / "shared_static/auth.js"
 def _node(source: str) -> Any:
     if shutil.which("node") is None:
         pytest.skip("node is not installed")
-    run = subprocess.run(["node", "-e", source], capture_output=True, text=True, timeout=30)
+    # Not as an argument: Linux takes no single one above 128 KB.
+    run = subprocess.run(["node", "-"], input=source, capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
 
