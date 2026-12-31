@@ -77,7 +77,7 @@ async def _armed_scope_count() -> int:
     this_loop = _asyncio.get_running_loop()
     armed = 0
     for obj in gc.get_objects():
-        if not isinstance(obj, CancelScope):
+        if not issubclass(type(obj), CancelScope):
             continue
         if getattr(obj, "_cancel_handle", None) is None:
             continue
