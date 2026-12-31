@@ -18,10 +18,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Changing or switching on somebody else's schedule** needs every right that person has,
+  since it runs as them. Everybody with the right for schedules can still switch it off or
+  delete it.
 - **Extra rights of a person** (such as full access) can only be given or taken away by
   somebody who has them or has the full administration.
-- **Giving somebody an administration role** in the settings first lists the API tokens and
-  chat accounts that get the new rights with them.
+- **Giving somebody an administration role or an extra right** in the settings first lists
+  the API tokens and chat accounts that get the new rights with them.
 - **Administrators can only pass on rights they hold themselves**, in roles, in API tokens
   and in linked chat accounts of other people. Who holds every `admin.*` right may give all.
 - **The last person with the full administration cannot be removed**, also not by changing
@@ -97,6 +100,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **API tokens and chat apps in the settings**, one page per person. A new token may only
   read and ends after 90 days unless you choose otherwise; before, it could do everything
   and never ended.
+- **"Where am I" and "what is near me".** When your phone shares its location, the agent can
+  ask it for your position or for places near you. The first time in a chat you are asked,
+  in Auto too; after that the chat may look again for a day. Sending the position on to a
+  website, a search or a message asks you as well.
 - **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
   devices, GitHub and account in one place. Admins find the administration there too;
   for everybody else it is not shown. Voice, Approvals and Devices moved there from the

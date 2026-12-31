@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -64,9 +65,9 @@ _ANSWERS: dict[str, Any] = {
     f"{_BEN}/git": {"linked": False, "host": "git.example", "storage_ready": True},
     f"{_BEN}/tokens": {
         "tokens": [
-            {"expires": "2001-01-01T00:00:00"},
-            {"expires": "2999-01-01T00:00:00"},
-            {"expires": None},
+            {"expires": "2001-01-01T00:00:00", "scopes": "read"},
+            {"expires": "2999-01-01T00:00:00", "scopes": "read"},
+            {"expires": None, "scopes": "read"},
         ]
     },
     f"{_BEN}/channels": {"channels": [{"channel_type": "discord"}]},
@@ -224,9 +225,16 @@ def test_roles_new_ones_first() -> None:
 
 
 _BOSS = _ROLES[1] | {"role_id": "boss", "display_name": "Boss", "effective": ["admin.users"]}
+_MADE = "2026-03-05T12:00:00"
 _BENS_TOKENS = [
-    {"name": "laptop", "token_prefix": "ts_1", "expires": None},
-    {"name": "gone", "token_prefix": "ts_2", "expires": "2001-01-01T00:00:00"},
+    {"name": name, "token_prefix": name[:4], "expires": end, "scopes": scopes, "created": _MADE}
+    for name, end, scopes in (
+        ("laptop", None, "read,write,approve"),
+        ("script", None, "read, write"),
+        ("viewer", None, "read"),
+        ("report", None, "skills.report"),
+        ("gone", "2001-01-01T00:00:00", "approve"),
+    )
 ]
 _LINKS = [{"channel_type": "discord", "channel_user_id": "123"}]
 
@@ -247,7 +255,10 @@ def _give(role: str, yes: bool = True, **answers: Any) -> dict[str, Any]:
 
 def test_an_administration_role_first_shows_who_else_gets_it() -> None:
     out = _give("Boss")
-    assert "API token: laptop\nDiscord: 123\n" in out["said"][0] and "gone" not in out["said"][0]
+    lines = out["said"][0].splitlines()
+    assert "administration rights" in lines[0] and len(lines) == 6
+    assert re.fullmatch(r"API token: laptop \(lapt…, made .*2026.*\)", lines[2])
+    assert lines[3] == "Discord: 123"
     assert out["sent"] == [["POST", f"{_BEN}/roles", {"role_id": "boss"}]]
     out = _give("Boss", yes=False)
     assert len(out["said"]) == 1 and out["sent"] == []
@@ -263,6 +274,30 @@ def test_nothing_to_ask_about() -> None:
 
 def test_an_unknown_answer_about_tokens_gives_no_role() -> None:
     assert _give("Boss", channels={})["sent"] == []
+
+
+def test_an_extra_right_asks_too_when_one_is_added() -> None:
+    def change(label: str, yes: bool = True) -> dict[str, Any]:
+        return _run(
+            "user-ben",
+            f"globalThis.confirm = (t) => {{ said.push(t); return {json.dumps(yes)}; }};"
+            f"await press('Change: Extra rights'); tick('{label}'); await press('Save');",
+            tokens={"tokens": _BENS_TOKENS},
+            channels={"channels": _LINKS},
+        )
+
+    out = change("full")
+    assert [line.split(" (")[0] for line in out["said"][0].splitlines()[2:5]] == [
+        "API token: laptop",
+        "API token: script",
+        "Discord: 123",
+    ]
+    assert "extra rights" in out["said"][0] and out["sent"][0][2] == {
+        "capabilities": ["code", "full"]
+    }
+    assert change("full", yes=False)["sent"] == []
+    out = change("code")  # taken away
+    assert out["said"] == ["Saved"] and len(out["sent"]) == 1
 
 
 def test_an_extra_right_the_page_does_not_offer_is_kept() -> None:

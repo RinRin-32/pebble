@@ -216,20 +216,26 @@
   }
 
   /** Tokens and chat accounts that are there already act as the person, so
-      they get new rights too.  True: there are none, or it is fine. */
-  async function knowsWhoElseGetsThem(id) {
+      they get new rights too, a token only with one of `scopes`.  True: there
+      are none, or it is fine. */
+  async function knowsWhoElseGetsThem(id, scopes, what) {
+    const gets = (t) =>
+      isActive(t) && t.scopes.split(",").some((s) => scopes.includes(s.trim()));
+    // Who made a token chose its name, so say more than that.
+    const words = (t) =>
+      `API token: ${t.name || "no name"} (${t.token_prefix}…, made ${new Date(t.created + "Z").toLocaleDateString()})`;
     const { tokens } = await ask(at(id) + "/tokens");
     const { channels } = await ask(at(id) + "/channels");
     const have = [
-      ...tokens.filter(isActive).map((t) => "API token: " + (t.name || t.token_prefix)),
+      ...tokens.filter(gets).map(words),
       ...channels.map((c) => chatApp(c.channel_type) + ": " + c.channel_user_id),
     ];
     return (
       !have.length ||
       window.confirm(
-        "These act as this person and get the new administration rights too:\n\n" +
+        `These act as this person and get the new ${what} too:\n\n` +
           have.join("\n") +
-          "\n\nIf the person does not know one of them, cancel and remove it first. Give the role now?",
+          "\n\nIf the person does not know one of them, cancel and remove it first. Go on?",
       )
     );
   }
@@ -264,7 +270,7 @@
             const held = rights(had);
             if (
               rights(now).some((p) => p.startsWith("admin.") && !held.includes(p)) &&
-              !(await knowsWhoElseGetsThem(id))
+              !(await knowsWhoElseGetsThem(id, ["approve"], "administration rights"))
             )
               return;
             for (const role_id of now.filter((r) => !had.includes(r)))
@@ -378,10 +384,16 @@
         const others = state.capabilities.filter(
           (key) => !state.available.some((c) => c.key === key),
         );
-        const save = () =>
-          ask(url, "PUT", { capabilities: [...list.chosen(), ...others] }).then(() =>
-            saved(again),
-          );
+        const save = async () => {
+          const capabilities = [...list.chosen(), ...others];
+          if (
+            capabilities.some((key) => !state.capabilities.includes(key)) &&
+            !(await knowsWhoElseGetsThem(id, ["write", "approve"], "extra rights"))
+          )
+            return;
+          await ask(url, "PUT", { capabilities });
+          saved(again);
+        };
         const parts = [list.box, ...saving("Save", save, close)];
         if (!state.enforced)
           parts.splice(

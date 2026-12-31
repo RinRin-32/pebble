@@ -661,12 +661,15 @@ function toggleSchedule(taskId, currentlyEnabled) {
     body: JSON.stringify({ enabled: !currentlyEnabled }),
   })
     .then(function (r) {
-      if (!r.ok) throw new Error("Toggle failed");
+      if (!r.ok)
+        return r.json().then(function (d) {
+          throw new Error(d.error);
+        });
       showToast(currentlyEnabled ? "Schedule disabled" : "Schedule enabled");
       loadAdminSchedules();
     })
-    .catch(function () {
-      showToast("Failed to toggle schedule");
+    .catch(function (err) {
+      showToast(err.message || "Failed to toggle schedule", "error");
     });
 }
 

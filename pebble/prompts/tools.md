@@ -35,6 +35,9 @@ Use an app on the user's own Mac → computer (if available). Several clicks you
 See or change the user's own calendar or reminders → calendar, reminders (if available):
    calendar(action='events', start='2027-01-31T00:00:00+09:00', end='2027-02-01T00:00:00+09:00')
 
+Where the user is, or places near them → location (if available):
+   location(action='nearby', query='pharmacy')
+
 Show the user content visually (rendered page, PDF, image, data table) → open_preview:
    open_preview(target='https://example.com/pricing')
    open_preview(target='chart.png')

@@ -7,6 +7,7 @@
     computer: "use apps",
     calendar: "calendar",
     reminders: "reminders",
+    location: "location",
   };
 
   function describe(device) {

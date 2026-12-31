@@ -312,9 +312,10 @@ class TestScheduleAPI:
             initial_message="go",
             auto_approve=False,
             auto_approve_tools=[],
-            created_by="original-owner",
+            created_by="original-owner",  # whom the client may act for: no rights
             next_run="2099-01-01T09:00:00",
         )
+        storage.create_user("original-owner", "original", "Original", "hash")
         # A public project the original owner (and anyone) can attach to.
         storage.create_project("proj_pub", "Pub", "someone-else", visibility="public")
         resp = client.put(

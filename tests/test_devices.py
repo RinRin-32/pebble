@@ -6,6 +6,7 @@ import contextlib
 import json
 import threading
 import time
+import types
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
@@ -29,7 +30,7 @@ from pebble.core.auth import (
     create_jwt,
 )
 from pebble.core.computer import plan_steps
-from pebble.core.devices import DeviceClient, DeviceError, step_hash
+from pebble.core.devices import LOCATION_SECONDS, DeviceClient, DeviceError, step_hash
 from tests._fake_device import HELLO, STATUS_OFF, VIEW, ok, refused
 from tests.conftest import serve_until_exit
 
@@ -1131,3 +1132,81 @@ def test_only_new_entries_run_in_auto(server: _Console, action: str, auto: bool)
         _mode(server, mode)
         answer = _internal(server, **body, request_id=mode or "none").json()
         assert answer["ok"] is (auto and mode == "auto"), (mode, answer)
+
+
+# -- where the owner is --------------------------------------------------------
+
+LOCATION = ("location_get", "places_search")
+
+
+def _locate(call_id: str = "c1", action: str = "location_get", ws_id: str = "ws-ann") -> Any:
+    client = DeviceClient(ws_id, "ann")
+    return client.request(_device_id(), action, {"query": "secret"}, call_id=call_id)
+
+
+def _yes(server: _Console, ws_id: str = "ws-ann") -> None:
+    step = step_hash(_device_id(), "location_get", {"query": "secret"})
+    server.storage.grants[(ws_id, "c1", step)] = "ann"
+
+
+def _asked(ws_id: str = "ws-ann", action: str = "location_get") -> bool:
+    """Whether the console wants a yes first."""
+    try:
+        _locate("another", action, ws_id)
+    except DeviceError as e:
+        assert e.code == "not_approved" and e.undone
+        return True
+    return False
+
+
+def test_one_yes_lets_the_chat_look_at_the_location_for_a_day(
+    server: _Console, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    server.storage.chats["ws-ann2"] = {"user_id": "ann"}
+    phone = _Mac(server)
+    assert all(_asked(action=a) for a in LOCATION) and not phone.requests()
+    _yes(server)
+    _locate()
+    assert not any(_asked(action=a) for a in LOCATION)
+    assert _asked("ws-ann2")
+    how = [detail["approved"] for _, _, detail in server.storage.audit]
+    assert how == ["", "", "chat", *["earlier in this chat"] * 2, ""]
+    assert "secret" not in str(server.storage.audit)
+    now = time.monotonic()
+    later = types.SimpleNamespace(monotonic=lambda: now + LOCATION_SECONDS + 1, time=time.time)
+    monkeypatch.setattr(console, "time", later)
+    assert _asked()
+
+
+def test_a_yes_for_something_else_is_none_for_the_location(server: _Console) -> None:
+    _Mac(server)
+    _grant(server)
+    _click()
+    assert _asked()
+
+
+def test_sending_the_phone_away_or_logging_out_takes_the_yes_back(server: _Console) -> None:
+    for how in (f"/devices/{_device_id()}/disconnect", "/auth/logout"):
+        phone = _Mac(server)
+        _yes(server)
+        _locate()
+        assert not _asked()
+        server.http("POST", how)
+        _until(lambda phone=phone: phone.closed is not None)
+        server.http("POST", f"/devices/{_device_id()}/allow")
+        _Mac(server)
+        assert _asked(), how
+        server.http("POST", f"/devices/{_device_id()}/disconnect")
+        server.http("POST", f"/devices/{_device_id()}/allow")
+
+
+def test_only_full_access_answers_for_the_location(server: _Console) -> None:
+    _Mac(server)
+    for mode in ("", "ask", "auto", "full", "ask"):
+        _mode(server, mode)
+        assert _asked() is (mode != "full"), mode
+
+
+def test_the_phone_can_offer_its_location(server: _Console) -> None:
+    _Mac(server, capabilities=["location", "teleport"])
+    assert DeviceClient("ws-ann", "ann").list()[0]["capabilities"] == ["location"]
