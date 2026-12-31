@@ -285,6 +285,13 @@ class TestStepsOnTheMac:
             if want != "card":
                 assert gate.items[0]["auto_approve_reason"] == want
 
+    def test_one_on_its_own_does_not_take_others_along(self, chat: Any) -> None:
+        for mode in ("", "ask"):
+            c = chat(lambda p: APPROVE)
+            if mode:
+                c.switch(mode)
+            assert c.gate(_on_the_mac(c, on_its_own=True), {**c.call(), "call_id": "c2"}).asks()
+
     def test_the_budget_question_still_asks(self, chat: Any) -> None:
         c = chat(lambda p: APPROVE)
         c.ui._full_access_armed = lambda: True

@@ -1051,6 +1051,15 @@ def test_auto_ends_when_the_chat_is_switched_back(server: _Console) -> None:
     assert _step(server, "routine", auto=True) == "not_approved"
 
 
+def test_a_check_ends_when_the_mac_stops_asking(server: _Console) -> None:
+    says = {"level": "routine", "on_its_own": True}
+    mac = _Mac(server, lambda r: ok(r, says if r["action"] == "check" else {}), approves=True)
+    _check()
+    mac.sock.send(json.dumps({**STATUS_OFF, "enabled": True, "capabilities": ["computer"]}))
+    _until(lambda: not DeviceClient("ws-ann", "ann").approves(_device_id()))
+    assert _step(server, "routine") == "not_approved"
+
+
 def test_a_check_does_not_count_for_ever(server: _Console, monkeypatch: pytest.MonkeyPatch) -> None:
     says = {"level": "routine", "on_its_own": True}
     _Mac(server, lambda r: ok(r, says if r["action"] == "check" else {}), approves=True)
