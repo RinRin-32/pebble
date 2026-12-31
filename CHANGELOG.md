@@ -74,6 +74,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Swipe to open the side menu on the phone.** Swipe right anywhere on the page, and left
+  to close it. The page follows your finger. Wide code and tables, text fields and the live
+  view keep their own swipes. In Safari the outermost edge still goes back.
 - **Choose how each chat asks for approval.** At the message box: Ask, Auto, or
   Full access for those who may use it. In Auto, calls the judge finds harmless
   run by themselves and everything else asks you. You can switch at any time,
