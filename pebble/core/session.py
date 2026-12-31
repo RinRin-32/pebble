@@ -20020,7 +20020,7 @@ class ChatSession:
                 item.update(there)
                 return data
         if plan.changes and error.maybe_saved:
-            self._agenda_seen.unclear(item["func_name"], item["device_id"], item["device"])
+            self._agenda_seen.unclear(plan, item["device_id"], item["device"])
         return self._device_failed(item, error, acting=plan.changes, refusal_is_no=True)
 
     def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
@@ -20060,8 +20060,6 @@ class ChatSession:
             if isinstance(data, str):
                 return call_id, data
             seen.device[tool] = item["device_id"]
-            if plan.action in ("calendar_events", "reminder_items"):
-                seen.looked(tool, item["device_id"], asked)
             others = [
                 computer.line(d.get("name"))
                 for d in (
@@ -20077,6 +20075,7 @@ class ChatSession:
                 call_id,
                 others,
                 item.get("moved", ""),
+                asked,
             )
         output = self._truncate_output(output)
         self._report_tool_result(call_id, item["func_name"], output)

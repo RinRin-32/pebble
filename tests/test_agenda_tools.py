@@ -75,7 +75,7 @@ class _Devices(DeviceClient):
 @pytest.fixture
 def session(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(session_mod, "DeviceClient", _Devices)
-    monkeypatch.setattr(agenda, "_DOUBTS", {})
+    monkeypatch.setattr(agenda, "_DOUBTS", [])
     s = make_session(user_id="ann", ws_id="ws-1")
     s.person_writing = "ann"
     for tool, args in (
@@ -132,6 +132,7 @@ NEW = {
     "start": "2027-02-01T12:00:00+09:00",
     "end": "2027-02-01T13:00:00+09:00",
 }
+MILK = {"action": "create", "list_id": "l-1", "title": "Milk"}
 
 
 @pytest.mark.parametrize(
@@ -294,7 +295,7 @@ def test_no_device_left(session: Any) -> None:
 
 
 def test_odd_answers_do_not_break_the_tools() -> None:
-    seen = agenda.Seen()
+    seen = agenda.Seen("ann")
     look = agenda.plan("calendar", {"action": "events", **RANGE}, seen)
     for data in ({}, {"events": 5}, {"events": [1, {}, {"id": "a", "title": 3, "start": []}]}):
         assert agenda.answer(look, data, "phone", "My iPhone", seen)
@@ -567,6 +568,15 @@ def test_a_look_that_failed_otherwise_stays_there(session: Any, code: str) -> No
     assert [device for device, _, _ in client.sent] == ["phone"]
 
 
+def _unclear(
+    s: Any, tool: str = "calendar", device: str = "phone", name: str = "", **new: Any
+) -> None:
+    """An add that perhaps was saved."""
+    args = new or (NEW if tool == "calendar" else {**MILK})
+    plan = agenda.plan(tool, args, s._agenda_seen)
+    s._agenda_seen.unclear(plan, device, name or "My iPhone")
+
+
 def test_nothing_is_added_twice_on_two_devices(
     session: Any, storage: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -575,7 +585,7 @@ def test_nothing_is_added_twice_on_two_devices(
     early = _prepare(session, "calendar", **NEW)
     storage.add_device_grant("ws-1", "c", early["grant"], "ann")
     assert early["routine"]
-    session._agenda_seen.unclear("calendar", "mac", "My Mac")
+    _unclear(session, device="mac", name="My Mac")
     # Prepared before that, so nobody was told.
     client.sent.clear()
     assert "Nothing was done" in session._exec_agenda(early)[1] and not client.sent
@@ -609,20 +619,18 @@ def test_nothing_is_added_twice_on_one_device(
     session: Any, monkeypatch: pytest.MonkeyPatch, code: str
 ) -> None:
     client, events = session._device_client, {"action": "events", **RANGE}
-    before = time.monotonic()
     client.answers["calendar_create"] = DeviceError(code)
     _run(session, "calendar", **NEW)
     client.answers["calendar_create"] = ANSWERS["calendar_create"]
     item = _prepare(session, "calendar", **NEW)
     assert not item["routine"] and "unclear whether My iPhone saved" in item["preview"]
-    # Time does not settle it, nor names of calendars, a failed look or an earlier one.
+    # Time does not settle it, nor names of calendars, nor a failed look.
     now = time.monotonic()
     monkeypatch.setattr(time, "monotonic", lambda: now + agenda.DOUBT_SECONDS + 1)
     _run(session, "calendar", action="calendars")
     assert not _prepare(session, "calendar", **NEW)["routine"]
     client.answers["calendar_events"] = DeviceError("failed")
     _run(session, "calendar", **events)
-    session._agenda_seen.looked("calendar", "phone", before)
     assert not _prepare(session, "calendar", **NEW)["routine"]
     client.answers["calendar_events"] = ANSWERS["calendar_events"]
     _run(session, "calendar", **events)
@@ -630,11 +638,11 @@ def test_nothing_is_added_twice_on_one_device(
 
 
 def test_a_look_that_began_before_settles_nothing(session: Any) -> None:
-    client, seen = session._device_client, session._agenda_seen
+    client = session._device_client
     real = client.request
 
     def request(*args: Any, **more: Any) -> Any:
-        seen.unclear("calendar", "phone", "My iPhone")  # by a call beside it
+        _unclear(session)  # by a call beside it
         return real(*args, **more)
 
     client.request = request
@@ -642,36 +650,140 @@ def test_a_look_that_began_before_settles_nothing(session: Any) -> None:
     assert not _prepare(session, "calendar", **NEW)["routine"]
 
 
-def test_reminders_are_settled_by_a_look_too(session: Any) -> None:
-    session._agenda_seen.unclear("reminders", "phone", "My iPhone")
-    add = {"action": "create", "list_id": "l-1", "title": "x"}
-    assert not _prepare(session, "reminders", **add)["routine"]
-    _run(session, "reminders", action="items")
-    assert _prepare(session, "reminders", **add)["routine"]
+DAY = {"all_day": True, "start": "2027-02-01", "end": "2027-02-02"}
+LATE = "2027-02-01T12:00:00+09:00"
+
+
+def _from(start: str, end: str, **more: Any) -> dict[str, Any]:
+    return {"start": start, "end": end, **more}
+
+
+@pytest.mark.parametrize(
+    ("new", "look", "shows"),
+    [
+        ({}, RANGE, True),
+        ({}, {**RANGE, "calendar_id": "cal-1"}, True),
+        ({}, {**RANGE, "calendar_id": "cal-2"}, False),
+        ({}, {**RANGE, "query": "Lunch"}, False),
+        ({}, _from("2027-02-08T00:00:00+09:00", "2027-02-15T00:00:00+09:00"), False),
+        # The same moment, written with another offset; the end is not part of a look.
+        ({}, _from("2027-02-01T03:00:00+00:00", "2027-02-01T04:00:00+00:00"), True),
+        ({}, _from("2027-02-01T03:00:01+00:00", "2027-02-01T04:00:00+00:00"), False),
+        ({}, _from("2027-02-01T00:00:00+09:00", LATE), False),
+        # The device may see the day in any zone.
+        (DAY, _from("2027-02-01T00:00:00+09:00", "2027-02-02T00:00:00+09:00"), True),
+        (DAY, _from("2027-02-01T00:00:00-08:00", "2027-02-02T00:00:00-08:00"), True),
+        (DAY, _from("2027-02-01T19:00:00+09:00", "2027-02-03T00:00:00+09:00"), False),
+        (DAY, _from("2027-01-31T00:00:00+09:00", "2027-02-01T21:00:00+09:00"), False),
+        (DAY, _from("2027-02-03T00:00:00+09:00", "2027-02-05T00:00:00+09:00"), False),
+    ],
+)
+def test_only_a_look_at_its_place_and_time_shows_a_new_event(
+    session: Any, new: dict[str, Any], look: dict[str, Any], shows: bool
+) -> None:
+    _unclear(session, **{**NEW, **new})
+    _run(session, "calendar", action="events", **look)
+    assert _prepare(session, "calendar", **NEW)["routine"] is shows
+
+
+@pytest.mark.parametrize("due", [{}, {"due": "2027-03-01"}])
+def test_only_the_open_ones_of_its_list_show_a_new_reminder(session: Any, due: Any) -> None:
+    client = session._device_client
+    _unclear(session, "reminders", **MILK, **due)
+    session._agenda_seen.add("list", "phone", {"id": "l-2", "name": "Work", "writable": True})
+    client.answers["reminder_items"] = {"items": [ITEM], "more": False}
+    for look in ({"done": True}, {"list_id": "l-2"}):
+        _run(session, "reminders", action="items", **look)
+        assert not _prepare(session, "reminders", **MILK)["routine"]
+    _run(session, "reminders", action="items", list_id="l-1")
+    assert _prepare(session, "reminders", **MILK)["routine"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"events": [EVENT], "more": True},
+        {"events": [EVENT]},
+        {"events": [EVENT, 5], "more": False},
+        {"more": False},
+    ],
+)
+def test_a_look_that_left_something_out_shows_nothing_new(session: Any, answer: Any) -> None:
+    _unclear(session)
+    session._device_client.answers["calendar_events"] = answer
+    _run(session, "calendar", action="events", **RANGE)
+    assert not _prepare(session, "calendar", **NEW)["routine"]
+
+
+def test_a_look_the_model_got_only_a_part_of_shows_nothing_new(session: Any) -> None:
+    _unclear(session)
+    look = _prepare(session, "calendar", action="events", **RANGE)
+    text = session._exec_agenda(look)[1]
+    session._agenda_seen.delivered("c", text[:-5])
+    assert not _prepare(session, "calendar", **NEW)["routine"]
+
+
+def test_every_unclear_add_has_to_be_looked_for(session: Any) -> None:
+    march = _from("2027-03-05T12:00:00+09:00", "2027-03-05T13:00:00+09:00")
+    _unclear(session, **{**NEW, **march})
+    _unclear(session)
+    _run(session, "calendar", action="events", **RANGE)
+    assert not _prepare(session, "calendar", **NEW)["routine"]
+    around = _from("2027-03-05T00:00:00+09:00", "2027-03-06T00:00:00+09:00")
+    _run(session, "calendar", action="events", **around)
+    assert _prepare(session, "calendar", **NEW)["routine"]
+
+
+def test_any_list_settles_another_unclear_change(session: Any) -> None:
+    session._agenda_seen.unclear(
+        agenda.plan("calendar", {"action": "delete", "id": "ev-1"}, session._agenda_seen),
+        "phone",
+        "My iPhone",
+    )
+    assert not _prepare(session, "calendar", **NEW)["routine"]
+    session._device_client.answers["calendar_events"] = {"events": [], "more": True}
+    look = _prepare(session, "calendar", action="events", **RANGE, query="x")
+    session._exec_agenda(look)
+    assert _prepare(session, "calendar", **NEW)["routine"]
 
 
 def test_each_device_has_its_own_doubt(session: Any) -> None:
     seen = session._agenda_seen
-    seen.unclear("calendar", "mac", "My Mac")
-    seen.unclear("calendar", "phone", "My iPhone")
+    _unclear(session, device="mac", name="My Mac")
+    _unclear(session)
     assert seen.doubt("calendar", "phone") == "My Mac and My iPhone"
     _run(session, "calendar", action="events", **RANGE)
     assert seen.doubt("calendar", "phone") == "My Mac"
     assert seen.doubt("calendar", "mac") == "My Mac and My iPhone"
 
 
-def test_the_owners_other_chats_know_of_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(agenda, "_DOUBTS", {})
-    first, other, bob = agenda.Seen("ann"), agenda.Seen("ann"), agenda.Seen("bob")
-    first.unclear("calendar", "phone", "My iPhone")
-    assert other.doubt("calendar", "phone") == "My iPhone" and not bob.doubt("calendar", "phone")
-    first.looked("calendar", "phone", time.monotonic() + 1)
-    assert not first.doubt("calendar", "phone") and other.doubt("calendar", "phone")
+def _chat(owner: str, ws_id: str) -> Any:
+    s = make_session(user_id=owner, ws_id=ws_id)
+    s.person_writing = owner
+    _run(s, "calendar", action="calendars")
+    return s
+
+
+def test_only_the_owners_own_chats_know_of_it(
+    session: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other, bob = _chat("ann", "ws-2"), _chat("bob", "ws-3")
+    client = session._device_client
+    client.answers["calendar_create"] = DeviceError("timeout")
+    _run(session, "calendar", **NEW)
+    item = _prepare(other, "calendar", **NEW)
+    assert not item["routine"] and "unclear whether My iPhone saved" in item["preview"]
+    item = _prepare(bob, "calendar", **NEW)
+    assert item["routine"] and "unclear" not in item["preview"]
+    # Each chat has to look for itself, or wait.
+    _run(session, "calendar", action="events", **RANGE)
+    assert _prepare(session, "calendar", **NEW)["routine"]
+    assert not _prepare(other, "calendar", **NEW)["routine"]
     now = time.monotonic()
     monkeypatch.setattr(time, "monotonic", lambda: now + agenda.DOUBT_SECONDS + 1)
-    assert not other.doubt("calendar", "phone")
-    other.unclear("calendar", "mac", "My Mac")
-    assert [where for _, _, where in agenda._DOUBTS] == ["mac"]  # old ones are dropped
+    assert _prepare(other, "calendar", **NEW)["routine"]
+    _unclear(other, device="mac", name="My Mac")
+    assert [d.device_id for d in agenda._DOUBTS] == ["mac"]  # old ones are dropped
 
 
 def test_an_id_does_not_go_to_the_other_device(session: Any) -> None:

@@ -9,8 +9,9 @@ chat can be changed.
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 
 from pebble.core import approval_text
@@ -30,9 +31,6 @@ _MAX_SHOWN = 500  # of one field, in a list of entries
 READ_SECONDS = 300
 # How long it may take until one device shows what was added on another.
 DOUBT_SECONDS = 600
-# owner, tool, device id -> name of the device and when a change was perhaps saved.
-# For all chats of an owner on this node.
-_DOUBTS: dict[tuple[str, str, str], tuple[str, float]] = {}
 _LONG = ("location", "notes")
 
 LOOKS = {
@@ -62,35 +60,90 @@ class Plan:
     entry: tuple[str, str] | None = None  # shown from memory, nothing is sent
     until: float = float("inf")  # monotonic time after which it is not sent
 
+    @property
+    def tool(self) -> str:
+        return "calendar" if self.action.startswith("calendar") else "reminders"
+
+
+@dataclass(frozen=True, eq=False)
+class _Doubt:
+    """A change that may have been saved."""
+
+    owner: str
+    tool: str
+    device_id: str
+    device: str
+    when: float
+    added: dict[str, Any] | None  # the new entry; None: another change
+
+
+_DOUBTS: list[_Doubt] = []  # of all chats on this node
+
+
+@dataclass(frozen=True)
+class _Look:
+    """A list of entries the device sent, asked for at *when*."""
+
+    tool: str
+    device_id: str
+    when: float
+    params: dict[str, Any]
+    whole: bool  # the device left nothing out
+
+    def settles(self, doubt: _Doubt, arrived: bool) -> bool:
+        """Whether it shows if the change was saved.  *arrived*: the model got all of it."""
+        if (doubt.tool, doubt.device_id) != (self.tool, self.device_id) or doubt.when >= self.when:
+            return False
+        new, asked = doubt.added, self.params
+        if new is None:
+            return True
+        if not (self.whole and arrived) or asked.get("query"):
+            return False
+        place = "calendar_id" if self.tool == "calendar" else "list_id"
+        if asked.get(place, new[place]) != new[place]:
+            return False
+        if self.tool == "reminders":  # these are listed whenever they are due
+            return asked["done"] is False
+        first, last = (datetime.fromisoformat(asked[key]) for key in ("start", "end"))
+        if not new["all_day"]:
+            return first <= datetime.fromisoformat(new["start"]) < last
+        # The device takes the day in its own zone, which may be any.
+        day = datetime.fromisoformat(new["start"])
+        east, west = (day.replace(tzinfo=timezone(timedelta(hours=h))) for h in (14, -12))
+        return first < east + timedelta(days=1) and last > west
+
 
 class Seen:
     """Calendars, lists and entries this chat has been shown, by id."""
 
-    def __init__(self, owner: str = "") -> None:
+    def __init__(self, owner: str) -> None:
         self._owner = owner
         self._rows: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
         # When the model got the whole location and notes of an entry.
         self._read: dict[tuple[str, str], float] = {}
         # call id -> the text that shows entries in full, and which these are
-        self._sent: dict[str, tuple[str, list[tuple[str, dict[str, Any]]]]] = {}
+        self._sent: dict[str, tuple[str, list[tuple[str, dict[str, Any]]], _Look | None]] = {}
         # tool -> the device this chat uses for it
         self.device: dict[str, str] = {}
-        # The same as _DOUBTS, for changes of this chat
-        self._doubts: dict[tuple[str, str, str], tuple[str, float]] = {}
-        # tool, device id -> when the last list of entries was asked for
-        self._looked: dict[tuple[str, str], float] = {}
+        self._doubts: list[_Doubt] = []  # of this chat
+        self._settled: set[_Doubt] = set()  # also those of other chats
 
-    def unclear(self, tool: str, device_id: str, device: str) -> None:
+    def unclear(self, made: Plan, device_id: str, device: str) -> None:
+        """A change may have been saved."""
         now = time.monotonic()
-        for key, (_, when) in list(_DOUBTS.items()):
-            if now - when >= DOUBT_SECONDS:
-                _DOUBTS.pop(key, None)
-        key = (self._owner, tool, device_id)
-        self._doubts[key] = _DOUBTS[key] = (device, now)
+        for old in list(_DOUBTS):
+            if now - old.when >= DOUBT_SECONDS:
+                with suppress(ValueError):  # another chat was faster
+                    _DOUBTS.remove(old)
+        added = made.params if made.action in ("calendar_create", "reminder_create") else None
+        doubt = _Doubt(self._owner, made.tool, device_id, device, now, added)
+        self._doubts.append(doubt)
+        _DOUBTS.append(doubt)
 
-    def looked(self, tool: str, device_id: str, when: float) -> None:
-        """This chat got the entries of a device, asked for at *when*."""
-        self._looked[tool, device_id] = when
+    def _settle(self, look: _Look, *, arrived: bool) -> None:
+        for doubt in (*self._doubts, *list(_DOUBTS)):
+            if look.settles(doubt, arrived):
+                self._settled.add(doubt)
 
     def doubt(self, tool: str, device_id: str) -> str:
         """The devices that may have saved a change nobody has seen, or "".
@@ -98,16 +151,14 @@ class Seen:
         On *device_id* a look settles it.  Another device needs time to show it.
         """
         names = []
-        for mine, doubts in ((True, self._doubts), (False, _DOUBTS)):
-            for (owner, of, where), (name, when) in list(doubts.items()):
-                if (owner, of) != (self._owner, tool) or name in names:
-                    continue
-                recent = time.monotonic() - when < DOUBT_SECONDS
-                if where == device_id:
-                    seen = self._looked.get((tool, where), float("-inf")) > when
-                    recent = (mine or recent) and not seen
-                if recent:
-                    names.append(name)
+        for doubt in (*self._doubts, *list(_DOUBTS)):
+            if (doubt.owner, doubt.tool) != (self._owner, tool) or doubt.device in names:
+                continue
+            open_ = time.monotonic() - doubt.when < DOUBT_SECONDS
+            if doubt.device_id == device_id:
+                open_ = (open_ or doubt in self._doubts) and doubt not in self._settled
+            if open_:
+                names.append(doubt.device)
         return " and ".join(names)
 
     def add(self, kind: str, device_id: str, row: Any) -> None:
@@ -118,15 +169,26 @@ class Seen:
         self._rows[(kind, row["id"])] = (device_id, row)
         self._read.pop((kind, row["id"]), None)
 
-    def sent(self, call_id: str, text: str, kind: str, rows: list[dict[str, Any]]) -> None:
+    def sent(
+        self,
+        call_id: str,
+        text: str,
+        kind: str,
+        rows: list[dict[str, Any]],
+        look: _Look | None = None,
+    ) -> None:
         """*text* is on its way to the model and shows *rows* in full."""
+        if look:
+            self._settle(look, arrived=False)
         if len(self._sent) >= 50:
             self._sent.pop(next(iter(self._sent)))
-        self._sent[call_id] = (text, [(kind, row) for row in rows])
+        self._sent[call_id] = (text, [(kind, row) for row in rows], look)
 
     def delivered(self, call_id: str, text: str) -> None:
         """What the model really got: it may have been cut or redacted on the way."""
-        sent, rows = self._sent.pop(call_id, ("", []))
+        sent, rows, look = self._sent.pop(call_id, ("", [], None))
+        if look and sent == text:
+            self._settle(look, arrived=True)
         for kind, row in rows if sent == text else []:
             known = self._rows.get((kind, str(row.get("id"))))
             if known and known[1] is row:
@@ -574,11 +636,12 @@ def answer(
     call_id: str = "",
     others: list[str] | None = None,
     moved: str = "",
+    asked: float = float("-inf"),
 ) -> str:
     """Remember what the device sent, and write it out for the model.
 
     *others*: devices that were not asked and may have different entries.  *moved*:
-    why it is not the device that was asked first.
+    why it is not the device that was asked first.  *asked*: when, monotonic time.
     """
     on = f"on {line(device)}"
     key, kind, row = {
@@ -609,5 +672,9 @@ def answer(
             names = " and ".join(f'"{name}"' for name in others)
             text += f"\n(also connected, perhaps with other entries: {names}; see `device`)"
         text = f"{moved}\n{text}" if moved else text
-    seen.sent(call_id, text, kind, list(filter(_is_short, rows)))
+    look = None
+    if made.action in ("calendar_events", "reminder_items"):
+        whole = isinstance(raw, list) and len(raw) == len(rows) and data.get("more") is False
+        look = _Look(made.tool, device_id, asked, made.params, whole)
+    seen.sent(call_id, text, kind, list(filter(_is_short, rows)), look)
     return text
