@@ -2,7 +2,7 @@
 /* Settings, Browser logins: keep the person's logins between browser sessions,
    the list of saved sites, and Forget. */
 (function () {
-  const { card, row, button, note, ask, holds } = window.SettingsUI;
+  const { el, card, row, button, note, ask, holds } = window.SettingsUI;
   const URL = "/v1/api/browser/logins";
 
   function render(root, state) {
@@ -45,6 +45,7 @@
     ];
     if (n)
       parts.push(
+        el("h3", "", "Saved sites"),
         card(
           ...state.sites.map(({ site, saved }) =>
             row(
