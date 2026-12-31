@@ -429,8 +429,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
-- **Models in the settings:** "Try" uses the stored key only for the stored address and asks
-  for the key otherwise. A deleted model that is still on the nodes is called that, and deleting
+- **Models in the settings:** a stored key is only used for its stored address. Trying or
+  saving another address or provider asks for the key. A deleted model that is still on the nodes is called that, and deleting
   a model says what it is used for.
 - **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
   list, because pebble looked for them in the wrong place of its answer.

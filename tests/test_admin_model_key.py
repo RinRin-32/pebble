@@ -32,6 +32,9 @@ def client(storage: SQLiteBackend) -> TestClient:
             Route(_BASE, server.admin_list_model_definitions),
             Route(_BASE + "/detect", server.admin_detect_model, methods=["POST"]),
             Route(_BASE + "/{definition_id}", server.admin_get_model_definition),
+            Route(
+                _BASE + "/{definition_id}", server.admin_update_model_definition, methods=["PUT"]
+            ),
         ],
         middleware=[Middleware(_AuthMiddleware)],
     )
@@ -120,6 +123,55 @@ def test_another_provider_is_another_address(
     # The usual address, written out, is the same one.
     assert _try(client, provider="openai", base_url="https://api.openai.com/v1").is_success
     assert [key for _, key in calls] == ["stored", "stored"]
+
+
+@pytest.mark.parametrize("key", [{}, {"api_key": ""}, {"api_key": "***"}])
+@pytest.mark.parametrize(
+    "change",
+    [{"base_url": "http://other.test/v1"}, {"provider": "anthropic", "base_url": ""}],
+)
+def test_saving_another_address_needs_its_own_key(
+    storage: SQLiteBackend, client: TestClient, change: dict[str, str], key: dict[str, str]
+) -> None:
+    _store(storage)
+    answer = client.put(_BASE + "/m1", json={"alias": "new", **change, **key})
+    assert answer.status_code == 400
+    assert answer.json()["error"] == "Enter the API key for the new address"
+    row = storage.get_model_definition("m1")
+    assert row and (row["alias"], row["base_url"], row["api_key"]) == ("home", _HOME, "stored")
+
+
+def test_another_provider_alone_needs_its_own_key(
+    storage: SQLiteBackend, client: TestClient
+) -> None:
+    _store(storage, provider="openai", base_url="")
+    assert client.put(_BASE + "/m1", json={"provider": "anthropic"}).status_code == 400
+    assert client.put(_BASE + "/m1", json={"provider": "openai"}).status_code == 200
+
+
+@pytest.mark.parametrize("change", [{"base_url": _HOME + "/"}, {"alias": "new"}])
+def test_saving_the_same_address_keeps_the_key(
+    storage: SQLiteBackend, client: TestClient, change: dict[str, str]
+) -> None:
+    _store(storage)
+    assert client.put(_BASE + "/m1", json=change | {"api_key": ""}).status_code == 200
+    row = storage.get_model_definition("m1")
+    assert row and row["api_key"] == "stored"
+
+
+def test_another_address_is_saved_with_a_typed_key_or_when_none_is_stored(
+    storage: SQLiteBackend, client: TestClient
+) -> None:
+    _store(storage)
+    _store(storage, definition_id="m2", alias="free", api_key="")
+    other = {"base_url": "http://other.test/v1"}
+    assert client.put(_BASE + "/m1", json=other | {"api_key": "typed"}).status_code == 200
+    assert client.put(_BASE + "/m2", json=other).status_code == 200
+    rows = [storage.get_model_definition(i) for i in ("m1", "m2")]
+    assert [(r["base_url"], r["api_key"]) for r in rows if r] == [
+        ("http://other.test/v1", "typed"),
+        ("http://other.test/v1", ""),
+    ]
 
 
 def test_without_a_stored_key_every_address_can_be_tried(

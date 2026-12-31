@@ -12237,6 +12237,13 @@ def _model_address(provider: str, base_url: str) -> str:
     return (base_url.strip() or _PROVIDER_DEFAULT_URLS.get(provider, "")).rstrip("/")
 
 
+def _key_would_move(stored: dict[str, Any], provider: str, base_url: str) -> bool:
+    """True when the stored key would be used for another than its own address."""
+    return bool(stored.get("api_key")) and _model_address(provider, base_url) != _model_address(
+        stored.get("provider", "openai"), stored.get("base_url", "")
+    )
+
+
 def _mask_model_secrets(model: dict[str, Any]) -> dict[str, Any]:
     """Replace api_key with '***' (unconditional, write-only)."""
     m = dict(model)
@@ -12772,6 +12779,12 @@ async def admin_update_model_definition(request: Request) -> JSONResponse:
         # Sentinel "***" or empty string means "keep existing"
         if api_key and api_key != "***":
             updates["api_key"] = api_key
+    if "api_key" not in updates and _key_would_move(
+        existing,
+        updates.get("provider", existing.get("provider", "openai")),
+        updates.get("base_url", existing.get("base_url", "")),
+    ):
+        return JSONResponse({"error": "Enter the API key for the new address"}, status_code=400)
     if "context_window" in body:
         ctx_raw = body["context_window"]
         updates["context_window"] = max(0, int(ctx_raw)) if isinstance(ctx_raw, (int, float)) else 0
@@ -12989,13 +13002,9 @@ async def admin_detect_model(request: Request) -> JSONResponse:
     if (not api_key or api_key == "***") and definition_id:
         row = storage.get_model_definition(definition_id)
         if row:
-            stored_url = row.get("base_url", "")
-            base_url = base_url or stored_url
+            base_url = base_url or row.get("base_url", "")
             api_key = row.get("api_key", "")
-            # The stored key belongs to the stored address.
-            if api_key and _model_address(provider, base_url) != _model_address(
-                row.get("provider", "openai"), stored_url
-            ):
+            if _key_would_move(row, provider, base_url):
                 return JSONResponse(
                     {"error": "Enter the API key to try another address"}, status_code=400
                 )

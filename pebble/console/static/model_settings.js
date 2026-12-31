@@ -1043,7 +1043,7 @@
         line(
           "API key",
           "Never shown again." +
-            (model.api_key ? " Empty keeps the stored one." : ""),
+            (model.api_key ? " Empty keeps the stored one, for the same address." : ""),
           key,
         ),
         line("Tokens at once", "How much it can read.", size),
