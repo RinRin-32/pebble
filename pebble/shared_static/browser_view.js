@@ -18,6 +18,7 @@ const WAITING_INPUT = 200;
 const WAITING_MS = 5000;
 
 const STATE_TEXT = {
+  none: "No browser",
   connecting: "Connecting…",
   waiting: "Loading…",
   live: "Live",
@@ -25,6 +26,7 @@ const STATE_TEXT = {
   unavailable: "Not available",
 };
 const EMPTY_TEXT = {
+  none: "This chat has no browser.",
   connecting: "Connecting…",
   waiting: "Loading…",
   closed: "The browser is closed.",
@@ -40,16 +42,20 @@ function make(tag, className, text) {
 
 /**
  * The part of an address to show: the host, with the scheme unless it is
- * https.  Never empty for a page, or its title could pass for the address.
+ * https.  Never empty for a page, or its title could pass for the address; and
+ * without a host never more than the scheme, as the rest can name any site.
  */
 export function addressOf(url) {
+  let parsed;
   try {
-    const { protocol, host } = new URL(url);
-    if (host) return protocol === "https:" ? host : protocol + "//" + host;
+    parsed = new URL(url);
   } catch {
-    // shown as it is
+    return "(no address)";
   }
-  return redactCredentials(url).slice(0, 200) || "(no address)";
+  const { protocol, host, origin } = parsed;
+  if (host) return protocol === "https:" ? host : protocol + "//" + host;
+  if (protocol === "blob:" && origin !== "null") return addressOf(origin);
+  return url === "about:blank" ? url : protocol;
 }
 
 /** Where a page position lands on the picture, in percent; null if outside. */
@@ -208,6 +214,15 @@ class BrowserFeed {
   }
 }
 
+// Shown beside something that has no browser.
+const NO_FEED = {
+  state: "none",
+  page: { url: "", title: "" },
+  picture: null,
+  owner: false,
+  held: { on: false, ready: false },
+};
+
 const feeds = new Map(); // socket url -> BrowserFeed, oldest first
 let watchingVisibility = false;
 
@@ -357,6 +372,15 @@ export class BrowserView {
     this.sync();
   }
 
+  /** Show no chat's browser. */
+  clear() {
+    this.release();
+    this.name = null;
+    this.markEl.hidden = true;
+    this.canvas.width = 0;
+    this.render(NO_FEED);
+  }
+
   /** Stop using the chat's feed, before showing another or for good. */
   release() {
     if (!this.feed) return;
@@ -451,6 +475,7 @@ export class BrowserPanel {
     this.opts = opts;
     this.view = null;
     this.shown = new Set(); // chats that opened it by themselves
+    this.wsId = null; // the chat it stands beside
   }
 
   /** `auto` (the agent uses it) opens it once per chat and never covers the chat. */
@@ -476,7 +501,30 @@ export class BrowserPanel {
 
   /** This chat has the focus now. */
   follow(ctx) {
+    this.wsId = ctx.wsId;
     if (this.view) this.view.show(ctx, () => this.opts.nameOf(ctx.wsId));
+  }
+
+  /**
+   * The focus moved to the pane `active` ({type, rawId} or null).  Beside
+   * settings or a preview the last chat's browser stays, unless it was closed.
+   */
+  focusOn(active, paneOf) {
+    const type = active && active.type;
+    if (type === "interactive") {
+      const ctl = paneOf(type, active.rawId)?._ctl;
+      if (ctl) {
+        this.follow({ base: ctl.base, wsId: active.rawId });
+        return;
+      }
+    } else if (
+      type !== "coordinator" &&
+      (!this.wsId || paneOf("interactive", this.wsId))
+    ) {
+      return;
+    }
+    this.wsId = null;
+    if (this.view) this.view.clear();
   }
 }
 

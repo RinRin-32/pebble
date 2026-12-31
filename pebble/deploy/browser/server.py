@@ -42,6 +42,7 @@ IDLE_SECONDS = float(os.environ.get("BROWSER_IDLE_SECONDS", "600"))
 YIELD_SECONDS = float(os.environ.get("BROWSER_YIELD_SECONDS", "120"))
 COMMAND_TIMEOUT = 45.0
 MAX_CHARS = 60_000
+ASK_SECONDS = 5.0  # for the address when a view opens
 MAX_WATCHERS = 64
 MAX_WATCHERS_PER_SESSION = 16  # more than the node allows one user
 MAX_FPS = 5
@@ -151,9 +152,11 @@ async def run(session: str, *args: str) -> dict[str, Any]:
     try:
         out, _ = await asyncio.wait_for(proc.communicate(), COMMAND_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            proc.kill()
         raise BrowserError("the page took too long", 504) from None
+    finally:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
     try:
         reply = json.loads(out)
     except ValueError:
@@ -442,10 +445,8 @@ class Watcher:
                 await asyncio.sleep(0.5)
                 continue
             self.sent.pop("closed", None)
-            self.url = ""
             await self.tell("held", on=s.held, ready=s.ready)
-            await self.tell_page()
-            with contextlib.suppress(OSError, TimeoutError, WebSocketException):
+            with contextlib.suppress(OSError, TimeoutError, WebSocketException, BrowserError):
                 await self.follow(stream_port(s), MAX_FPS_HELD if s.held else MAX_FPS)
             await asyncio.sleep(0.5)
 
@@ -457,6 +458,12 @@ class Watcher:
         """
         address = f"ws://127.0.0.1:{port}/?pacing=ack&maxFps={fps}"
         async with connect(address, max_size=MAX_FRAME * 2, proxy=None) as stream:
+            # The page may have moved while nobody watched.  The stream begins with
+            # what it last knew, so whatever it said before the question is old.
+            asked = time.time() * 1000
+            now = await asyncio.wait_for(run(self.name, "get", "url"), ASK_SECONDS)
+            self.url = str(now.get("url") or "")
+            await self.tell_page()
             self.stream = stream
             try:
                 while True:
@@ -467,6 +474,10 @@ class Watcher:
                         continue
                     message = json.loads(raw)
                     kind = message.get("type") if isinstance(message, dict) else None
+                    if kind in ("url", "tabs"):
+                        at = message.get("timestamp")
+                        if isinstance(at, int | float) and at < asked:
+                            continue
                     if kind == "frame":
                         await self.tell_page()  # never a picture under an old address
                         await self.frame(message)
