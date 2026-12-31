@@ -1698,6 +1698,7 @@ async def browser_view_socket(websocket: WebSocket) -> None:
     from pebble.core.auth import authenticate_websocket
     from pebble.core.browser import browser_url
     from pebble.core.browser_view import relay
+    from pebble.core.web_helpers import auth_user_id
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
@@ -1717,7 +1718,7 @@ async def browser_view_socket(websocket: WebSocket) -> None:
         await websocket.close(1008)
         return
     await websocket.accept()
-    await relay(websocket, base, ws_id)
+    await relay(websocket, base, ws_id, auth_user_id(websocket))  # type: ignore[arg-type]
 
 
 def _count_ws_states(wss: list[Workstream]) -> dict[str, int]:

@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import shutil
+import struct
 import subprocess
 import threading
 import time
@@ -30,7 +31,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 SHARED = Path(__file__).resolve().parent.parent / "pebble/shared_static"
-JPEG = b"\xff\xd8\xff\xe0picture"
+
+
+def jpeg(width: int, height: int) -> bytes:
+    size = struct.pack(">HH", height, width)
+    return (
+        b"\xff\xd8\xff\xe0\x00\x04hi\xff\xff\xc0\x00\x0b\x08" + size + b"\x01\x01\x11\x00\xff\xd9"
+    )
+
+
+JPEG = jpeg(1280, 633)
 SECRET = "test-secret-key-at-least-32-characters-long"
 
 
@@ -79,9 +89,11 @@ def box(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
                 json.dumps({"type": "frame", "seq": seq, "data": text, "metadata": meta})
             )
 
+        for message in seen.get("events", []):
+            await sock.send(json.dumps(message))
         await sock.send(json.dumps({"type": "command", "params": {"value": "hunter2"}}))
         await sock.send(json.dumps({"type": "console", "text": "hunter2"}))
-        await frame(1, b"<html>not a picture</html>")
+        await frame(1, seen.get("bad", b"<html>not a picture</html>"))
         await frame(2)
         try:
             async for raw in sock:
@@ -167,6 +179,100 @@ def test_another_chat_sees_nothing(box: Any) -> None:
     assert box.seen["connections"] == 0
 
 
+def _tabs(*urls: str) -> dict[str, Any]:
+    """The stream's tab list; the last one is in front."""
+    return {
+        "type": "tabs",
+        "tabs": [{"url": u, "active": u == urls[-1], "title": "x"} for u in urls],
+    }
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"type": "url", "url": "https://b.example/"},
+        _tabs("https://a.example/", "https://b.example/"),
+    ],
+)
+def test_a_picture_never_comes_under_an_old_address(box: Any, event: dict[str, Any]) -> None:
+    box.seen["events"] = [event]
+    _open(box.client)
+    with box.client.websocket_connect("/v1/one/watch") as sock:
+        assert sock.receive_json()["url"] == "https://a.example/"
+        # The old page's title does not stay beside the new address either.
+        assert sock.receive_json() == {"type": "page", "url": "https://b.example/", "title": ""}
+        assert sock.receive_json()["type"] == "size"
+        assert sock.receive_bytes() == JPEG
+
+
+def test_a_newer_look_wins_over_the_stream(box: Any) -> None:
+    box.seen["events"] = [{"type": "url", "url": "https://b.example/"}]
+    _open(box.client)
+    with box.client.websocket_connect("/v1/one/watch") as sock:
+        for _ in range(3):
+            sock.receive_json()
+        sock.receive_bytes()
+        box.fake.url = "https://c.example/"
+        assert box.client.post("/v1/one/look", json={}).status_code == 200
+        sock.send_text('{"type":"ack"}')
+        assert sock.receive_json() == {"type": "page", "url": "https://c.example/", "title": "A"}
+        assert sock.receive_bytes() == JPEG
+
+
+def test_what_the_stream_says_during_a_look_is_newer(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open(box.client)
+    watcher = SimpleNamespace(name="one", url="")
+    monkeypatch.setattr(server.Watcher, "all", {_Hashable(watcher)})
+    run = server.run
+
+    async def slow(session: str, *args: str) -> dict[str, Any]:
+        if args == ("get", "url"):
+            watcher.url = "https://b.example/"
+        return dict(await run(session, *args))
+
+    monkeypatch.setattr(server, "run", slow)
+    box.client.post("/v1/one/look", json={})
+    assert watcher.url == "https://b.example/"
+
+
+def test_a_new_page_has_no_title_until_it_is_known(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _open(box.client)
+    run, seen = server.run, []
+
+    async def note(session: str, *args: str) -> dict[str, Any]:
+        if args == ("get", "title"):
+            seen.append((server.sessions["one"].url, server.sessions["one"].title))
+        return dict(await run(session, *args))
+
+    monkeypatch.setattr(server, "run", note)
+    box.fake.url = "https://b.example/"
+    box.client.post("/v1/one/look", json={})
+    assert seen == [("https://b.example/", "")]
+
+
+class _Hashable:
+    """A stand-in that can be in a set and passes everything on."""
+
+    def __init__(self, inner: Any) -> None:
+        self.__dict__ = inner.__dict__
+
+
+def test_an_oversized_picture_stays_in_the_container(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "MAX_FRAME", 1000)
+    box.seen["bad"] = JPEG + b"x" * 1000
+    _open(box.client)
+    with box.client.websocket_connect("/v1/one/watch") as sock:
+        assert sock.receive_json()["type"] == "page"
+        assert sock.receive_json()["type"] == "size"
+        assert sock.receive_bytes() == JPEG  # the second one
+
+
 @pytest.mark.parametrize("name", ["a.b", "x" * 65, "%2e%2e"])
 def test_bad_names_are_refused(box: Any, name: str) -> None:
     with (
@@ -176,15 +282,30 @@ def test_bad_names_are_refused(box: Any, name: str) -> None:
         pass
 
 
-def test_the_number_of_viewers_is_limited(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def _refused(box: Any, name: str) -> bool:
+    try:
+        with box.client.websocket_connect(f"/v1/{name}/watch"):
+            return False
+    except WebSocketDisconnect:
+        return True
+
+
+def test_viewers_of_closed_browsers_block_nobody(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "MAX_WATCHERS", 1)
-    with box.client.websocket_connect("/v1/one/watch") as sock:
-        sock.receive_json()
-        with (
-            pytest.raises(WebSocketDisconnect),
-            box.client.websocket_connect("/v1/one/watch"),
-        ):
-            pass
+    watch = box.client.websocket_connect
+    with watch("/v1/idle1/watch"), watch("/v1/idle2/watch"):
+        _open(box.client)
+        with watch("/v1/one/watch") as sock:
+            sock.receive_json()
+            assert _refused(box, "one")  # the total
+
+
+def test_viewers_of_one_browser_are_limited(box: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "MAX_WATCHERS_PER_SESSION", 1)
+    with box.client.websocket_connect("/v1/one/watch"):
+        assert _refused(box, "one") and not _refused(box, "two")
+    # One person alone cannot fill a browser they share.
+    assert browser_view.MAX_PER_USER < 16
 
 
 # -- node ---------------------------------------------------------------------
@@ -195,6 +316,11 @@ def test_the_number_of_viewers_is_limited(box: Any, monkeypatch: pytest.MonkeyPa
     [
         (JPEG, JPEG),
         (b"<svg onload=x>", None),
+        (b"\xff\xd8\xff\xe0picture", None),
+        (jpeg(4096, 4096), jpeg(4096, 4096)),
+        (jpeg(4097, 10), None),
+        (jpeg(10, 65535), None),
+        (jpeg(0, 10), None),
         ("not json", None),
         ("[1]", None),
         ('{"type":"command","params":{"value":"hunter2"}}', None),
@@ -220,7 +346,8 @@ def container() -> Iterator[Any]:
         seen["path"] = sock.request.path
         seen["headers"] = sock.request.headers
         await sock.send('{"type":"command","params":{"value":"hunter2"}}')
-        await sock.send(JPEG)
+        for picture in seen.get("pictures", [JPEG]):
+            await sock.send(picture)
         async for data in sock:
             seen["got"].append(data)
             await sock.send('{"type":"closed"}')
@@ -279,6 +406,43 @@ def test_the_node_refuses(node: Any, container: Any, case: str) -> None:
     assert "path" not in container
 
 
+def test_a_dropped_picture_does_not_stop_the_next(node: Any, container: Any) -> None:
+    container["pictures"] = [jpeg(9999, 9999)]
+    with node.http.websocket_connect(PATH, headers=_auth()) as sock:
+        assert sock.receive_json() == {"type": "closed"}  # the container got an answer
+    assert container["got"] == ['{"type":"ack"}']
+
+
+def test_a_huge_message_ends_the_view(
+    node: Any, container: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert browser_view.MAX_FRAME_BYTES == 4 * 1024 * 1024
+    monkeypatch.setattr(browser_view, "MAX_FRAME_BYTES", 1000)
+    container["pictures"] = [JPEG + b"x" * 1000]
+    with (
+        node.http.websocket_connect(PATH, headers=_auth()) as sock,
+        pytest.raises(WebSocketDisconnect),
+    ):
+        sock.receive_bytes()
+
+
+def test_one_person_has_only_so_many_views(node: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(browser_view, "MAX_PER_USER", 1)
+    watch = node.http.websocket_connect
+    other = create_jwt("u2", frozenset({"read"}), "test", SECRET, audience=JWT_AUD_SERVER)
+    with watch(PATH, headers=_auth()) as sock:
+        assert sock.receive_bytes() == JPEG
+        with watch(PATH, headers=_auth()) as second:
+            assert second.receive_json() == {"type": "unavailable"}
+        with watch(PATH, headers={"Authorization": f"Bearer {other}"}) as theirs:
+            assert theirs.receive_bytes() == JPEG
+    for _ in range(100):
+        if not browser_view._watching:
+            break
+        time.sleep(0.02)
+    assert not browser_view._watching
+
+
 def test_a_view_ends_so_access_is_checked_again(node: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(browser_view, "WATCH_SECONDS", 0.2)
     with node.http.websocket_connect(PATH, headers=_auth()) as sock:
@@ -323,23 +487,193 @@ def test_marks_land_on_the_picture_or_nowhere(tmp_path: Path) -> None:
         shutil.copy(SHARED / f"{name}.js", tmp_path / f"{name}.js")
     (tmp_path / "package.json").write_text('{"type":"module"}')
     code = f"""
-import {{ markAt, hostOf }} from {json.dumps((tmp_path / "browser_view.js").as_uri())};
+import {{ markAt, addressOf }} from {json.dumps((tmp_path / "browser_view.js").as_uri())};
 const size = {{ width: 1280, height: 640 }};
 console.log(JSON.stringify([
   markAt({{ x: 640, y: 64 }}, size),
   markAt({{ x: 640, y: 900 }}, size),
   markAt({{ x: 1, y: 1 }}, null),
-  hostOf("https://user:pw@shop.example/cart"),
-  hostOf("nonsense"),
+  ...["https://user:pw@shop.example/cart", "http://shop.example:81/", "about:blank",
+    "data:text/html,https://bank.example", "nonsense", ""].map(addressOf),
 ]));"""
     out = subprocess.run(
         ["node", "--input-type=module", "-e", code],
         capture_output=True, text=True, timeout=30, check=True,
     ).stdout  # fmt: skip
-    assert json.loads(out) == [{"left": 50, "top": 10}, None, None, "shop.example", ""]
+    assert json.loads(out) == [
+        {"left": 50, "top": 10}, None, None, "shop.example", "http://shop.example:81",
+        "about:blank", "data:text/html,https://bank.example", "nonsense", "(no address)",
+    ]  # fmt: skip
 
 
 def test_both_pages_load_the_stylesheet() -> None:
     root = SHARED.parent
     for page in ("ui/static/index.html", "console/static/index.html"):
         assert "/shared/browser_view.css" in (root / page).read_text(encoding="utf-8")
+
+
+HARNESS = """
+import { installFakeDom, FakeElement } from "%(dom)s";
+const doc = installFakeDom();
+const onDoc = {};
+doc.addEventListener = (type, fn) => { onDoc[type] = fn; };
+globalThis.location = { href: "https://pebble.example/" };
+const sockets = [], observers = [], drawn = [];
+globalThis.WebSocket = class {
+  constructor(url) { this.url = String(url); this.readyState = 1; this.sent = []; sockets.push(this); }
+  send(m) { this.sent.push(m); }
+  close() { this.readyState = 3; }
+};
+globalThis.IntersectionObserver = class {
+  constructor(cb) { this.cb = cb; }
+  observe(el) { observers.push(this); }
+};
+let decode = async (id) => ({ id, width: 4, height: 2, closed: false, close() { this.closed = true; } });
+globalThis.Blob = class { constructor(parts) { this.id = parts[0].id; } };
+globalThis.createImageBitmap = (blob) => decode(blob.id);
+FakeElement.prototype.getContext = function () {
+  return { drawImage: (p) => { if (p.closed) throw new Error("drew a closed picture"); drawn.push(p.id); } };
+};
+FakeElement.prototype.showModal = function () {};
+const V = await import("%(view)s");
+const { RightPanel } = await import("%(frame)s");
+const see = (i, on = true) => observers[i].cb([{ isIntersecting: on }]);
+const get = (view, cls) => view.root.querySelector("." + cls);
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const page = (socket, url, title = "") => socket.onmessage({ data: JSON.stringify({ type: "page", url, title }) });
+const frame = (socket, id) => socket.onmessage({ data: { id } });
+const chat = (id) => ({ base: "", wsId: id });
+const ok = (c, m) => { if (!c) throw new Error(m); };
+const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ": " + JSON.stringify(a) + " != " + JSON.stringify(b));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0);
+let finish; decode = (id) => new Promise((r) => { finish = () => r(late); });
+const late = { id: "late", width: 4, height: 2, close() { this.closed = true; } };
+const first = frame(sockets[0], "x");
+see(0, false); see(0); // away and back: a new connection
+finish(); await first;
+ok(late.closed && !drawn.length, "a picture of the old connection was drawn");
+await sockets[0].onmessage({ data: JSON.stringify({ type: "page", url: "https://old.example/" }) });
+ok(!get(view, "browser-host").textContent.includes("old"), "the old connection still speaks");
+""",
+            id="a late frame is not drawn",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0);
+await frame(sockets[0], "A");
+eq([view.canvas.width, view.frameEl.hidden], [4, false], "drawn");
+view.show(chat("b"));
+eq([view.canvas.width, view.frameEl.hidden], [0, true], "the other chat's picture is gone");
+ok(sockets[0].readyState === 3 && sockets[1].url.includes("/b/browser"), "watches b only");
+""",
+            id="another chat starts without the old picture",
+        ),
+        pytest.param(
+            """
+const rp = new RightPanel(new FakeElement("div"), { viewport: () => 1600 });
+const panel = new V.BrowserPanel(rp, { isWide: () => true, nameOf: (id) => "Chat " + id });
+panel.follow(chat("a"));
+ok(!sockets.length && rp.tabs.size === 0, "nothing before the first use");
+panel.open(chat("a"), true); see(0);
+const shows = () => [rp.active, get(panel.view, "browser-chat").textContent, sockets.at(-1).url.split("/").at(-2)];
+eq(shows(), ["browser", "Chat a", "a"], "opened");
+panel.follow(chat("b"));
+eq(shows(), ["browser", "Chat b", "b"], "follows the focus");
+eq(sockets.map((s) => s.readyState), [3, 1], "one connection");
+panel.open(chat("a"), true);
+eq(shows(), ["browser", "Chat a", "a"], "an open panel shows who asks");
+rp.close();
+panel.open(chat("a"), true);
+ok(!rp.isOpen(), "a closed panel stays closed");
+panel.open(chat("a"), false);
+ok(rp.isOpen(), "until it is asked for");
+""",
+            id="the panel follows the focused chat",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("0")); see(0);
+await frame(sockets[0], "zero");
+see(0, false); // scrolled away, still in use
+const others = [];
+for (let i = 1; i < 9; i++) { const v = new V.BrowserView(); v.show(chat(String(i))); others.push(v); }
+drawn.length = 0; see(0);
+eq(drawn, ["zero"], "its last picture is still there");
+eq(sockets.length, 2, "same feed");
+const again = new V.BrowserView(); again.show(chat("0"));
+ok(again.feed === view.feed, "one feed per chat");
+// Nobody uses it any more: it may go, and is not drawn closed.
+const old = view.feed; view.release(); again.release();
+others.forEach((v, i) => v.show(chat("x" + i)));
+ok(old.picture === null, "forgotten");
+""",
+            id="many chats keep their pictures",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0);
+const host = get(view, "browser-host"), title = get(view, "browser-title");
+page(sockets[0], "", "https://bank.example");
+eq([host.hidden, host.textContent], [false, "(no address)"], "a title never stands alone");
+page(sockets[0], "https://shop.example/?api_key=sk-proj-abcdefghijklmnopqrstuvwxyz123456", "Shop");
+eq([host.textContent, title.textContent], ["shop.example", "Shop"], "host");
+ok(!host.title.includes("abcdefghij"), "no key in the hint");
+host.click();
+ok(host.textContent.startsWith("https://shop.example/?"), "a tap shows it in full");
+ok(!host.textContent.includes("abcdefghij"), "without the key");
+host.click();
+eq(host.textContent, "shop.example", "and back");
+const card = V.buildBrowserCard(chat("a"), () => {});
+ok(card.querySelector(".browser-host").tagName === "SPAN", "no button in a button");
+""",
+            id="the address is always there",
+        ),
+        pytest.param(
+            """
+const view = new V.BrowserView(); view.show(chat("a")); see(0);
+eq(sockets[0].readyState, 1, "connected");
+doc.hidden = true; onDoc.visibilitychange();
+eq(sockets[0].readyState, 3, "a hidden window does not watch");
+doc.hidden = false; onDoc.visibilitychange();
+eq(sockets.length, 2, "and does again");
+""",
+            id="a hidden window does not watch",
+        ),
+    ],
+)
+def test_the_view(tmp_path: Path, code: str) -> None:
+    script = tmp_path / "view.mjs"
+    paths = {
+        "dom": (Path(__file__).parent / "_fake_dom.mjs").as_uri(),
+        "view": (SHARED / "browser_view.js").as_uri(),
+        "frame": (SHARED / "frame.js").as_uri(),
+    }
+    script.write_text(HARNESS % paths + code + "\nprocess.exit(0);\n", encoding="utf-8")
+    done = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+def test_the_shell_and_chat_drive_the_panel() -> None:
+    chat = (SHARED / "interactive.js").read_text(encoding="utf-8")
+    # On every focus, and with the approval card rather than after the answer.
+    connect = chat[chat.index("    connect() {\n      active = true;") :][:300]
+    assert "TS_SHELL.followBrowser({ base: base, wsId: wsId })" in connect
+    assert "\n    this._browserStarted(items);\n    if (!autoApproved) {" in chat
+    assert "pane._browserCard.release()" in chat[chat.index("    destroy() {") :]
+    shell = (SHARED / "shell.js").read_text(encoding="utf-8")
+    assert "followBrowser: (ctx) => browserPanel.follow(ctx)" in shell
+
+
+def test_the_side_panel_has_a_width_on_phones() -> None:
+    css = (SHARED / "frame.css").read_text(encoding="utf-8")
+    rule = css[css.index("grid-column: 1 / -1") - 400 : css.index("grid-column: 1 / -1")]
+    assert "fullscreen" in rule and ".pb-rightbar" in rule

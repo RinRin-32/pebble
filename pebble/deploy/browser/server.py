@@ -40,7 +40,8 @@ IDLE_SECONDS = float(os.environ.get("BROWSER_IDLE_SECONDS", "600"))
 YIELD_SECONDS = float(os.environ.get("BROWSER_YIELD_SECONDS", "120"))
 COMMAND_TIMEOUT = 45.0
 MAX_CHARS = 60_000
-MAX_WATCHERS = 8
+MAX_WATCHERS = 64
+MAX_WATCHERS_PER_SESSION = 16  # more than the node allows one user
 MAX_FPS = 5
 MAX_FRAME = 4 * 1024 * 1024
 
@@ -155,7 +156,13 @@ async def look(s: Session) -> dict[str, Any]:
         k: {"role": str(v.get("role", "")), "name": str(v.get("name", ""))[:200]}
         for k, v in refs.items()
     }
-    s.url = str((await run(s.name, "get", "url")).get("url", ""))
+    told = {w: w.url for w in Watcher.all if w.name == s.name}
+    url = str((await run(s.name, "get", "url")).get("url", ""))
+    if url != s.url:
+        s.url, s.title = url, ""  # the old title is not this page's
+    for w, before in told.items():
+        if w.url == before:  # else the stream just said something newer
+            w.url = ""
     s.title = str((await run(s.name, "get", "title")).get("title", ""))
     text = ""
     with contextlib.suppress(BrowserError):  # an image or an empty document
@@ -286,7 +293,7 @@ class Watcher:
         self.drawn = asyncio.Event()
         self.pointed = asyncio.Event()
         self.spot = (0.0, 0.0)
-        self.url = ""  # where the page went since the last look
+        self.url = ""  # from the stream, if that is newer than the last look
         self.sent: dict[str, Any] = {}
 
     async def tell(self, kind: str, **fields: Any) -> None:
@@ -350,10 +357,16 @@ class Watcher:
                 message = json.loads(raw)
                 kind = message.get("type") if isinstance(message, dict) else None
                 if kind == "frame":
+                    await self.tell_page()  # never a picture under an old address
                     await self.frame(message)
                     await stream.send(json.dumps({"type": "ack", "seq": message.get("seq")}))
                 elif kind == "url":
                     self.url = str(message.get("url") or "")
+                    await self.tell_page()
+                elif kind == "tabs":  # all there is when a click opens a new tab
+                    for tab in message.get("tabs") or []:
+                        if tab.get("active") is True:
+                            self.url = str(tab.get("url") or "")
                     await self.tell_page()
 
     async def frame(self, message: dict[str, Any]) -> None:
@@ -398,10 +411,14 @@ def stream_port(s: Session) -> int:
 
 async def watch(ws: WebSocket) -> None:
     """WS /v1/{session}/watch.  Watching does not keep a browser open."""
-    if not _SESSION.fullmatch(ws.path_params["session"]) or len(Watcher.all) >= MAX_WATCHERS:
+    name = ws.path_params["session"]
+    # Who waits at a closed browser takes nobody else's place.
+    busy = sum(w.name in sessions for w in Watcher.all)
+    same = sum(w.name == name for w in Watcher.all)
+    if not _SESSION.fullmatch(name) or busy >= MAX_WATCHERS or same >= MAX_WATCHERS_PER_SESSION:
         await ws.close(1008)
         return
-    watcher = Watcher(ws, ws.path_params["session"])
+    watcher = Watcher(ws, name)
     Watcher.all.add(watcher)
     tasks: list[asyncio.Task[None]] = []
     try:

@@ -36,7 +36,7 @@ import { createInteractivePane, getVoiceRoles } from "./interactive.js";
 import { mountHistory } from "./history.js";
 import { openVoiceMode } from "./voice.js";
 import { createPreviewPane } from "./preview.js";
-import { BrowserView, openBrowserDialog } from "./browser_view.js";
+import { BrowserPanel } from "./browser_view.js";
 import { FULLSCREEN_BELOW, RightPanel, attachRailResize } from "./frame.js";
 
 function make(tag, className, text) {
@@ -1198,30 +1198,11 @@ async function mountShell() {
     }
   };
 
-  // The live view of a chat's browser, as a tab of the side panel that exists
-  // from the first use on.  `auto` (the agent just used it) opens it once per
-  // chat and never covers the chat; after that the card in the chat reopens it.
-  let browserView = null;
-  const browserShown = new Set();
-  const openBrowser = (ctx, auto) => {
-    const key = (ctx.base || "") + "/" + ctx.wsId;
-    const wide = window.innerWidth >= FULLSCREEN_BELOW;
-    if (auto) {
-      const showing = rightPanel.isOpen() && rightPanel.active === "browser";
-      if (!wide || !rightPanel.hasRoom()) return;
-      if (browserShown.has(key) && !showing) return;
-    } else if (!rightPanel.hasRoom()) {
-      openBrowserDialog(ctx);
-      return;
-    }
-    browserShown.add(key);
-    if (!browserView) {
-      browserView = new BrowserView();
-      rightPanel.addTab("browser", "Browser").append(browserView.root);
-    }
-    browserView.show(ctx);
-    rightPanel.show("browser");
-  };
+  // The live view of a chat's browser, as a tab of the side panel.
+  const browserPanel = new BrowserPanel(rightPanel, {
+    isWide: () => window.innerWidth >= FULLSCREEN_BELOW,
+    nameOf: wsTitle,
+  });
 
   // Tier-1 lifecycle → pane signal.  The console's ws_closed handler calls
   // this so an open pane on a CLOSED session closes outright — tab gone, a
@@ -1267,7 +1248,8 @@ async function mountShell() {
     setRowBadge,
     inEditable,
     openPreview,
-    openBrowser,
+    openBrowser: (ctx, auto) => browserPanel.open(ctx, auto),
+    followBrowser: (ctx) => browserPanel.follow(ctx),
   };
 
   // Login fan-out: app.js owns the single window.onLoginSuccess (the Tier-1
