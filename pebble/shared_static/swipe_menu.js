@@ -150,6 +150,7 @@ export function attachSwipe({ app, rail, phone, isOpen, setOpen }) {
   function end(e) {
     if (!swipe) return;
     if (!swipe.moving) return letGo();
+    if (!phone()) return stop(); // turned meanwhile, now it is a wide screen
     finish(settles(swipe.shown, swipe.width, speedOf(swipe.past, e.timeStamp)));
   }
 
