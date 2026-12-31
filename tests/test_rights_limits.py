@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 _ADMIN = _VALID_PERMISSIONS - {"model.skills.write"}  # as the built-in role
 _USERS = "/admin/users/{user_id}"
 _ROLES = "/admin/roles/{role_id}"
+_PLAN = "/admin/schedules/{task_id}"
 
 
 class _AsUser(BaseHTTPMiddleware):
@@ -53,6 +54,9 @@ class _Site:
                 Route(_USERS + "/extra", server.admin_set_user_capabilities, methods=["PUT"]),
                 Route(_USERS + "/roles", server.admin_assign_role, methods=["POST"]),
                 Route(_USERS + "/roles/{role_id}", server.admin_unassign_role, methods=["DELETE"]),
+                Route("/admin/schedules", server.admin_create_schedule, methods=["POST"]),
+                Route(_PLAN, server.admin_update_schedule, methods=["PUT"]),
+                Route(_PLAN, server.admin_delete_schedule, methods=["DELETE"]),
                 Route("/admin/roles", server.admin_create_role, methods=["POST"]),
                 Route(_ROLES, server.admin_update_role, methods=["PUT"]),
                 Route(_ROLES, server.admin_delete_role, methods=["DELETE"]),
@@ -118,15 +122,16 @@ def test_tokens_and_chat_accounts_within_ones_rights(site: _Site, target: str) -
 def test_ones_own_token_also_after_ones_rights_grew(site: _Site) -> None:
     """The rights of a session may be older than the stored ones."""
     site.db.assign_role("people", "roles")
-    site.client.app.state.auth_storage = _Older(site.db)
+    site.client.app.state.auth_storage = _Older(site.db, {"read", "admin.users"})
     assert site.do("people", "POST", "users/people/tokens", {}) == 200
 
 
 class _Older:
     """Storage whose first answer about rights, for the session, is an old one."""
 
-    def __init__(self, db: Any) -> None:
+    def __init__(self, db: Any, first: set[str]) -> None:
         self._db = db
+        self._first = first
         self._asked = False
 
     def __getattr__(self, name: str) -> Any:
@@ -136,7 +141,7 @@ class _Older:
         if self._asked:
             return self._db.get_user_permissions(user_id)  # type: ignore[no-any-return]
         self._asked = True
-        return {"read", "admin.users"}
+        return self._first
 
 
 # ----- giving and taking rights -----
@@ -220,6 +225,91 @@ def test_who_has_an_extra_right_is_not_acted_for(
     assert site.do("people", method, "users/vic" + path, body) == 403
     site.db.set_user_capabilities("people", ["full_access"])
     assert site.do("people", method, "users/vic" + path, body) == 200
+
+
+# ----- schedules, which run as their maker -----
+_CHANGES: list[dict[str, Any]] = [
+    {"initial_message": "else"},
+    {"auto_approve": True},
+    {"auto_approve_tools": ["bash"]},
+    {"cron_expr": "* * * * *"},
+    {"enabled": True},
+    {"enabled": False, "initial_message": "else"},
+    {"name": "else"},
+]
+
+
+def _plan(site: _Site, maker: str) -> dict[str, Any]:
+    site.db.create_scheduled_task(
+        task_id="plan",
+        name="Plan",
+        description="",
+        schedule_type="cron",
+        cron_expr="0 9 * * *",
+        at_time="",
+        target_mode="auto",
+        model="",
+        initial_message="say hi",
+        auto_approve=False,
+        auto_approve_tools=[],
+        created_by=maker,
+        next_run="2099-01-01T09:00:00",
+    )
+    return site.db.get_scheduled_task("plan")  # type: ignore[no-any-return]
+
+
+@pytest.fixture
+def planner(site: _Site) -> _Site:
+    site.role("plans", {"read", "admin.schedules"})
+    site.person("plans", "plans")
+    return site
+
+
+@pytest.mark.parametrize("change", _CHANGES, ids=str)
+def test_the_schedule_of_somebody_with_more_rights_stays(
+    planner: _Site, change: dict[str, Any]
+) -> None:
+    before = _plan(planner, "ann")
+    assert planner.do("plans", "PUT", "schedules/plan", change) == 403
+    assert planner.db.get_scheduled_task("plan") == before
+    assert planner.do("service", "PUT", "schedules/plan", change) == 200
+
+
+def test_the_schedule_of_somebody_with_an_extra_right_stays(planner: _Site) -> None:
+    before = _plan(planner, "vic")
+    planner.db.set_user_capabilities("vic", ["code_push"])
+    assert planner.do("plans", "PUT", "schedules/plan", {"name": "else"}) == 403
+    assert planner.db.get_scheduled_task("plan") == before
+
+
+def test_anybody_with_the_right_for_schedules_stops_one(planner: _Site) -> None:
+    _plan(planner, "ann")
+    assert planner.do("plans", "PUT", "schedules/plan", {"enabled": False}) == 200
+    after = planner.db.get_scheduled_task("plan")
+    assert not after["enabled"] and after["created_by"] == "ann"
+    assert planner.do("plans", "DELETE", "schedules/plan") == 200
+
+
+@pytest.mark.parametrize("maker", ["plans", "vic"])
+def test_a_schedule_within_ones_rights_changes_and_keeps_its_maker(
+    planner: _Site, maker: str
+) -> None:
+    _plan(planner, maker)
+    if maker == "plans":  # one's own, also with rights the session does not know yet
+        planner.db.assign_role("plans", "people")
+        planner.client.app.state.auth_storage = _Older(planner.db, {"read", "admin.schedules"})
+    assert planner.do("plans", "PUT", "schedules/plan", {"name": "else"}) == 200
+    after = planner.db.get_scheduled_task("plan")
+    assert after["name"] == "else" and after["created_by"] == maker
+
+
+@pytest.mark.parametrize("maker", ["", "gone"])
+def test_who_changes_a_schedule_without_a_maker_becomes_it(planner: _Site, maker: str) -> None:
+    _plan(planner, maker)
+    assert planner.do("plans", "PUT", "schedules/plan", {"enabled": False}) == 200
+    assert planner.db.get_scheduled_task("plan")["created_by"] == maker
+    assert planner.do("plans", "PUT", "schedules/plan", {"enabled": True}) == 200
+    assert planner.db.get_scheduled_task("plan")["created_by"] == "plans"
 
 
 # ----- the last one -----
