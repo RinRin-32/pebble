@@ -454,7 +454,8 @@ export class BrowserView {
           ? "Taking over is not set up: PEBBLE_BROWSER_TOKEN is missing."
           : ""
         : ready
-          ? "You are using the browser. The agent waits."
+          ? "You are using the browser. The agent waits." +
+            (feed.held.private ? "" : " Logins are not kept in this browser.")
           : "Waiting for the agent to finish its step…";
     this.noteEl.hidden = !on && !blank && !feed.refused;
     this.root.dataset.blank = String(blank);

@@ -1276,6 +1276,9 @@ eq(sent(1).map((m) => m.text || m.type), ["a", "b", "release"], "then all, in or
             """
 const { view, say, sent } = await using();
 eq(view.windowBtn.hidden, true, "one window");
+const kept = () => !view.noteEl.textContent.includes("Logins are not kept in this browser.");
+eq(kept(), false, "says that a login would be lost"); say({ type: "held", on: true, ready: true, private: true });
+eq([kept(), view.noteEl.textContent.length > 0], [true, true], "and not where it is saved");
 say({ type: "windows", count: 2 }); eq(view.windowBtn.hidden, false, "two");
 view.windowBtn.click(); eq(sent(), [{ type: "window" }], "asks for the other");
 say({ type: "renew" }); say({ type: "held", on: true, ready: true });

@@ -378,9 +378,15 @@ def test_one_browser_that_cannot_be_closed_does_not_keep_the_others(
         seen.append(s)
         raise RuntimeError
 
+    async def end_strays() -> None:
+        cleaned.append("strays")
+
+    cleaned: list[str] = []
     real = asyncio.sleep
     monkeypatch.setattr(server, "reap_one", reap_one)
     monkeypatch.setattr(server, "all_sessions", lambda: [SimpleNamespace(logins=None)] * 2)
+    monkeypatch.setattr(server, "forget_unused", lambda in_use: cleaned.append("files"))
+    monkeypatch.setattr(server, "end_strays", end_strays)
 
     async def rounds() -> None:
         monkeypatch.setattr(server.asyncio, "sleep", lambda _s: real(0))
@@ -391,6 +397,195 @@ def test_one_browser_that_cannot_be_closed_does_not_keep_the_others(
 
     with _within(10):
         box.client.portal.call(rounds)
+    assert cleaned[:2] == ["strays", "files"]
+
+
+def save_first(box: Any) -> None:
+    logins = box.files.Logins(**ALICE)
+    logins.save()
+    logins.update([cookie(".a.example")], {"a.example"})
+
+
+def test_a_browser_without_the_saved_logins_does_not_lose_them(box: Any) -> None:
+    open_page(box, None)  # a watch
+    save_first(box)
+    for _ in range(2):  # from the second call on it is known whose logins they are
+        assert call(box, "read").status_code == 200
+    assert server.sessions["one"].logins is None
+    call(box, "close")
+    assert saved(box) == ["a.example"]
+
+
+@pytest.mark.parametrize("turn", [0, 1])
+def test_a_browser_the_person_used_is_not_closed_for_the_logins(box: Any, turn: int) -> None:
+    open_page(box, None)
+    save_first(box)
+    before = server.sessions["one"]
+    before.turn = turn
+    assert open_page(box).status_code == 200
+    assert (server.sessions["one"] is before) is (turn == 1)
+    assert bool(box.jar) is (turn == 0)
+
+
+def test_nothing_opens_when_no_cookie_is_taken(box: Any) -> None:
+    logins = box.files.Logins(**ALICE)
+    logins.save()
+    logins.update([cookie(".a.example", "bad")], {"a.example"})
+    assert open_page(box).status_code == 500
+    assert not server.sessions and saved(box) == ["a.example"]
+
+
+def test_logins_are_read_again_right_before_the_browser_gets_them(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    save_first(box)
+    acquire = server.acquire
+
+    async def late(name: str, given: Any) -> Any:
+        session = await acquire(name, given)
+        box.files.Logins(**ALICE).delete()
+        return session
+
+    monkeypatch.setattr(server, "acquire", late)
+    assert open_page(box).status_code == 200
+    assert box.jar == [] and server.sessions["one"].logins is None
+
+
+def test_off_and_on_again_while_saving_starts_empty(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api(box, "on")
+    open_page(box)
+    session = server.sessions["one"]
+
+    async def chromium(*_a: Any, **_k: Any) -> dict[str, Any]:
+        session.logins = None
+        box.files.Logins(**ALICE).delete()
+        box.files.Logins(**ALICE).save()
+        return {"cookies": [cookie(".a.example")]}
+
+    monkeypatch.setattr(server, "chromium", chromium)
+    box.client.portal.call(server.keep_logins, session, {"a.example"})
+    assert api(box, "status") == {"on": True, "sites": []}
+
+
+@pytest.mark.parametrize("when", ["loading", "opening"])
+def test_a_browser_closed_while_it_opens_leaves_nothing(
+    box: Any, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    api(box, "on")
+    ended: list[str] = []
+    real_load, real_run = server.load_logins, box.fake.run
+
+    async def end(name: str) -> None:
+        ended.append(name)
+
+    async def load(session: Any) -> None:
+        await real_load(session)
+        if when == "loading":
+            await server.close(session)
+
+    async def run(name: str, *args: str) -> Any:
+        if when == "opening" and args == ("open", "https://a.example/"):
+            await server.close(server.sessions[name])
+        return await real_run(name, *args)
+
+    monkeypatch.setattr(server, "end_browser", end)
+    monkeypatch.setattr(server, "load_logins", load)
+    monkeypatch.setattr(server, "run", run)
+    assert open_page(box).status_code == 409
+    assert ended == ["one", "one"]  # again, for what the command started since
+    opened = ("one", "open", "https://a.example/") in box.fake.log
+    assert opened is (when == "opening")
+
+
+def test_a_new_browser_waits_until_the_old_one_is_gone(
+    box: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    open_page(box)
+    old = server.sessions["one"]
+
+    async def both() -> Any:
+        go = asyncio.Event()
+
+        async def end(_name: str) -> None:
+            await go.wait()
+
+        monkeypatch.setattr(server, "end_browser", end)
+        closing = asyncio.create_task(server.close(old))
+        await asyncio.sleep(0)
+        waiting = asyncio.create_task(server.acquire("one"))
+        await asyncio.sleep(0.05)
+        early = waiting.done()
+        go.set()
+        await closing
+        return early, await waiting
+
+    with _within(10):
+        early, new = box.client.portal.call(both)
+    assert not early and new is not old and server.sessions["one"] is new
+
+
+CHROMIUM = "/usr/lib/chromium/chromium"
+
+
+def test_which_browsers_are_strays(tmp_path: Path) -> None:
+    import browser_logins as files  # type: ignore[import-not-found]
+
+    def process(pid: int, parent: int, session: str, *argv: str) -> None:
+        (tmp_path / str(pid)).mkdir()
+        env = f"AGENT_BROWSER_DAEMON=1\0AGENT_BROWSER_SESSION={session}\0" if session else "A=b\0"
+        (tmp_path / str(pid) / "environ").write_text(env)
+        (tmp_path / str(pid) / "cmdline").write_text("\0".join(argv) + "\0")
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} (a) b) S {parent} 1 1")
+
+    process(1, 0, "", "python")
+    process(10, 1, "open", "agent-browser")
+    process(11, 10, "open", CHROMIUM, "--user-data-dir=/tmp/agent-browser-a")
+    process(12, 1, "open", "/usr/lib/chromium/chrome_crashpad_handler", "--user-data-dir=x")
+    process(20, 1, "open", CHROMIUM, "--user-data-dir=/tmp/agent-browser-b")
+    process(30, 1, "gone", "agent-browser")
+    process(31, 30, "gone", CHROMIUM, "--user-data-dir=/tmp/agent-browser-c")
+    process(32, 31, "gone", CHROMIUM, "--type=gpu", "--user-data-dir=/tmp/agent-browser-c")
+    (tmp_path / "40").mkdir()  # ended meanwhile
+    folder = files.Path("/tmp")
+    assert files.strays({"open"}, tmp_path) == {
+        20: folder / "agent-browser-b",
+        30: None,
+        31: folder / "agent-browser-c",
+        32: None,
+    }
+
+
+def test_strays_are_ended_with_their_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    profile = tmp_path / "agent-browser-x"
+    profile.mkdir()
+    ended: list[int] = []
+    monkeypatch.setattr(server, "strays", lambda open_now: {7: profile, 8: None})
+    monkeypatch.setattr(server.os, "kill", lambda pid, _signal: ended.append(pid))
+    asyncio.run(server.end_strays())
+    assert ended == [7, 8] and not profile.exists()
+
+
+def test_chromiums_home_is_the_folder_that_is_deleted() -> None:
+    import subprocess
+
+    script = (ROOT / "pebble/deploy/browser/chromium-sandboxed").read_text()
+    assert script.count("exec /usr/bin/chromium") == 1
+    script = script.replace("exec /usr/bin/chromium", 'echo "$HOME"; exit; :')
+    done = subprocess.run(
+        ["bash", "-c", script, "chromium", "--user-data-dir=/tmp/profile x"],
+        env={"HOME": "/home/browser", "BROWSER_PROXY": "p", "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert done.stdout.strip() == "/tmp/profile x", done.stderr
 
 
 def test_forgetting_on_an_old_page_does_not_switch_it_on(box: Any) -> None:
@@ -806,3 +1001,28 @@ def test_a_deleted_users_logins_are_deleted(secret: None, monkeypatch: pytest.Mo
     request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     asyncio.run(tab.forget_user(request, "bob"))
     assert asked == [(browser.logins_of("bob"), "off")]
+
+
+def test_deleting_a_user_deletes_their_logins(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from pebble.console import server as console
+    from pebble.core import audit, auth, web_helpers
+
+    there = True
+    storage = SimpleNamespace(get_user=lambda _id: {}, delete_user=lambda _id: there)
+    asked: list[str] = []
+
+    async def forget_user(_request: Any, user_id: str) -> None:
+        asked.append(user_id)
+
+    monkeypatch.setattr(web_helpers, "require_storage_or_503", lambda _r: (storage, None))
+    monkeypatch.setattr(auth, "require_permission", lambda *_a: None)
+    monkeypatch.setattr(audit, "record_audit", lambda *_a: None)
+    monkeypatch.setattr(console, "_audit_context", lambda _r: ("admin", ""))
+    monkeypatch.setattr(tab, "forget_user", forget_user)
+    request: Any = SimpleNamespace(state=SimpleNamespace(), path_params={"user_id": "bob"})
+    assert asyncio.run(console.admin_delete_user(request)).status_code == 200
+    there = False
+    assert asyncio.run(console.admin_delete_user(request)).status_code == 404
+    assert asked == ["bob"]

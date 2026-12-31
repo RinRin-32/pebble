@@ -36,6 +36,7 @@ from browser_logins import (  # type: ignore[import-not-found]
     folder,
     forget_unused,
     host_of,
+    strays,
 )
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -282,8 +283,27 @@ async def end_browser(name: str) -> None:
         os.kill(pid, signal.SIGKILL)
     except (OSError, ValueError):
         pass  # gone
-    if profile is not None and profile.name.startswith("agent-browser-"):
-        await asyncio.to_thread(shutil.rmtree, profile, ignore_errors=True)
+    if profile is not None:
+        await delete_profile(profile)
+
+
+async def delete_profile(folder: Path) -> None:
+    if folder.name.startswith("agent-browser-"):
+        await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
+
+
+async def end_strays() -> None:
+    """End browsers that belong to no open session."""
+    # No waiting between looking and ending: a new session could take the name.
+    left = strays(set(sessions))
+    for pid in left:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+    if left:
+        await asyncio.sleep(0.5)
+    for profile in left.values():
+        if profile is not None:
+            await delete_profile(profile)
 
 
 def browser_pid(name: str) -> int:
@@ -544,7 +564,10 @@ async def handle(request: Request) -> JSONResponse:
             s.sent = given
             s.used = time.monotonic()
             try:
-                return JSONResponse(await dispatch(s, action, body))
+                answer = await dispatch(s, action, body)
+                if s.closing and action != "close":  # switched off meanwhile
+                    raise no_page()
+                return JSONResponse(answer)
             finally:
                 s.used = time.monotonic()
                 await no_leftover(s)
@@ -1104,6 +1127,8 @@ async def reap() -> None:
                 await reap_one(s)
             except Exception as e:
                 print(f"could not close a browser: {type(e).__name__}", flush=True)
+        with contextlib.suppress(OSError):
+            await end_strays()
         forget_unused({s.logins.profile for s in all_sessions() if s.logins})
 
 
