@@ -30,6 +30,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **The last person with the full administration cannot be removed**, also not by changing
   or deleting a role. Taking an `admin.*` right out of the only Admin role is refused too.
   If one was taken out earlier, `pebble-admin create-admin` on the server gives it back.
+- **An admin's rule that forbids `web_fetch` or `web_search` holds for sub-agents too.**
+  Before, only the chat itself was refused.
 - **A sub-agent asks before it opens an address or searches for something with data in
   it**, such as a key or a mail address, and before it opens more than 10 pages of one site
   in a turn. Before, `web_fetch` and web searches of sub-agents never asked. If nobody is
