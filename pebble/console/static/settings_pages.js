@@ -128,6 +128,63 @@
     return el("p", "set-note", text);
   }
 
+  /** What is stored but not offered stays visible, so a save keeps it. */
+  function select(label, choices, chosen, onChange = () => {}) {
+    const s = el("select");
+    s.setAttribute("aria-label", label);
+    const all = choices.some(([v]) => v === chosen)
+      ? choices
+      : [...choices, [chosen, chosen + " (not available now)"]];
+    for (const [value, text] of all) {
+      const option = el("option", "", text);
+      option.value = value;
+      s.append(option);
+    }
+    s.value = chosen;
+    s.addEventListener("change", () => onChange(s.value, s));
+    return s;
+  }
+
+  function input(type, value, attributes = {}) {
+    const i = el(type === "area" ? "textarea" : "input", "set-input");
+    if (type !== "area") i.type = type;
+    for (const [name, v] of Object.entries(attributes)) i.setAttribute(name, v);
+    i.value = value;
+    return i;
+  }
+
+  function line(label, about, control) {
+    control.setAttribute("aria-label", label);
+    const r = row(label, about, [control], true);
+    r.className += control.tagName === "TEXTAREA" ? " set-row--area" : " set-row--wide";
+    return r;
+  }
+
+  /** Rows that open below their heading; `say` changes the words in it. */
+  function fold(label, text, ...rows) {
+    const box = el("details", "set-card set-fold");
+    const head = el("summary", "set-row");
+    const body = el("span", "set-text");
+    const small = el("small", "", text);
+    body.append(el("b", "", label), small);
+    head.append(body);
+    box.append(head, ...rows);
+    return { box, say: (t) => (small.textContent = t) };
+  }
+
+  /** An error that belongs to an input. */
+  const wrong = (i, text) => Object.assign(new Error(text), { input: i });
+
+  /** `problem` belongs to one of `inputs`: mark it, open its part, go there. */
+  function pointOut(problem, inputs) {
+    for (const i of inputs) i.removeAttribute("aria-invalid");
+    if (!problem || !problem.input) return;
+    problem.input.setAttribute("aria-invalid", "true");
+    const closed = problem.input.closest("details");
+    if (closed) closed.open = true;
+    problem.input.focus();
+  }
+
   /** JSON from the server; an error carries the answer as `data`. */
   async function ask(url, method = "GET", body = null) {
     const options = { method };
@@ -154,6 +211,12 @@
     saving,
     radios,
     note,
+    select,
+    input,
+    line,
+    fold,
+    wrong,
+    pointOut,
     ask,
     holds,
     githubForm,
@@ -403,6 +466,7 @@
       lead: "What agents can do.",
       icon: "M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3",
       tabs: { skills: "Skills", "skills-graph": "Map of skills", mcp: "MCP servers" },
+      loads: { mcp: "loadMcpServers" },
     },
     {
       id: "automation",
@@ -472,6 +536,34 @@
     return Object.entries(entry.tabs).filter(([tab]) => mayOpen(tab));
   }
 
+  /** One tab of an entry that has several; each has its own address. */
+  function tabPage(entry, tab, id = tab) {
+    return {
+      ...entry,
+      id,
+      menu: entry.id,
+      name: entry.tabs[tab],
+      render: (root) => {
+        const nav = el("nav", "set-seg set-tabs");
+        nav.setAttribute("aria-label", entry.label);
+        for (const [other, label] of openTabs(entry)) {
+          const b = el("button", "", label);
+          b.type = "button";
+          if (other === tab) b.setAttribute("aria-current", "page");
+          b.addEventListener("click", () => {
+            window.TS_SHELL.settings.open(other);
+            document.querySelector(".set-tabs [aria-current]")?.focus();
+          });
+          nav.append(b);
+        }
+        const box = el("div");
+        root.append(...(openTabs(entry).length > 1 ? [nav] : []), box);
+        if (entry.loads[tab]) window[entry.loads[tab]](box);
+        else renderEntry({ ...entry, tabs: { [tab]: entry.tabs[tab] } }, box);
+      },
+    };
+  }
+
   // The admin pages themselves move in here next; until then each row opens
   // the one there is.
   function renderEntry(entry, root) {
@@ -495,7 +587,11 @@
   function administration() {
     return ADMIN.filter(
       (e) => openTabs(e).length || (e.voices && holds("admin.models")),
-    ).map((e) => ({ ...e, render: (root) => renderEntry(e, root) }));
+    ).map((e) =>
+      e.loads
+        ? tabPage(e, openTabs(e)[0][0], e.id)
+        : { ...e, render: (root) => renderEntry(e, root) },
+    );
   }
 
   // ----- Everybody's pages -----
@@ -574,7 +670,9 @@
     /** Tabs of the old admin area that are pages here now. */
     has: (tab) =>
       PERSONAL.some((p) => p.id === tab) ||
-      ADMIN.some((p) => p.load && tab in p.tabs && mayOpen(tab)),
+      ADMIN.some(
+        (p) => (p.load || p.loads?.[tab]) && tab in p.tabs && mayOpen(tab),
+      ),
 
     groups() {
       const groups = [{ title: "", pages: PERSONAL }];
@@ -590,23 +688,24 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model)-([\w-]+)$/.exec(id);
+      const one = /^(user|role|model|mcp)-([\w-]+)$/.exec(id);
       if (one) {
-        const page = {
-          user: window.personPage,
-          role: window.rolePage,
-          model: window.modelPage,
+        const [tab, page] = {
+          user: ["users", window.personPage],
+          role: ["roles", window.rolePage],
+          model: ["models", window.modelPage],
+          mcp: ["mcp", window.mcpPage],
         }[one[1]];
-        return mayOpen(one[1] + "s") ? page(id, one[2]) : null;
+        return mayOpen(tab) ? page(id, one[2]) : null;
       }
       if (id === EVERYONES_VOICES.id)
         return holds("admin.models") ? EVERYONES_VOICES : null;
       const pages = this.groups().flatMap((g) => g.pages);
-      return (
+      const page =
         pages.find((p) => p.id === id) ||
-        pages.find((p) => p.tabs && id in p.tabs && mayOpen(id)) ||
-        null
-      );
+        pages.find((p) => p.tabs && id in p.tabs && mayOpen(id));
+      if (!page) return null;
+      return page.loads && id !== page.id ? tabPage(page, id) : page;
     },
   };
 })();

@@ -1172,17 +1172,20 @@ class AsyncTurnstoneConsole(_BaseClient):
         source: str,
         *,
         index: int = 0,
+        version: str = "",
         name: str = "",
         variables: dict[str, str] | None = None,
         env: dict[str, str] | None = None,
         headers: dict[str, str] | None = None,
     ) -> McpServerDetail:
-        """Install an MCP server from the registry."""
+        """Install an MCP server from the registry: exactly *version*, or the latest."""
         body: dict[str, Any] = {
             "registry_name": registry_name,
             "source": source,
             "index": index,
         }
+        if version:
+            body["version"] = version
         if name:
             body["name"] = name
         if variables:
@@ -1827,6 +1830,7 @@ class TurnstoneConsole:
         source: str,
         *,
         index: int = 0,
+        version: str = "",
         name: str = "",
         variables: dict[str, str] | None = None,
         env: dict[str, str] | None = None,
@@ -1837,6 +1841,7 @@ class TurnstoneConsole:
                 registry_name,
                 source,
                 index=index,
+                version=version,
                 name=name,
                 variables=variables,
                 env=env,

@@ -15,6 +15,8 @@ from pebble.core.mcp_registry import (
     RegistryRemoteHeader,
     RegistryRemoteVariable,
     RegistryServer,
+    _parse_server_entry,
+    registry_server_to_dict,
     resolve_install_config,
     sanitize_registry_name,
 )
@@ -65,7 +67,7 @@ def _server_entry(
     if remotes is not None:
         entry["server"]["remotes"] = remotes
     if packages is not None:
-        entry["packages"] = packages
+        entry["server"]["packages"] = packages
     return entry
 
 
@@ -97,7 +99,7 @@ class TestMCPRegistryClientSearch:
         call_kwargs = mock_get.call_args
         assert call_kwargs[1]["params"]["search"] == "foo"
         assert call_kwargs[1]["params"]["limit"] == "5"
-        assert call_kwargs[1]["params"]["latest"] == "true"
+        assert call_kwargs[1]["params"]["version"] == "latest"
 
         assert len(result.servers) == 1
         assert result.servers[0].name == "io.example/foo"
@@ -629,3 +631,31 @@ class TestSanitizeRegistryName:
     def test_reserved_double_underscore(self) -> None:
         with pytest.raises(MCPRegistryError, match="__"):
             sanitize_registry_name("foo__bar")
+
+
+@pytest.mark.parametrize(
+    ("more", "problem"),
+    [
+        ({}, ""),
+        ({"packageArguments": [{"type": "positional", "description": "a file"}]}, ""),
+        ({"runtimeArguments": [{"type": "positional", "value": "-y"}]}, ""),
+        ({"runtimeArguments": [{"name": "--yes", "isRequired": True}]}, ""),
+        ({"packageArguments": [{"valueHint": "url", "isRequired": True}]}, "needs arguments"),
+        ({"packageArguments": [{"type": "positional", "value": "start"}]}, "needs arguments"),
+        ({"runtimeArguments": [{"name": "--node-options", "value": "x"}]}, "needs arguments"),
+        ({"transport": {"type": "sse"}}, "stdio"),
+        ({"registryType": "oci"}, "Unsupported package type"),
+    ],
+)
+def test_a_package_that_cannot_start_is_named_and_refused(
+    more: dict[str, Any], problem: str
+) -> None:
+    raw = {"registryType": "npm", "identifier": "files", "version": "1.0"} | more
+    server = _parse_server_entry(_server_entry(packages=[raw]))
+    (package,) = registry_server_to_dict(server)["packages"]
+    assert problem in package["problem"] and bool(problem) == bool(package["problem"])
+    if problem:
+        with pytest.raises(MCPRegistryError, match=problem):
+            resolve_install_config(server, "package")
+    else:
+        assert resolve_install_config(server, "package")["args"] == ["-y", "files@1.0"]
