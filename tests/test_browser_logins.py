@@ -48,9 +48,11 @@ def box(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Any]:
     state = SimpleNamespace(fake=fake, jar=[], dir=tmp_path, files=files, broken=False)
 
     async def chromium(address: str, method: str, **params: Any) -> dict[str, Any]:
-        if address != "the first browser" or state.broken:
+        if address != "the first browser":
             raise OSError("no browser")
         if method == "Storage.setCookies":
+            if state.broken:
+                raise OSError("no answer")
             if any(c["name"] == "bad" for c in params["cookies"]):
                 raise files.RefusedError(method)
             state.jar.extend(
@@ -262,6 +264,17 @@ def test_a_browser_that_got_logins_meanwhile_is_not_for_others(
     assert len(box.fake.log) == before and box.jar == [] and not server.sessions
 
 
+def test_an_address_is_not_opened_unasked_once_a_login_is_there(box: Any) -> None:
+    api(box, "on")
+    open_page(box)
+    page = {"url": "https://b.example/", "personal": False}  # the node asked before
+    assert call(box, "state").json()["personal"] is False
+    assert call(box, "open", **page).status_code == 200
+    server.sessions["one"].logins.sites["a.example"] = 1
+    assert call(box, "state").json()["personal"] is True
+    assert call(box, "open", **page).status_code == 409
+
+
 def test_other_sites_cannot_send_forms_with_a_saved_login(box: Any) -> None:
     logins = box.files.Logins(**ALICE)
     logins.cookies = [cookie(".a.example"), cookie(".a.example", "any", sameSite="None")]
@@ -462,12 +475,14 @@ def test_handing_back_twice_is_once(box: Any) -> None:
     assert session.turn == 1
 
 
-def test_a_chat_that_became_shared_loses_the_logins(box: Any) -> None:
+@pytest.mark.parametrize("first", ["read", "open"])
+def test_a_chat_that_became_shared_loses_the_logins(box: Any, first: str) -> None:
     api(box, "on")
     open_page(box)
     log_in(box, cookie(".a.example"))
-    assert call(box, "read", None).status_code == 409
-    open_page(box, None)
+    if first == "read":
+        assert call(box, "read", None).status_code == 409
+    assert open_page(box, None).status_code == 200
     assert box.jar == []
 
 
