@@ -553,6 +553,16 @@ def test_only_a_look_goes_to_the_other_device(session: Any, code: str) -> None:
     assert [device for device, _, _ in client.sent] == ["mac"]
 
 
+@pytest.mark.parametrize("code", ["stopped", "denied", "timeout", "failed"])
+def test_a_look_that_failed_otherwise_stays_there(session: Any, code: str) -> None:
+    client = session._device_client
+    client.here = [PHONE, MAC]
+    client.answers["calendar_list"] = DeviceError(code)
+    client.sent.clear()
+    assert _run(session, "calendar", action="calendars").startswith("Error")
+    assert [device for device, _, _ in client.sent] == ["phone"]
+
+
 def test_nothing_is_added_twice_on_two_devices(
     session: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
