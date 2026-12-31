@@ -356,6 +356,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **Coding jobs, Knowledge and the Map of skills are pages of the settings**, for the computer
+  and the phone. Each note has a page of its own with links to its neighbours, notes can be
+  searched, and a skill in the map opens its page. Coding jobs show the repository's name
+  instead of its id.
 - **The start page begins with Chat**, or with Interactive for who has no Chat. It no longer
   begins with Coordinator. What you choose stays until the page is loaded again.
 - **The administration is only in the settings** (your icon). The Manage groups left the side
