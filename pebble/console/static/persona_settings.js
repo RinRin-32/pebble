@@ -31,6 +31,7 @@
       .map((s) => s.trim())
       .filter(Boolean);
 
+  const LONGEST = 32768; // the server cuts what is longer
   const KINDS = [
     ["interactive", "Chats and sub-agents"],
     ["coordinator", "Coordinators"],
@@ -256,6 +257,13 @@
             "The name begins with a small letter; then also digits, - and _",
           )) ||
         (!builtIn && !text.value.trim() && wrong(text, "It needs a text")) ||
+        ([...text.value].length > LONGEST &&
+          wrong(
+            text,
+            "The text is too long, at most " +
+              LONGEST.toLocaleString() +
+              " letters",
+          )) ||
         (tools.mode.value === "list" &&
           !tools.value().length &&
           wrong(tools.mode, "Choose at least one tool, or None"));

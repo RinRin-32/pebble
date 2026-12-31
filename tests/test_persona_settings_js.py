@@ -114,6 +114,13 @@ def test_only_what_changed_is_sent() -> None:
     }
 
 
+def test_a_text_the_server_would_cut_is_refused() -> None:
+    steps = 'await set("Text", "a".repeat(%d)); await press("Save");'
+    run = _run("persona-x1", steps % 32769, _persona())
+    assert "The text is too long, at most 32,768 letters" in run["text"] and run["sent"] == []
+    assert len(_run("persona-x1", steps % 32768, _persona())["sent"]) == 1
+
+
 def test_tools_can_be_all_none_or_some() -> None:
     assert _saved(_persona(), 'await set("Tools", "none");') == {"tool_allowlist": []}
     some = _persona(tool_allowlist=["bash", "x__y"])
