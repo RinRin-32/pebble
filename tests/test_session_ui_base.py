@@ -1985,6 +1985,7 @@ def test_approve_tools_smart_approves_whole_batch_without_prompt() -> None:
     the cache reset (via _SeedingUI), the gate auto-approves, and the
     function returns approved without ever emitting an approval prompt."""
     storage = MagicMock()
+    storage.load_workstream_config.return_value = {}
     ui = _SeedingUI(ws_id="ws-1", user_id="u1")
     ui.smart_approvals_enabled = True
     ui.smart_approval_threshold = 0.95
@@ -2499,7 +2500,10 @@ def _gate_harness(ui: SessionUIBase) -> Iterator[_Spawn]:
         threads.append(t)
         return t, box
 
-    with _patch_get_storage(MagicMock()), _patch_policies({}):
+    with (
+        _patch_get_storage(MagicMock(**{"load_workstream_config.return_value": {}})),
+        _patch_policies({}),
+    ):
         try:
             yield spawn
         finally:
@@ -2774,7 +2778,10 @@ def test_smart_gate_uses_verdict_delivered_before_gate_entry() -> None:
     gen = threading.Event()
     item = _pending_item("s-1")
     item["_judge_event"] = gen
-    with _patch_get_storage(MagicMock()), _patch_policies({}):
+    with (
+        _patch_get_storage(MagicMock(**{"load_workstream_config.return_value": {}})),
+        _patch_policies({}),
+    ):
         # The "fast judge": delivery lands before the gate is entered.
         ui.on_intent_verdict(_llm_verdict("s-1"), judge_event=gen)
         approved, _feedback = ui.approve_tools([item])

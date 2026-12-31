@@ -234,31 +234,30 @@ class TestBothSurfacesMountIt:
 class TestTheConsolePageHasTheControl:
     """Source assertions, the way ``test_app_js.py`` pins UI critical paths."""
 
-    _JS = _ROOT / "pebble/shared_static/interactive.js"
+    _PANE = _ROOT / "pebble/shared_static/interactive.js"
+    _JS = _ROOT / "pebble/shared_static/approval_mode.js"
     _CSS = _ROOT / "pebble/shared_static/process.css"
 
     def test_the_pane_has_the_arm_control_and_the_banner(self) -> None:
         js = self._JS.read_text(encoding="utf-8")
         for needle in (
-            'this._faBar.className = "pb-fa-bar"',
-            "setFullAccess(armed)",
-            "Arm full access",
-            "Disarm",
-            "FULL ACCESS",
-            '"/full-access"',
+            'this.bar.className = "pb-fa-bar"',
+            "Turn on FULL ACCESS",
+            "Turn off",
+            "⚠ FULL ACCESS",
         ):
             assert needle in js, needle
 
     def test_the_banner_is_reread_on_every_connect(self) -> None:
         # A reload is when the armed state would otherwise quietly vanish:
         # the "connected" handler must re-read it from the node.
-        js = self._JS.read_text(encoding="utf-8")
+        js = self._PANE.read_text(encoding="utf-8")
         start = js.index('case "connected":')
-        assert "this.refreshFullAccess()" in js[start : start + 600]
+        assert "this._approval.start()" in js[start : start + 600]
 
     def test_an_unreadable_state_is_shown_not_hidden(self) -> None:
         js = self._JS.read_text(encoding="utf-8")
-        assert 'bar.dataset.state = "unknown"' in js
+        assert 'kind = "unknown"' in js and "bar.hidden = !kind" in js
 
     def test_the_armed_styling_is_danger_and_token_only(self) -> None:
         css = self._CSS.read_text(encoding="utf-8")
