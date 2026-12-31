@@ -18,6 +18,27 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Agents no longer get the server's secrets handed to them.** Experiments, coding
+  agents, and git in an agent's repository were started with the server's whole
+  environment. They now get one without secrets; coding agents keep their login
+  variables (`PEBBLE_AGENT_ENV` adds more) and the git token of the person who asked.
+- **A coding agent uses the git token of the person who asked, or none.** Before, git
+  inside it used the instance's token, also for people without the `code_push`
+  permission.
+- On Linux, commands can no longer read the server's environment and memory through
+  `/proc`. They still run as the same user as the server.
+- `compose.yaml` no longer puts the API key on the server's command line, where every
+  process in the node could read it. **If you have your own compose file, remove
+  `--api-key`, start the server with `exec pebble-server`, and copy the new health
+  check**: the old one shows every secret of the container to commands. The log,
+  `pebble-doctor` and the preflight warn about it.
+- Shells and logins in a node: `docker compose exec node-1 cleanenv -i …`, since
+  `docker compose exec` alone shows the container's secrets to commands.
+- Commands no longer get variables that hold a URL with a password in it, except
+  proxies and package indexes.
+- **Do not mount your own `~/.claude` into the nodes any more.** Give the coding
+  agents a folder of their own (`docs/coding-dispatch.md`, "Authentication").
+  `pebble-doctor` and the preflight warn about it.
 - **You see exactly what the browser types.** The approval card masked anything
   that looked like a key or password, while the full text was typed. It now
   shows the page first and then every line as it is, with hidden characters

@@ -114,7 +114,17 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "/usr/local/bin/healthcheck.py", "http://127.0.0.1:8090/health"]
+      # cleanenv: without it every command in the container could read the
+      # secrets from the check itself, every 10 seconds.
+      test:
+        - CMD
+        - /usr/local/bin/cleanenv
+        - -i
+        - "PEBBLE_TLS_PEM_DIR=${PEBBLE_TLS_PEM_DIR:-}"
+        - /usr/local/bin/python
+        - -I
+        - /usr/local/bin/healthcheck.py
+        - http://127.0.0.1:8090/health
       interval: 10s
       timeout: 5s
       retries: 3
@@ -177,12 +187,14 @@ services:
     command:
       - sh
       - -c
+      # `exec`, and no --api-key: the server reads OPENAI_API_KEY itself.  Every
+      # process in the node can read command lines, and the environment of a
+      # shell left waiting here.
       - >-
-        pebble-server
+        exec pebble-server
         --host 0.0.0.0
         --port 8080
         --base-url "$${LLM_BASE_URL}"
-        --api-key "$${OPENAI_API_KEY}"
         $${MODEL:+--model $$MODEL}
         $${SKIP_PERMISSIONS:+--skip-permissions}
         $${MCP_CONFIG:+--mcp-config $$MCP_CONFIG}
@@ -214,7 +226,17 @@ services:
       searxng:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "/usr/local/bin/healthcheck.py", "http://127.0.0.1:8080/health"]
+      # cleanenv: without it every command in the container could read the
+      # secrets from the check itself, every 10 seconds.
+      test:
+        - CMD
+        - /usr/local/bin/cleanenv
+        - -i
+        - "PEBBLE_TLS_PEM_DIR=${PEBBLE_TLS_PEM_DIR:-}"
+        - /usr/local/bin/python
+        - -I
+        - /usr/local/bin/healthcheck.py
+        - http://127.0.0.1:8080/health
       interval: 10s
       timeout: 5s
       retries: 5
@@ -231,7 +253,7 @@ services:
       - sh
       - -c
       - >-
-        pebble-channel
+        exec pebble-channel
         --http-host=0.0.0.0
         $${PEBBLE_DISCORD_GUILD:+--discord-guild $$PEBBLE_DISCORD_GUILD}
     environment:

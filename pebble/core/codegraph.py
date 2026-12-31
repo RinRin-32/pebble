@@ -44,6 +44,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pebble.core.env import scrubbed_env
 from pebble.core.log import get_logger
 
 log = get_logger(__name__)
@@ -239,6 +240,7 @@ def index_worktree(worktree: str | Path, *, timeout: int = 300) -> tuple[bool, s
             errors="replace",
             timeout=timeout,
             check=False,
+            env=scrubbed_env(),
         )
     except FileNotFoundError:
         return False, "codegraph is not installed on this node"

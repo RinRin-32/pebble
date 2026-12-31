@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import getpass
 import json
 import os
@@ -51,6 +52,7 @@ from typing import Any
 from packaging.version import InvalidVersion, Version
 
 from pebble import __version__
+from pebble.core import compose_check
 from pebble.core.env import _is_secret
 from pebble.ui.colors import BOLD, CYAN, DIM, GREEN, RED, RESET, YELLOW
 from pebble.ui.markdown import MarkdownRenderer
@@ -97,7 +99,7 @@ _RELEVANT_ENV_VARS: tuple[str, ...] = (
 )
 
 # Lowercased config-file keys that hold secrets even though they don't match the
-# _KEY/_SECRET/_TOKEN/_PASSWORD suffix rule in pebble.core.env._is_secret.
+# suffix rule in pebble.core.env._is_secret.
 _SECRET_CONFIG_KEYS: frozenset[str] = frozenset(
     {"password", "secret", "api_key", "jwt_secret", "token"}
 )
@@ -602,6 +604,22 @@ def render_profile_report(profile: InstallProfile) -> str:
     if profile.compose_ps:
         lines.append("- `docker compose ps`:")
         lines += [f"    {ln}" for ln in profile.compose_ps.splitlines()]
+    own: list[str] = []
+    for f in compose_check.compose_files_with_overrides(profile.compose_files):
+        with contextlib.suppress(OSError):
+            text = f.read_text(encoding="utf-8", errors="replace")
+            own += compose_check.in_compose(text)
+            lines += [
+                f"- WARNING: {f.name}: {problem}. Agents' commands can then read the "
+                "server's secrets. Compare it with the current compose.yaml."
+                for problem in compose_check.exposing_lines(text)
+            ]
+    if own:
+        lines.append(
+            f"- WARNING: {', '.join(dict.fromkeys(own))} is mounted writable into the nodes. "
+            "A command of an agent can add a hook there that runs on this machine as you. "
+            + compose_check.FIX
+        )
     if profile.systemd_units:
         lines.append(f"- systemd units: {', '.join(profile.systemd_units)}")
 
