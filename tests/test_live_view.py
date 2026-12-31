@@ -15,6 +15,9 @@ import { installFakeDom, FakeElement } from "%(dom)s";
 const doc = installFakeDom();
 doc.addEventListener = () => {};
 doc.getElementById = () => null;
+const heard = new Set();
+globalThis.window = { addEventListener: (_, fn) => heard.add(fn), removeEventListener: (_, fn) => heard.delete(fn) };
+const signOut = () => heard.forEach((fn) => fn());
 globalThis.location = { href: "https://pebble.example/" };
 globalThis.matchMedia = () => ({ matches: false });
 globalThis.WebSocket = class { close() {} send() {} };
@@ -28,6 +31,7 @@ globalThis.ResizeObserver = class {
 const store = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; };
 globalThis.localStorage = store(); globalThis.sessionStorage = store();
 sessionStorage.setItem("ts.user_id", "ann");
+FakeElement.prototype.blur = function () {};
 FakeElement.prototype.setSelectionRange = function () {};
 FakeElement.prototype.getContext = () => ({ drawImage() {} });
 Object.defineProperty(FakeElement.prototype, "open", { get() { return this.hasAttribute("open"); } });
@@ -58,6 +62,7 @@ const make = (id = "a") => {
 const where = (w) => ["left", "top", "width", "height"].map((k) => parseFloat(w.root.style[k]));
 const ok = (c, m) => { if (!c) throw new Error(m); };
 const eq = (a, b, m) => ok(JSON.stringify(a) === JSON.stringify(b), m + ": " + JSON.stringify(a) + " != " + JSON.stringify(b));
+const later = () => new Promise((r) => setTimeout(r, 150));
 const JPEG = "data:image/jpeg;base64,/9j/";
 const shot = (more) => ({ view: { app: "Notes", device: "My Mac", step: 0, steps: 0, mark: null, image: JPEG, ...more } });
 """
@@ -121,7 +126,8 @@ let top = 400; const card = el(() => box(0, top, 1000, 330));
 cards = [card]; w.approvals();
 eq([w.form, where(w)[1]], ["float", 70], "moves up past the card");
 ok(w.resizes.on.has(card), "watches it grow");
-top = 200; w.host.area.dispatchEvent({ type: "scroll" }); await new Promise((r) => setTimeout(r, 5));
+top = 420; await later(); eq(where(w)[1], 90, "also when only its place changes");
+top = 200; await later();
 eq([w.form, w.pane.children.indexOf(w.root) < w.pane.children.indexOf(w.status)], ["small", true], "no room: in the page, above the message box");
 top = 600; w.layout(); eq(w.form, "small", "stays there while the card shows");
 w.grow(); eq(w.form, "float", "unless it is asked for"); top = 200; w.layout(); eq(w.form, "small", "no room again");
@@ -138,11 +144,17 @@ eq([w.form, w.growBtn.hidden], ["small", false], "a phone gets the small one");
 w.growBtn.click(); eq([w.form, w.root.modal], ["full", true], "a tap makes it large");
 cards = [el(box(0, 300, 390, 300))]; w.approvals();
 eq([w.form, !!w.root.modal], ["small", false], "a new card is not hidden by it");
-w.growBtn.click(); w.approvals(); eq(w.form, "full", "the same card does not close it again");
+const buttons = new FakeElement("div"); buttons.className = "conv-actions"; cards[0].append(buttons);
+let inView = 0; buttons.scrollIntoView = () => inView++;
+w.growBtn.click(); eq([w.form, !!w.root.modal, w.root.open, inView], ["half", false, true, 1], "large beside the card, its buttons in view");
+eq([w.growBtn.hidden, w.smallBtn.hidden], [true, false], "with its own buttons");
+w.approvals(); await later(); eq(w.form, "half", "and stays");
+w.smallBtn.click(); eq([w.form, L.loadChoice().form], ["small", "float"], "small again");
+cards = []; w.approvals(); w.growBtn.click(); eq(w.form, "full", "answered: all of the screen");
 w.root.close(); eq([w.form, w.root.open], ["small", true], "Escape");
 w.growBtn.click(); w.smallBtn.click(); eq(w.form, "small", "small again");
 eq(L.loadChoice().form, "float", "which is no choice for wide windows");
-w.growBtn.click(); w.closeBtn.click(); eq([w.form, w.root.open], ["closed", false], "closed"); cards = [];
+w.growBtn.click(); w.closeBtn.click(); eq([w.form, w.root.open], ["closed", false], "closed");
 w.backBtn.click(); eq(w.form, "full", "asked for by hand: large");
 """,
             id="on a phone",
@@ -200,8 +212,31 @@ eq([w.form, asked.length, w.view.kinds.hidden], ["none", 1, true], "not the owne
 const o = make("b"); asked = []; answers = [shot({ app: "old" }), shot({ app: "new" }), shot({ app: "never" })];
 await Promise.all([o.computerMoved(), o.computerMoved(), o.computerMoved()]);
 ok(asked.length <= 2 && ["old", "new"].includes(o.view.computer.appEl.textContent), "many events at once are one or two requests");
+answers = [{ status: 404 }]; await o.computerMoved();
+eq([o.form, o.view.computer.img.hasAttribute("src"), o.view.computer.appEl.textContent], ["none", false, ""], "no longer the owner: the picture goes");
+const both = make("c"); both.use("browser"); answers = [shot()]; await both.computerMoved(); answers = [{ status: 404 }]; await both.computerMoved();
+eq([both.form, both.view.root.dataset.kind], ["float", "browser"], "the browser stays");
 """,
             id="somebody else sees nothing",
+        ),
+        pytest.param(
+            """
+const w = make(); w.turnStarted(1); w.use("browser"); answers = [shot()]; await w.computerMoved();
+const feed = w.view.browser.feed; let closed = 0;
+Object.assign(feed, { picture: { close: () => closed++ }, owner: true, held: { on: true, ready: true } }); feed.page.url = "https://bank.example/";
+w.view.browser.canvas.width = 640; w.view.browser.render(feed);
+sessionStorage.setItem("ts.user_id", "bob"); signOut();
+eq([w.form, w.root.open, w.view.computer.img.hasAttribute("src"), w.chat.computer.shot], ["none", false, false, null], "closed, without the Mac's picture");
+eq([closed, feed.picture, feed.owner, feed.held.on, w.view.browser.canvas.width], [1, null, false, false, 0], "nor the browser's");
+ok(!w.view.root.textContent.includes("bank"), "nor its address");
+let answer; const slow = globalThis.fetch; globalThis.fetch = () => new Promise((r) => { answer = () => r({ status: 200, ok: true, headers: { get: () => null }, json: async () => shot() }); });
+const late = w.computerMoved(); w.forget(); answer(); await late;
+eq([w.form, w.chat.computer.shot], ["none", null], "a picture still on its way is dropped");
+globalThis.fetch = slow; await w.computerMoved(); eq([w.form, w.chat.computer.denied], ["none", true], "the next person is asked about");
+w.forget(); answers = [shot()]; await w.computerMoved(); eq(w.form, "float", "and the owner sees it again");
+w.release(); eq(heard.size, 0, "gone with the chat");
+""",
+            id="another person signs in",
         ),
         pytest.param(
             """
@@ -236,7 +271,7 @@ def test_the_chat_drives_the_window() -> None:
     keys = chat[chat.index('this.el.addEventListener("keydown"') :]
     guard = keys.index("if (this._live.root.contains(e.target)) return;")
     assert guard < keys.index("this.resolveApproval(")
-    assert "this._live.approvals();" in chat[chat.index("  _syncApprovalState() {") :][:1200]
+    assert "this._live.approvals();" in chat[chat.index("  _syncApprovalState() {") :][:1500]
     assert 'case "computer_view":\n        this._live.computerMoved();' in chat
     assert "this._live.turnStarted(evt.turn_id);" in chat
     for page in ("ui/static/index.html", "console/static/index.html"):

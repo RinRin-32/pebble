@@ -3984,14 +3984,15 @@ def make_export_handler(cfg: SessionEndpointConfig) -> Handler:
         from starlette.responses import Response as _Response
 
         from pebble.core.export import WorkstreamNotFoundError, export_workstream
-        from pebble.core.web_helpers import latin1_safe_filename
+        from pebble.core.web_helpers import latin1_safe_filename, owns_workstream
 
         # Conversation-only: never bundle children, always JSON.  A live
         # session whose storage row was deleted skips the fallback
         # existence gate above, so guard the serializer's own not-found
         # raise and degrade to the same 404 rather than surfacing a 500.
         try:
-            result = await asyncio.to_thread(export_workstream, storage, ws_id)
+            mine = await asyncio.to_thread(owns_workstream, request, ws_id, mgr)
+            result = await asyncio.to_thread(export_workstream, storage, ws_id, mac_pictures=mine)
         except WorkstreamNotFoundError:
             return JSONResponse({"error": cfg.not_found_label}, status_code=404)
         # ws_ids are hex so the filename is already safe, but run the shared
@@ -5190,11 +5191,13 @@ def make_attachment_handlers(cfg: SessionEndpointConfig) -> AttachmentHandlers:
         committed blobs serve from the store gated by ownership — the requester
         (already gated to own ``ws_id``) must have a turn whose ref-list names the
         id.  Cross-user / cross-ws / unreferenced → 404 so existence doesn't leak.
+        A picture of the owner's Mac is for the owner in person.
         """
         import asyncio
 
         from pebble.core.attachment_buffer import get_attachment_buffer
         from pebble.core.memory import attachment_referenced_in_ws, get_attachment
+        from pebble.core.web_helpers import owns_workstream
 
         err_gate = await _gate(request)
         if err_gate is not None:
@@ -5217,8 +5220,12 @@ def make_attachment_handlers(cfg: SessionEndpointConfig) -> AttachmentHandlers:
         # Committed-blob gates are sync DB I/O — the ref check is an unbounded
         # ws-scoped LIKE scan (O(turns-in-ws)), so keep it off the event loop.
         row = await asyncio.to_thread(get_attachment, attachment_id)
+        mgr_opt, err503 = cfg.manager_lookup(request)
+        if err503 is not None:
+            return err503
+        mine = await asyncio.to_thread(owns_workstream, request, ws_id, mgr_opt)
         if not row or not await asyncio.to_thread(
-            attachment_referenced_in_ws, attachment_id, ws_id
+            attachment_referenced_in_ws, attachment_id, ws_id, mac_pictures=mine
         ):
             return JSONResponse({"error": "Not found"}, status_code=404)
         return (

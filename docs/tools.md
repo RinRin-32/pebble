@@ -401,14 +401,15 @@ several were approved together.
 - Drag it by its title, resize it at the corner. Both also work with the arrow
   keys. It stays inside the messages and moves out of the way of approvals.
 - **–** makes it small, above the message box. On phones it is always small; tap
-  it for full screen, which ends when an approval comes.
+  it for full screen, which ends when an approval comes. While one is open, a tap
+  makes it larger beside the approval instead.
 - **Side** docks it to the side panel.
 - **×** closes it for this turn; **Show live view** brings it back.
 - **Stop** stops the agent, like the button at the message box.
 
 Place, size and form are remembered per person in each browser. Everyone who can
 read a chat can watch its browser. Pictures of your Mac go to you alone, and the
-window keeps only the newest one, in memory.
+window keeps only the newest one, in memory. Signing out closes the window.
 
 ### computer
 
@@ -417,7 +418,7 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 
 | Parameter | Type   | Required | Description |
 |-----------|--------|----------|-------------|
-| `action`  | string | yes      | `list_apps`, `observe`, `open`, `click`, `type`, `key`, `scroll` or `end`. |
+| `action`  | string | yes      | `list_apps`, `observe`, `open`, `click`, `type`, `key`, `scroll`, `steps` or `end`. |
 | `app`     | string | no       | For `observe` and `open`: bundle id. |
 | `ref`     | string | no       | Element from the last result, such as `e12`. |
 | `x`, `y`  | number | no       | For `click` without a `ref`: pixels in the last screenshot. |
@@ -425,12 +426,28 @@ computer use switched on, see [devices](devices.md). Not for sub-agents.
 | `text`    | string | no       | For `type`. |
 | `keys`    | string | no       | For `key`, such as `cmd+n`. |
 | `direction`, `amount` | string, integer | no | For `scroll`: notches of 3 lines, 1 to 50, default 3. |
+| `steps`   | array  | no       | For `steps`: 2 to 30 of `click`, `type`, `key` and `scroll`, with the same parameters. |
 | `find`    | string | no       | For `observe`: list only elements containing this text. |
 
 Every action returns the window as it is afterwards, with a screenshot if the
 model can see. The approval names the Mac, app, window and element, and shows the
 text line by line as it will be typed, at most 50 lines. If the
 window changed by the time you answer, nothing happens and the agent looks again.
+
+With `steps` the agent lists several steps and you approve them together. They
+then run one after the other, without a model call in between. Each step runs
+once, in this order, in this window only. Before each one pebble looks for the
+target by role and exact name in the window as it is by then. It stops, and says
+how far it got, when the target is missing or not unique, another window or a
+dialog is there, a step failed, or you pressed Stop.
+
+Lists need a Mac app that can ask with Touch ID. It judges each step again when it
+happens, and asks for a touch for what does something for good, like Send or
+Delete. The list marks the steps where this is likely. Without such an app the
+agent does the steps one by one.
+
+If a step was sent and the answer is not clear, the agent is told that it may or
+may not have happened.
 
 ---
 

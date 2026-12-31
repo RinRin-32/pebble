@@ -70,7 +70,7 @@ from pebble.core.browser import (
     format_page,
 )
 from pebble.core.config import get_searxng_engines, get_searxng_url
-from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, step_hash
+from pebble.core.devices import CAPABILITIES, DeviceClient, DeviceError, drop_grants, step_hash
 from pebble.core.edit import find_occurrences, pick_nearest
 from pebble.core.log import get_logger
 from pebble.core.lowering import (
@@ -97,6 +97,7 @@ from pebble.core.memory import (
     get_skill_by_name,
     get_structured_memory_by_name,
     get_workstream_display_name,
+    get_workstream_row,
     list_default_skills,
     list_skills_by_activation,
     list_structured_memories,
@@ -1524,7 +1525,9 @@ def _tool_turn_meta(
 #: Coding agents reach for ``gh`` on their own, and flail when it has no login.
 _GH_NOTE = (
     "\n\n(Note: `gh` has no login here. Pull requests are opened by pebble afterwards, "
-    "so leave your work in the worktree.)"
+    "so leave your work in the worktree. To bring in newer commits, use `git fetch origin` "
+    "and `git merge origin/<branch>`, not `git pull`: it writes a temporary address into the "
+    "merge message.)"
 )
 
 
@@ -1685,6 +1688,8 @@ class ChatSession:
         self._computer_seen: dict[str, Any] | None = None
         # The newest picture of the owner's Mac, for the owner only (server.py).
         self.computer_view: dict[str, Any] | None = None
+        self._app_names: dict[str, dict[str, str]] = {}  # by device
+        self._app_names_later: dict[str, float] = {}
         self._agenda_seen = agenda.Seen()
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -3740,6 +3745,9 @@ class ChatSession:
         turns = load_message_turns(ws_id)
         if not turns:
             return False
+        owner = (get_workstream_row(ws_id) or {}).get("user_id")
+        if owner != self._user_id and (fork or self._user_id):
+            turns = turns_from_dicts(computer.hide_pictures(dicts_from_turns(turns)))
         # Pre-rebind identity, for moving the watch dispatch registration
         # onto the adopted id at the end of a successful non-fork resume.
         old_ws_id = self._ws_id
@@ -3775,6 +3783,7 @@ class ChatSession:
             # _reset_shared_state below) closes.
             self._envelope_nonce = fence.mint_nonce()
             self._sender_label_nonce = fence.mint_nonce()
+            self.computer_view = None
         self.messages = turns
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
@@ -3917,6 +3926,9 @@ class ChatSession:
                 # ``_append_user_turn``.
                 sm = msg.get("_source_meta")
                 sender = msg.get("_sender")
+                content = msg.get("content", "")
+                if isinstance(content, list):  # the column holds text
+                    content = "\n".join(p.get("text", "[file, not copied]") for p in content)
                 if isinstance(sm, dict) and sm:
                     meta_json = json.dumps(sm)
                 elif isinstance(sender, str) and sender:
@@ -3927,7 +3939,7 @@ class ChatSession:
                     {
                         "ws_id": self._ws_id,
                         "role": msg.get("role", "user"),
-                        "content": msg.get("content", ""),
+                        "content": content,
                         "tool_name": msg.get("name"),
                         "tool_call_id": msg.get("tool_call_id"),
                         "tool_calls": tc_json,
@@ -11303,11 +11315,6 @@ class ChatSession:
             raw = args.get(key)
             return raw if isinstance(raw, str) else ""
 
-        def whole(key: str, default: int, most: int) -> int:
-            raw = args.get(key)
-            ok = isinstance(raw, int) and not isinstance(raw, bool)
-            return min(max(raw, 1), most) if ok else default  # type: ignore[type-var,return-value]
-
         action = text("action").strip().lower()
         if action not in computer.ACTIONS:
             return refuse(f"action must be one of {', '.join(computer.ACTIONS)}")
@@ -11331,7 +11338,7 @@ class ChatSession:
         if action in ("list_apps", "observe", "open"):
             device = devices.find("computer")
             if device is None:
-                return refuse("no Mac is connected with computer use switched on")
+                return refuse(devices.why_not_computer())
             name = computer.line(device.get("name"))
             item.update(device_id=str(device.get("device_id")), device=name)
             what = "list apps"
@@ -11339,7 +11346,6 @@ class ChatSession:
                 app = computer.line(text("app"), 200)
                 if not app:
                     return refuse(f"{action} needs an app, use action=list_apps")
-                what = f"look at {app}" if action == "observe" else f"open {app}"
                 item["params"] = {
                     "app": app,
                     "screenshot": bool(self._get_capabilities().supports_vision),
@@ -11348,6 +11354,9 @@ class ChatSession:
                 item["needs_approval"] = action == "open" or not (
                     seen and (seen["app"], seen["device_id"]) == (app, item["device_id"])
                 )
+                names = self._mac_apps(devices, item["device_id"]) if item["needs_approval"] else {}
+                shown = computer.describe_app(app, names)
+                what = f"look at {shown}" if action == "observe" else f"open {shown}"
             item.update(
                 header=f"\u2699 computer: {what} on {name}",
                 preview=f"    {what} on {name}",
@@ -11367,77 +11376,70 @@ class ChatSession:
         view = seen["view"]
         if view is None:
             return refuse("the last result was already used, look again with action=observe")
-        params: dict[str, Any] = {
-            "capture_id": view.get("capture_id"),
-            "screenshot": bool(self._get_capabilities().supports_vision),
-        }
-        ref = text("ref").strip().lstrip("@")
-        element = computer.find_element(view, ref) if ref else None
-        if ref and element is None:
-            return refuse(f"no element {ref!r} in the last result, use action=observe")
-        target = computer.describe_element(element) if element else ""
-        if element:
-            params["ref"] = element.get("ref")
-        shown = typed = ""
-        if action == "click":
-            if not element:
-                x, y = args.get("x"), args.get("y")
-                if (
-                    not isinstance(x, int | float)
-                    or not isinstance(y, int | float)
-                    or isinstance(x, bool)
-                    or isinstance(y, bool)
-                ):
-                    return refuse("click needs a ref, or x and y")
-                params.update(x=x, y=y)
-                under = computer.element_at(view, x, y)
-                target = f"at {x:g},{y:g} on " + (
-                    computer.describe_element(under) if under else "something without a label"
-                )
-            button = text("button") or "left"
-            if button not in ("left", "right"):
-                return refuse("button must be left or right")
-            count = whole("count", 1, 3)
-            params.update(button=button, count=count)
-            kind = ("" if button == "left" else "right-") + "click"
-            shown = f"{kind} {target}" + (f", {count} times" if count > 1 else "")
-        elif action == "type":
-            typed = text("text")
-            if not typed:
-                return refuse("type needs text")
-            if approval_text.too_long(typed):
-                return refuse(
-                    f"text is too long to approve at once, at most {approval_text.MAX_LINES} lines"
-                )
-            params["text"] = typed
-            shown = f"type into {target or 'the selected field'}"
-        elif action == "key":
-            keys = computer.line(text("keys"), 60)
-            if not keys:
-                return refuse("key needs keys, e.g. return")
-            if element:
-                return refuse("key takes no ref; click the element first")
-            params["keys"] = keys
-            shown = f"press {keys}"
-        else:
-            direction = text("direction") or "down"
-            if direction not in ("up", "down", "left", "right"):
-                return refuse("direction must be up, down, left or right")
-            params.update(direction=direction, amount=whole("amount", 3, 50))
-            shown = f"scroll {direction}" + (f" over {target}" if target else "")
-        place = computer.describe_place(view, seen["device"])
-        acting = action in computer.ACT_ACTIONS
+        names = self._mac_apps(devices, seen["device_id"])
+        place = computer.describe_place(view, seen["device"], names)
+        vision = bool(self._get_capabilities().supports_vision)
+        item["touch"] = devices.approves(seen["device_id"])
+        try:
+            if action == "steps":
+                if not item["touch"]:
+                    return refuse(
+                        "the pebble app on this Mac does not judge steps itself (it needs a newer"
+                        " version and Touch ID), so do them one by one"
+                    )
+                steps = computer.plan_steps(args.get("steps"), view, vision=vision)
+                return self._prepare_steps(item, steps, computer.app_name(view), place)
+            step = computer.plan_step(action, args, view)
+        except ValueError as e:
+            return refuse(str(e))
         item.update(
-            header=f"\u2699 computer: {computer.line(shown, 100)} in {computer.app_name(view)[:60]}",
-            preview=f"    in {place}\n    {shown}",
-            params=params,
-            judge_args={"action": action, "step": shown, "where": place},
+            header=f"\u2699 computer: {computer.line(step.shown, 100)}"
+            f" in {computer.app_name(view)[:60]}",
+            preview=f"    in {place}\n    {step.shown}",
+            params={"capture_id": view.get("capture_id"), "screenshot": vision, **step.params},
+            judge_args={"action": action, "step": step.shown, "where": place},
         )
-        if typed:
-            item["preview"] += "\n" + approval_text.typed(typed)
-            item["judge_args"]["text"] = typed
-        if acting:
+        if step.text:
+            item["preview"] += "\n" + approval_text.typed(step.text)
+            item["judge_args"]["text"] = step.text
+        if action in computer.ACT_ACTIONS:
             item.update(self._acting(item))
+        return item
+
+    def _mac_apps(self, devices: DeviceClient, device_id: str) -> dict[str, str]:
+        """The Mac's own names for its apps, asked once, for what the owner approves."""
+        if device_id not in self._app_names:
+            if time.monotonic() < self._app_names_later.get(device_id, 0):
+                return {}
+            try:
+                data = devices.request(device_id, "list_apps", {}, timeout=5)
+            except DeviceError:
+                # The card shows the bundle id alone.  Not every card waits for this.
+                self._app_names_later[device_id] = time.monotonic() + 60
+                return {}
+            self._app_names[device_id] = computer.app_names(data)
+        return self._app_names[device_id]
+
+    def _prepare_steps(
+        self, item: dict[str, Any], steps: list[computer.Step], app: str, place: str
+    ) -> dict[str, Any]:
+        """One card for a list of steps, and a grant for each of them."""
+        rows = computer.describe_steps(steps)
+        lines = [f"in {place}", f"{len(steps)} steps, one after the other:", *rows]
+        lines.append("The Mac judges each step itself, and may ask for Touch ID.")
+        item.update(
+            header=f"\u2699 computer: {len(steps)} steps in {app[:60]}",
+            preview="\n".join(f"    {row}" for row in lines),
+            steps=steps,
+            execute=self._exec_steps,
+            judge_args={"action": "steps", "steps": "\n".join(rows), "where": place},
+        )
+        item.update(self._acting(item))
+        item["grant"] = [
+            step_hash(item["device_id"], step.action, {"step": step.params})
+            for step in steps
+            if step.action in computer.ACT_ACTIONS
+        ]
         return item
 
     @staticmethod
@@ -18082,7 +18084,8 @@ class ChatSession:
             # repo their token can plainly see fails with "could not read
             # Username", which reads as the repo not existing.
             with acting_user(self._acting_user_id or self._user_id or "", storage):
-                ensure_mirror(row["repo_id"], row["git_url"])
+                notes: list[str] = []
+                ensure_mirror(row["repo_id"], row["git_url"], notes)
                 info = create_worktree(
                     row["repo_id"],
                     self._ws_id,
@@ -18118,6 +18121,7 @@ class ChatSession:
             f"Working directory is now {info.path} — shell and file tools run there."
             f"{graph_note}"
         )
+        out += "".join(f"\nNote: {note}" for note in [*notes, info.note] if note)
         self._report_tool_result(call_id, "bind_repo", out)
         return call_id, out
 
@@ -18315,9 +18319,47 @@ class ChatSession:
             "push": "\U0001f4e4 publish_work (push branch)",
             "pr": "\U0001f4e4 publish_work (open pull request)",
         }[action]
+        branch = repo_id = repo_url = ""
+        cwd = self._workspace_cwd() if action != "status" else None
+        if cwd:
+            from pathlib import Path
+
+            from pebble.core import publish
+            from pebble.core.git_identity import ResolvedCredential
+            from pebble.core.workspace import check_worktree, default_branch
+
+            nobody = ResolvedCredential(token="", host="", login="", source="none")
+            repo_id, repo_url = self._bound_repo_id(), self._bound_repo_url()
+            try:
+                check_worktree(repo_id, self._ws_id)
+                branch = publish.current_branch(Path(cwd), nobody)
+            except Exception as exc:
+                return {
+                    "call_id": call_id,
+                    "func_name": "publish_work",
+                    "error": f"Error reading worktree: {exc}",
+                }
+            if branch in ("HEAD", default_branch(repo_id)):
+                return {
+                    "call_id": call_id,
+                    "func_name": "publish_work",
+                    "error": f"Error: {branch} is not pushed. Switch to a branch for this "
+                    "work first (git switch -c <name>).",
+                }
+            if not repo_url:
+                return {
+                    "call_id": call_id,
+                    "func_name": "publish_work",
+                    "error": "Error: the repository of this chat is not registered any more, or "
+                    "could not be looked up. Nothing was pushed.",
+                }
+            header += f": {branch} to {repo_url}"
         return {
             "call_id": call_id,
             "func_name": "publish_work",
+            "branch": branch,
+            "repo_id": repo_id,
+            "repo_url": repo_url,
             "header": header,
             "preview": f"    {DIM}{(args.get('message') or '')[:120]}{RESET}",
             # Pushing is outward-facing and hard to take back: it puts code on
@@ -18340,7 +18382,7 @@ class ChatSession:
         from pathlib import Path
 
         from pebble.core import publish
-        from pebble.core.workspace import default_branch
+        from pebble.core.workspace import check_worktree, default_branch
 
         def _fail(msg: str) -> tuple[str, str]:
             self._report_tool_result(call_id, "publish_work", msg, is_error=True)
@@ -18357,6 +18399,7 @@ class ChatSession:
 
         if action == "status":
             try:
+                check_worktree(self._bound_repo_id(), self._ws_id)
                 branch = publish.current_branch(cwd, cred)
                 pending = publish.pending_changes(cwd, cred)
             except Exception as exc:
@@ -18386,7 +18429,19 @@ class ChatSession:
 
         message = item["message"]
         try:
+            # What was approved: this branch of this repository.
+            if self._bound_repo_id() != item["repo_id"]:
+                return _fail(
+                    "Error: this chat was bound to another repository after the approval. "
+                    "Nothing was pushed."
+                )
+            check_worktree(item["repo_id"], self._ws_id)
             branch = publish.current_branch(cwd, cred)
+            if branch != item["branch"]:
+                return _fail(
+                    f"Error: the push of {item['branch']} was approved, but the worktree is "
+                    f"on {branch} now. Nothing was pushed."
+                )
             pending = publish.pending_changes(cwd, cred)
             sha = ""
             if pending:
@@ -18396,20 +18451,20 @@ class ChatSession:
                         "and a commit needs a message describing them."
                     )
                 sha = publish.commit_all(cwd, cred, message)
-            publish.push_branch(cwd, cred, branch, self._bound_repo_url())
+            publish.push_branch(cwd, cred, branch, item["repo_url"])
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
 
         parts = [f"Pushed {branch}" + (f" ({sha})" if sha else " (no new commits)")]
         parts.append(f"Credential: {cred.source}")
         if action == "pr":
-            base = item["base"] or default_branch(self._bound_repo_id() or "") or "main"
+            base = item["base"] or default_branch(item["repo_id"]) or "main"
             title = item["title"] or (message.splitlines() or ["Automated change"])[0]
             body = item["body"] or "Opened by pebble from a dispatched coding run."
             try:
                 url = publish.open_pull_request(
                     cred,
-                    self._bound_repo_url(),
+                    item["repo_url"],
                     title=title,
                     body=body,
                     base=base,
@@ -18529,6 +18584,14 @@ class ChatSession:
             return call_id, msg
 
         denial = self._code_dispatch_denied()
+        if not denial:
+            # The agent can push while it runs.
+            from pebble.core.workspace import check_worktree
+
+            try:
+                check_worktree(self._bound_repo_id(), self._ws_id)
+            except WorkspaceError as exc:
+                denial = f"Error: {exc}"
         if denial:
             self._report_tool_result(call_id, "dispatch_agent", denial, is_error=True)
             return call_id, denial
@@ -19382,7 +19445,7 @@ class ChatSession:
         *,
         acting: bool,
         timeout: float = 30,
-        failed_is_no: bool = False,
+        refusal_is_no: bool = False,
     ) -> dict[str, Any] | str:
         """The device's answer, or the error text, already reported."""
         devices = self._devices()
@@ -19398,12 +19461,7 @@ class ChatSession:
                 cancelled=self._cancel_event,
             )
         except DeviceError as e:
-            unclear = (
-                acting
-                and not e.undone
-                and e.code in ("timeout", "disconnected", "cancelled", "failed")
-                and not (failed_is_no and e.code == "failed")
-            )
+            unclear = acting and e.unclear and not (refusal_is_no and e.answered)
             msg = f"Error: {e}"
             if unclear:
                 msg += ". It may or may not have happened: look before trying again"
@@ -19427,7 +19485,8 @@ class ChatSession:
             # A capture is good for one action, whatever comes of it.
             self._computer_seen = {**seen, "view": None}
         # The Mac may first ask the person whether this app is fine.
-        timeout = 120 if action in ("observe", "open") else 30
+        # For a step it judges sensitive, a Mac with Touch ID asks them too.
+        timeout = 120 if action in ("observe", "open") or item.get("touch") else 30
         data = self._ask_device(item, action, acting=acting, timeout=timeout)
         if isinstance(data, str):
             return call_id, data
@@ -19437,6 +19496,7 @@ class ChatSession:
             self._computer_seen = None
             output = f"Done with {device}."
         elif action == "list_apps":
+            self._app_names[item["device_id"]] = computer.app_names(data)
             output = self._truncate_output(computer.format_apps(data, device))
         else:
             app = item["params"].get("app") or (seen or {}).get("app", "")
@@ -19488,6 +19548,87 @@ class ChatSession:
         if notify is not None:
             notify()
 
+    def _exec_steps(self, item: dict[str, Any]) -> tuple[str, str | list[dict[str, Any]]]:
+        """Run approved steps one after the other, and stop at the first doubt.
+
+        The console finds each target in the window that the step before led to.
+        """
+        call_id, device, steps = item["call_id"], item["device"], item["steps"]
+        view: dict[str, Any] | None = None
+        done, error, before = 0, None, None
+        try:
+            self._check_cancelled()
+            for step in steps:
+                devices = self._devices()
+                if devices is None:
+                    raise DeviceError("not_owner", "somebody else writes in this chat", undone=True)
+                if self._cancel_event.is_set():
+                    raise DeviceError("cancelled", "the chat was stopped", undone=True)
+                before = self._computer_seen
+                if before:
+                    self._computer_seen = {**before, "view": None}
+                view = devices.request(
+                    item["device_id"],
+                    step.action,
+                    {"step": step.params},
+                    timeout=120,  # the Mac may ask for a touch
+                    call_id=call_id,
+                    cancelled=self._cancel_event,
+                )
+                done += 1
+                self._computer_seen = {
+                    "device_id": item["device_id"],
+                    "device": device,
+                    "app": step.params["app"],
+                    "view": {k: v for k, v in view.items() if k != "screenshot"},
+                }
+                aimed = (before or {}).get("view") or {}
+                try:
+                    target = computer.resolve(step.action, step.params, aimed)
+                except ValueError:
+                    target = {}  # then without a mark
+                self._show_computer(view, aimed, target, device, done, len(steps))
+        except DeviceError as e:
+            error = e
+            if e.undone and before:
+                self._computer_seen = before  # nothing was sent, so this is still the window
+        finally:
+            # What was approved is used once, or not at all.
+            drop_grants(self._ws_id, [item])
+
+        rows = [row.split("\n")[0] for row in computer.describe_steps(steps)]
+        status = None
+        if error is None:
+            output = f"All {done} steps done."
+        else:
+            output = (
+                f"Stopped: {done} of {len(steps)} steps done."
+                f" {'Unclear' if error.unclear else 'Not done'}: {rows[done]}\nWhy: {error}."
+            )
+            status = EffectStatus.PARTIAL if done else None
+            if error.unclear:
+                status = EffectStatus.UNKNOWN
+                output += " This step may or may not have happened."
+            output += " None of the later steps were tried."
+        seen = self._computer_seen
+        if seen and seen["view"] is not None:
+            output += "\n\n" + computer.format_view(seen["view"], device)
+        else:
+            output += " Look again with action=observe before you go on."
+        output = self._truncate_output(output)
+        self._report_tool_result(
+            call_id, "computer", output, is_error=error is not None, status=status
+        )
+        image = None
+        if error is None and view and self._get_capabilities().supports_vision:
+            image = computer.screenshot(view, _IMAGE_SIZE_CAP)
+        if image:
+            return call_id, [
+                {"type": "text", "text": output},
+                {"type": "image_url", "image_url": {"url": image}},
+            ]
+        return call_id, output
+
     def _exec_agenda(self, item: dict[str, Any]) -> tuple[str, str]:
         """Run one call on the owner's calendar or reminders."""
         self._check_cancelled()
@@ -19505,8 +19646,8 @@ class ChatSession:
                 self._report_tool_result(call_id, item["func_name"], output, is_error=True)
                 return call_id, output
         else:
-            # A calendar app says "failed" before it changes anything.
-            data = self._ask_device(item, plan.action, acting=plan.changes, failed_is_no=True)
+            # A calendar app refuses only before it changes anything.
+            data = self._ask_device(item, plan.action, acting=plan.changes, refusal_is_no=True)
             if isinstance(data, str):
                 return call_id, data
             output = agenda.answer(plan, data, item["device_id"], item["device"], seen, fit)
@@ -19619,6 +19760,7 @@ class ChatSession:
             self._msg_tokens = []
             old_ws_id = self._ws_id
             self._ws_id = uuid.uuid4().hex
+            self.computer_view = None
             # A brand-new ws_id is the same class of identity change as a
             # non-fork resume(): the old workstream's participant state must
             # not leak into this empty one, its trust nonces must not carry

@@ -26,6 +26,13 @@ export class ComputerFeed {
     this.denied = false; // somebody else's Mac
     this.loading = null;
     this.again = false;
+    this.person = 0; // counts up when somebody else may sit here
+  }
+
+  forget() {
+    this.person++;
+    this.shot = null;
+    this.denied = false;
   }
 
   /** Fetch it; true if there is one to show.  Several calls at once are one. */
@@ -40,10 +47,13 @@ export class ComputerFeed {
   async load() {
     while (this.again && !this.denied) {
       this.again = false;
+      const { person } = this;
       try {
         const r = await authFetch(this.url, { cache: "no-store" });
-        if (r.status === 404) this.denied = true;
-        this.shot = (await r.json()).view || this.shot;
+        const { view } = await r.json();
+        if (person !== this.person) return false;
+        this.denied = r.status === 404;
+        this.shot = this.denied ? null : view || this.shot;
       } catch {
         return false; // the last one stays; the next step asks again
       }

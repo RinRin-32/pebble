@@ -295,6 +295,12 @@ def purge_orphan_conversations(conn: Any, ws_ids: list[str]) -> dict[str, int]:
     }
 
 
+def not_of_the_mac() -> Any:
+    """Rows that are not a result of ``computer``, nor one of an unknown tool."""
+    tool = conversations.c.tool_name
+    return sa.or_(conversations.c.role != "tool", sa.and_(tool.is_not(None), tool != "computer"))
+
+
 def attachment_to_content_part(att: dict[str, Any]) -> dict[str, Any] | None:
     """Convert a stored attachment row into an OpenAI-style content part.
 

@@ -125,6 +125,24 @@ class BrowserFeed {
     this.sync();
   }
 
+  /** Another person may sit here now: nothing of what the last one saw stays. */
+  forget() {
+    if (this.picture) this.picture.close();
+    Object.assign(this, {
+      picture: null,
+      owner: false,
+      held: { on: false, ready: false },
+      page: { url: "", title: "" },
+      state: "connecting",
+      waiting: [],
+    });
+    if (this.socket) this.renew();
+    for (const view of this.users) {
+      view.canvas.width = 0;
+      view.render(this);
+    }
+  }
+
   /** Connected exactly while somebody looks. */
   sync() {
     const wanted = this.views.size > 0 && !document.hidden;
@@ -272,6 +290,13 @@ function feedFor(ctx) {
     feeds.delete(key);
   }
   return feed;
+}
+
+/** Whether this person holds a browser they see: what they type is for its page. */
+export function holdsBrowser() {
+  return [...feeds.values()].some(
+    (feed) => feed.owner && feed.held.on && feed.views.size,
+  );
 }
 
 /**

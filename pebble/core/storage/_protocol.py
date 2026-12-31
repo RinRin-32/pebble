@@ -402,14 +402,16 @@ class StorageBackend(Protocol):
         """Return a single attachment row (with content bytes) or None."""
         ...
 
-    def attachment_referenced_in_ws(self, attachment_id: str, ws_id: str) -> bool:
+    def attachment_referenced_in_ws(
+        self, attachment_id: str, ws_id: str, *, mac_pictures: bool = False
+    ) -> bool:
         """True iff some conversations row in ``ws_id`` references ``attachment_id``.
 
         The committed-attachment ownership gate: the per-row ``ws_id`` /
         ``user_id`` scope columns are gone, so ``get_content`` for a committed
         blob is authorised by proving the requester (already gated to own
         ``ws_id``) has a turn in that workstream whose ``attachments`` ref-list
-        names the id.
+        names the id.  Results of ``computer`` count only with *mac_pictures*.
         """
         ...
 

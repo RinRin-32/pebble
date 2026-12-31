@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import itertools
 import os
 import re
 import secrets
@@ -46,6 +47,11 @@ _TIMEOUT = httpx.Timeout(300, connect=30)
 #: The only headers passed on, each way.
 _REQUEST_HEADERS = ("Accept", "Content-Type", "Content-Encoding", "Git-Protocol", "User-Agent")
 _RESPONSE_HEADERS = ("Content-Type", "Content-Encoding", "Cache-Control")
+#: Rest of the name when git asks for a repository whose name starts with ours.
+_LONGER_NAME = re.compile(r"([A-Za-z0-9._~-]+)(/info/refs\?service=git-[a-z]+-pack)")
+_NO_COMMIT = re.compile(rb"0+")
+#: An address of this proxy.  ``git pull`` writes it into merge messages.
+ADDRESS = re.compile(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]{43}/repo")
 _REPO_PATH = re.compile(r"(?:/[A-Za-z0-9._~-]+){2,}")
 
 
@@ -55,6 +61,8 @@ class GitAccess:
     env: dict[str, str]
     #: Puts the real address back into output and removes the token.
     clean: Callable[[str], str]
+    #: Whether a push went through here; None without a credential.
+    pushed: Callable[[], bool | None] = lambda: None
 
 
 def repo_base(url: str, host: str) -> str:
@@ -81,10 +89,16 @@ def _client() -> httpx.Client:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, base: str, cred: ResolvedCredential, *, push: bool) -> None:
+    def __init__(
+        self, base: str, cred: ResolvedCredential, *, push: bool, only_branch: str = ""
+    ) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.prefix = f"/{secrets.token_urlsafe(32)}/repo"
-        self.base = base
+        #: ``base`` moves with a renamed repository, ``asked`` is what git was told.
+        self.base = self.asked = base
+        self.only_ref = f"refs/heads/{only_branch}".encode() if only_branch else b""
+        self.pushed = False
+        self.token_refused = False
         self.services = (_FETCH, _PUSH) if push else (_FETCH,)
         self.closed = threading.Event()
         login = f"{git_user(cred)}:{cred.token}".encode()
@@ -137,6 +151,44 @@ class _Handler(BaseHTTPRequestHandler):
                 return rest
         return ""
 
+    def _longer_name(self) -> str:
+        """Real address if git wants a repository whose name starts with ours.
+
+        ``insteadOf`` compares beginnings, so ``owner/name-tools`` ends up here
+        when ``owner/name`` is the repository.  It is none of our business.
+        """
+        prefix = self.server.prefix
+        if self.command != "GET" or not self.path.startswith(prefix):
+            return ""
+        found = _LONGER_NAME.fullmatch(self.path[len(prefix) :])
+        if not found:
+            return ""
+        host = urlsplit(self.server.asked).netloc
+        other = self.server.asked + found[1]
+        return other + found[2] if repo_base(other, host) else ""
+
+    def _allowed_push(self, body: Iterator[bytes]) -> bytes:
+        """The start of a push that changes the approved branch only.
+
+        Raises PermissionError for any other.  See gitprotocol-pack(5): lines
+        of "old new ref", each with its length in front, up to "0000".
+        """
+        data = b""
+        at = 0
+        while True:
+            while len(data) < at + 4 or len(data) < at + int(data[at : at + 4], 16):
+                more = next(body, b"")
+                if not more or at > _CHUNK:
+                    raise PermissionError
+                data += more
+            size = int(data[at : at + 4], 16)
+            if size == 0:  # git first sends nothing but this, to try the login
+                return data
+            line = data[at + 4 : at + size].split(b"\0")[0].rstrip(b"\n").split(b" ")
+            if len(line) != 3 or line[2] != self.server.only_ref or _NO_COMMIT.fullmatch(line[1]):
+                raise PermissionError
+            at += size
+
     def _body(self) -> Iterator[bytes]:
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             while size := int(self.rfile.readline(100).split(b";")[0], 16):
@@ -154,16 +206,20 @@ class _Handler(BaseHTTPRequestHandler):
             size -= len(data)
             yield data
 
-    def _send(self, target: str) -> contextlib.AbstractContextManager[httpx.Response]:
+    def _send(
+        self, target: str, body: Iterator[bytes] | None = None
+    ) -> contextlib.AbstractContextManager[httpx.Response]:
         headers = {n: v for n in _REQUEST_HEADERS if (v := self.headers.get(n))}
-        headers["Authorization"] = self.server.authorization
+        # A public repository can be read without a token that has expired.
+        if not self.server.token_refused or _PUSH in target:
+            headers["Authorization"] = self.server.authorization
         # Passed through as it comes, so do not ask for more than git did.
         headers["Accept-Encoding"] = self.headers.get("Accept-Encoding") or "identity"
         return self.server.client.stream(
             self.command,
             self.server.base + target,
             headers=headers,
-            content=self._body() if self.command == "POST" else None,
+            content=body,
         )
 
     def _moved(self, response: httpx.Response, target: str) -> str:
@@ -176,16 +232,51 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _pass_on(self) -> None:
         target = self._target()
+        if not target and (other := self._longer_name()):
+            self.close_connection = True
+            self.send_response(302)
+            self.send_header("Location", other)
+            self.send_header("Content-Length", "0")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            return
         if not target or self.server.closed.is_set():
             self._refuse(403, "pebble: only the repository of this operation is available")
             return
         started = False
         try:
-            with self._send(target) as response:
+            body = self._body() if self.command == "POST" else None
+            pushing = body is not None and _PUSH in target
+            changes = pushing
+            if body is not None and pushing and self.server.only_ref:
+                try:
+                    start = self._allowed_push(body)
+                except (PermissionError, ValueError):
+                    self._refuse(403, "pebble: only the approved branch can be pushed")
+                    return
+                changes = start != b"0000"
+                body = itertools.chain([start], body)
+            with self._send(target, body) as response:
                 moved = self._moved(response, target)
-                if not moved:
+                again = (
+                    response.status_code == 401
+                    and self.command == "GET"
+                    and _PUSH not in target
+                    and not self.server.token_refused
+                )
+                if not moved and not again:
                     started = True
+                    if changes and response.is_success:
+                        self.server.pushed = True
                     self._answer(response)
+            if again:
+                self.server.token_refused = True
+                log.info("git_proxy.token_refused", repo=self.server.base)
+                with self._send(target) as response:
+                    moved = self._moved(response, target)
+                    if not moved:
+                        started = True
+                        self._answer(response)
             if moved:
                 self.server.base = moved
                 with self._send(target) as response:
@@ -242,9 +333,12 @@ def git_access(
     repo_url: str,
     *,
     push: bool = False,
+    only_branch: str = "",
     base_env: dict[str, str] | None = None,
 ) -> Iterator[GitAccess]:
     """Environment in which git can reach *repo_url* as *cred*.
+
+    With *push* it may also push, with *only_branch* nothing but that branch.
 
     Without a credential, or for a repository on another host, git runs without
     one: public repositories work, private ones fail.
@@ -255,7 +349,7 @@ def git_access(
         yield GitAccess(env, lambda text: redact_credential(text, cred))
         return
 
-    server = _Server(base, cred, push=push)
+    server = _Server(base, cred, push=push, only_branch=only_branch)
     config = ""
     try:
         config = _config_file(server.address, base)
@@ -269,7 +363,11 @@ def git_access(
         thread.start()
         address = server.address
         try:
-            yield GitAccess(env, lambda text: redact_credential(text.replace(address, base), cred))
+            yield GitAccess(
+                env,
+                lambda text: redact_credential(text.replace(address, base), cred),
+                lambda: server.pushed,
+            )
         finally:
             server.closed.set()
             server.shutdown()

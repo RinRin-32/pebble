@@ -18,6 +18,19 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A new approval card no longer takes the keys from somebody who types.** A card that
+  arrived while you typed into the browser you had taken over took the focus: the rest of
+  a password went into its feedback field, and Enter approved it. The focus now stays in
+  the browser, in a message you are writing and in any other field, and a card takes no
+  key in its first half second.
+- **Pictures of your Mac go only to you.** The export of a chat, the stored files and a
+  copy of a chat gave them to anybody who may read the chat. Others now get a short text
+  in their place.
+- A copy of a chat with files or pictures in it is saved. Before, it was empty after a
+  restart. The files themselves are not copied.
+- **`publish_work` pushes only the approved branch.** The card names it, the push goes to
+  the registered address, hooks of the worktree do not run, and the default branch is
+  refused.
 - **Agents no longer get the server's secrets handed to them.** Experiments, coding
   agents, and git in an agent's repository were started with the server's whole
   environment. They now get one without secrets; coding agents keep their login
@@ -55,7 +68,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 ### Added
 
 - **Agents can use apps on your Mac.** With the pebble Mac app connected, the
-  new `computer` tool opens apps, looks at one window, clicks and types. You are asked
+  new `computer` tool opens apps, looks at one window, clicks and types, also
+  several steps with one approval. You are asked
   before every click and keystroke, whatever is set to approve by itself, and
   only you can say yes, in a turn you wrote yourself. Every step is in the audit
   log. Migration 086. The new Devices tab lists your devices and disconnects
@@ -313,6 +327,15 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Binding a repository no longer deletes unpublished branches of other chats.** The
+  refresh of the shared mirror removed every branch the remote did not have. The remote's
+  branches are now kept apart, as `origin/<branch>`; existing mirrors are changed when a
+  node starts. In those, a plain `git push` also deleted branches on the remote.
+- **A chat's files can no longer end up in another repository.** Binding a second
+  repository kept the files of the first and published them to the second. It is refused
+  now, and the approval card of `publish_work` names the repository.
+- **A new worktree continues from the chat's branch if there is one**, instead of
+  resetting it and losing commits that were not pushed.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.

@@ -43,6 +43,15 @@
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   border: 0;
 }
+/* The larger one on a phone while an approval waits: in the page as well. */
+.live-window[data-form="half"] {
+  position: relative;
+  inset: auto;
+  flex: none;
+  width: auto;
+  height: 45dvh;
+  border-width: 1px 0 0;
+}
 /* In the page, so it can cover nothing. */
 .live-window[data-form="small"] {
   position: relative;
