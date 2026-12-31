@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from pebble.core.git_identity import DEFAULT_HOST, redact_credential
-from pebble.core.git_proxy import git_access, repo_base
+from pebble.core.git_proxy import ADDRESS, git_access, repo_base
 from pebble.core.log import get_logger
 
 if TYPE_CHECKING:
@@ -52,9 +52,10 @@ def _run(
     cred: ResolvedCredential,
     timeout: int = _TIMEOUT,
     push_to: str = "",
+    branch: str = "",
 ) -> str:
-    """Run git.  *push_to* is the repository it may push to with *cred*."""
-    with git_access(cred, push_to, push=True) as access:
+    """Run git.  It may push *branch* to *push_to* with *cred*, nothing else."""
+    with git_access(cred, push_to, push=bool(branch), only_branch=branch) as access:
         proc = subprocess.run(  # noqa: S603 - fixed binaries, list args, no shell
             args,
             cwd=str(cwd),
@@ -65,8 +66,12 @@ def _run(
             env=access.env,
         )
         out = access.clean((proc.stdout or "") + (proc.stderr or "")).strip()
+        pushed = access.pushed()
     if proc.returncode != 0:
         raise PublishError(f"{args[0]} {args[1] if len(args) > 1 else ''}: {out}"[:2000])
+    if branch and pushed is False and "Everything up-to-date" not in out:
+        # A setting of the worktree sent it somewhere else.
+        raise PublishError("git reported success, but nothing reached the registered repository")
     return out
 
 
@@ -91,31 +96,38 @@ def commit_all(cwd: Path, cred: ResolvedCredential, message: str) -> str:
     return _run(["git", "rev-parse", "--short", "HEAD"], cwd=cwd, cred=cred)
 
 
+def _refuse_proxy_address(cwd: Path, cred: ResolvedCredential, branch: str) -> None:
+    """``git pull`` names the address it used in the merge message: ours."""
+    log_new = ["git", "log", "--format=%B", f"refs/heads/{branch}", "--not", "--remotes"]
+    text = _run(log_new, cwd=cwd, cred=cred)
+    if ADDRESS.search(text):
+        raise PublishError(
+            "a merge message names a temporary local address, from `git pull`. Reword it "
+            "(`git commit --amend` if it is the last commit, else `git rebase -r`), and use "
+            "`git fetch` and `git merge` next time"
+        )
+
+
 def push_branch(cwd: Path, cred: ResolvedCredential, branch: str, repo_url: str) -> str:
-    """Push *branch* to origin, setting upstream on first push.
+    """Push *branch*, and nothing else, to *repo_url*, the registered address.
 
-    *repo_url* is the registered address.  The one in the worktree's config can
-    be edited by agents, so the credential does not follow it.
-
-    Worktrees hang off a ``git clone --mirror`` (see ``workspace``), whose
-    config sets ``remote.origin.mirror=true`` — and git refuses ANY refspec
-    push to a mirror remote ("--mirror can't be combined with refspecs"), so
-    every publish failed.  Override it for this one push only: the shared
-    mirror config stays as-is for the fetches that rely on it.
+    Not to ``origin``: agents can edit its address, also the one only for
+    pushing.  Hooks are off, they are files agents can write.
     """
+    _refuse_proxy_address(cwd, cred, branch)
     return _run(
         [
             "git",
             "-c",
-            "remote.origin.mirror=false",
+            "core.hooksPath=/dev/null",
             "push",
-            "-u",
-            "origin",
-            f"{branch}:refs/heads/{branch}",
+            repo_url,
+            f"refs/heads/{branch}:refs/heads/{branch}",
         ],
         cwd=cwd,
         cred=cred,
         push_to=repo_url,
+        branch=branch,
     )
 
 

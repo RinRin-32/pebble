@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -289,7 +290,7 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         name = binary = "sh"
 
         def build_command(self, prompt: str, **_: object) -> list[str]:
-            return ["sh", "-c", f"env > '{tmp_path}/seen'; echo ok"]
+            return ["sh", "-c", f"(env; cat $GIT_CONFIG_GLOBAL) > '{tmp_path}/seen'; echo ok"]
 
         def parse_line(self, line: str) -> list[AgentEvent]:
             return [AgentEvent(kind="text", text=line.strip())]
@@ -308,6 +309,55 @@ def test_dispatch_from_a_chat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     _assert_clean(seen)
     assert "GIT_AUTHOR_NAME=someone" in seen and "GIT_CONFIG_GLOBAL=" in seen
     assert "instance-token" not in seen and "users-token" not in seen
+    assert "insteadOf = https://github.com/o/r\n" in seen
+
+    # A lookup that fails means no login, not the instance's.
+    def broken(self: ChatSession) -> ResolvedCredential:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(ChatSession, "_publish_credential", broken)
+    item = session._prepare_dispatch_agent("c2", {"task": "go", "agent": "sh"})
+    item["execute"](item)
+    seen = (tmp_path / "seen").read_text()
+    assert "PATH=" in seen and "GIT_CONFIG_GLOBAL=" not in seen
+    assert "instance-token" not in seen
+
+
+class TestPublishWork:
+    """Only the branch on the card is pushed."""
+
+    @pytest.fixture
+    def session(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from pebble.core import publish, workspace
+        from pebble.core.session import ChatSession
+        from tests.test_session import _make_session
+
+        self.branch, self.pushed = "pebble/x", []
+        cred = ResolvedCredential("users-token", "github.com", "someone", "user")
+        monkeypatch.setattr(ChatSession, "_publish_credential", lambda self: cred)
+        monkeypatch.setattr(ChatSession, "_workspace_cwd", lambda self: str(tmp_path))
+        monkeypatch.setattr(workspace, "default_branch", lambda _id: "main")
+        monkeypatch.setattr(publish, "current_branch", lambda *_: self.branch)
+        monkeypatch.setattr(publish, "pending_changes", lambda *_: "")
+        monkeypatch.setattr(publish, "push_branch", lambda *a: self.pushed.append(a[2]))
+        return _make_session()
+
+    def test_the_card_names_the_branch(self, session: Any) -> None:
+        item = session._prepare_publish_work("c1", {"action": "push"})
+        assert item["needs_approval"] and "pebble/x" in item["header"]
+        item["execute"](item)
+        assert self.pushed == ["pebble/x"]
+
+    def test_a_branch_changed_after_the_approval(self, session: Any) -> None:
+        item = session._prepare_publish_work("c1", {"action": "push"})
+        self.branch = "release"
+        assert "Nothing was pushed" in item["execute"](item)[1]
+        assert not self.pushed
+
+    @pytest.mark.parametrize("branch", ["main", "HEAD"])
+    def test_not_the_default_branch(self, session: Any, branch: str) -> None:
+        self.branch = branch
+        assert "not pushed" in session._prepare_publish_work("c1", {"action": "pr"})["error"]
 
 
 def test_filter_helper_does_not_import_from_the_working_directory(

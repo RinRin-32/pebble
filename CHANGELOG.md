@@ -18,6 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **`publish_work` pushes only the approved branch.** The card names it, the push goes to
+  the registered address, hooks of the worktree do not run, and the default branch is
+  refused.
 - **Agents no longer get the server's secrets handed to them.** Experiments, coding
   agents, and git in an agent's repository were started with the server's whole
   environment. They now get one without secrets; coding agents keep their login
@@ -307,6 +310,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Binding a repository no longer deletes unpublished branches of other chats.** The
+  refresh of the shared mirror removed every branch the remote did not have. The remote's
+  branches are now kept apart, as `origin/<branch>`; existing mirrors are changed at the
+  next `bind_repo`.
 - **A closed browser is really closed.** The `browser` container kept Chromium
   and its cookies running after the agent or the idle timer closed it.
 - The side panel is visible on phones. It opened with no width.

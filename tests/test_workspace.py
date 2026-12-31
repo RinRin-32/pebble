@@ -21,6 +21,12 @@ def _run(*args: str, cwd: Path) -> None:
     subprocess.run(args, cwd=str(cwd), check=True, capture_output=True)
 
 
+def _out(*args: str, cwd: Path) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
 @pytest.fixture
 def origin(tmp_path: Path) -> Path:
     """A tiny upstream repo to mirror."""
@@ -248,6 +254,43 @@ class TestBaseRefFallback:
         assert workspace.default_branch("nosuchrepo") == ""
 
 
+class TestRefreshKeepsLocalWork:
+    def _new_commit(self, origin: Path) -> str:
+        _run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "n", "--allow-empty",
+             cwd=origin)  # fmt: skip
+        return _out("rev-parse", "HEAD", cwd=origin)
+
+    @pytest.mark.parametrize("old_mirror", [False, True])
+    def test_unpublished_branches_survive(self, origin: Path, old_mirror: bool) -> None:
+        if old_mirror:  # as made before branches were kept apart
+            path = workspace.mirror_path("r1")
+            path.parent.mkdir(parents=True)
+            _run("git", "clone", "-q", "--mirror", str(origin), str(path), cwd=origin)
+        else:
+            workspace.ensure_mirror("r1", str(origin))
+        wt = workspace.create_worktree("r1", "ws-a").path
+        _run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "work", "--allow-empty",
+             cwd=wt)  # fmt: skip
+        work = _out("rev-parse", "HEAD", cwd=wt)
+        newest = self._new_commit(origin)
+        workspace.ensure_mirror("r1", str(origin))
+        assert _out("rev-parse", "HEAD", cwd=wt) == work
+        # Another chat starts from the newest state, and the first can get it.
+        other = workspace.create_worktree("r1", "ws-b", base_ref="main").path
+        assert _out("rev-parse", "HEAD", cwd=other) == newest
+        assert _out("rev-parse", "origin/main", cwd=wt) == newest
+
+    def test_refresh_works_after_the_branch_was_published(self, origin: Path) -> None:
+        workspace.ensure_mirror("r1", str(origin))
+        info = workspace.create_worktree("r1", "ws-a")
+        _run("git", "push", "-q", str(origin), info.branch, cwd=info.path)
+        newest = self._new_commit(origin)
+        notes: list[str] = []
+        workspace.ensure_mirror("r1", str(origin), notes)
+        assert notes == []
+        assert _out("rev-parse", "origin/main", cwd=info.path) == newest
+
+
 class TestReaping:
     """Worktrees were never removed, so every bind leaked one forever.
 
@@ -420,6 +463,19 @@ class TestNoSilentInstanceFallback:
 
         with acting_user("u1", _Broken()):
             assert "could not resolve" in _git_denied.get()
+
+    def test_a_failed_lookup_does_not_become_the_instance(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from pebble.core.workspace import _git_cred, acting_user
+
+        def broken(*_: object, **__: object) -> None:
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr("pebble.core.git_identity.resolve_for_user", broken)
+        with acting_user("u1", _NoCredStore()):
+            cred = _git_cred.get()
+            assert cred is not None and not cred.ok
 
     def test_a_resolved_credential_leaves_no_denial(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from pebble.core.workspace import _git_denied, acting_user

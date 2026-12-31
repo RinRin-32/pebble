@@ -270,26 +270,48 @@ def _mirror_lock(mirror: Path, *, timeout: int = 120) -> Iterator[None]:
             os.close(fd)
 
 
-def ensure_mirror(repo_id: str, git_url: str) -> Path:
+#: The remote's branches, kept apart from those of the chats.  Mirrors made by
+#: ``clone --mirror`` had both in one place, and a refresh deleted every branch
+#: that was not pushed yet.
+_REMOTE_BRANCHES = "+refs/heads/*:refs/remotes/origin/*"
+
+
+def _separate_remote_branches(mirror: Path) -> None:
+    """Make ``git fetch`` in the worktrees safe, also for older mirrors."""
+    git_dir = ("--git-dir", str(mirror))
+    with _mirror_lock(mirror):
+        _git(*git_dir, "config", "--replace-all", "remote.origin.fetch", _REMOTE_BRANCHES)
+        _git(*git_dir, "config", "--replace-all", "remote.origin.mirror", "false")
+
+
+def ensure_mirror(repo_id: str, git_url: str, notes: list[str] | None = None) -> Path:
     """Create (or refresh) the bare mirror for *repo_id*.
 
     Idempotent: the first call clones, later calls fetch.  A fetch failure on an
     existing mirror is logged and swallowed — stale objects still let a worktree
     check out, which beats failing the whole dispatch because the remote blipped.
+    What the person should know about that is added to *notes*.
     """
     if git_url.startswith("-"):
         # A URL that looks like a flag would be parsed as one by git.
         raise WorkspaceError(f"refusing suspicious git url: {git_url!r}")
     path = mirror_path(repo_id)
-    if path.exists():
-        try:
-            _git("--git-dir", str(path), "fetch", "--prune", "origin", remote=git_url)
-        except WorkspaceError:
-            log.warning("workspace.mirror_fetch_failed", repo_id=repo_id, exc_info=True)
-        return path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    log.info("workspace.mirror_clone", repo_id=repo_id)
-    _git("clone", "--mirror", git_url, str(path), remote=git_url)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        log.info("workspace.mirror_clone", repo_id=repo_id)
+        _git("clone", "--bare", "--single-branch", git_url, str(path), remote=git_url)
+    try:
+        _separate_remote_branches(path)
+        # The registered address: agents can edit the one in the config.
+        fetch = ("fetch", "--prune", git_url, _REMOTE_BRANCHES)
+        _git("--git-dir", str(path), *fetch, remote=git_url)
+    except WorkspaceError as exc:
+        log.warning("workspace.mirror_fetch_failed", repo_id=repo_id, exc_info=True)
+        if notes is not None:
+            notes.append(
+                "Could not get the newest state, so this starts from an older copy and "
+                f"may miss recent commits. {exc}"
+            )
     return path
 
 
@@ -305,6 +327,17 @@ def default_branch(repo_id: str) -> str:
     except WorkspaceError:
         return ""
     return out.strip().rsplit("/", 1)[-1]
+
+
+def _find_ref(mirror: Path, name: str) -> str:
+    """*name* as the remote has it, else as a local ref or commit, else ""."""
+    if not name or name.startswith("-"):
+        return ""
+    for ref in (f"refs/remotes/origin/{name}", name):
+        with contextlib.suppress(WorkspaceError):
+            _git("--git-dir", str(mirror), "rev-parse", "--verify", f"{ref}^{{commit}}", timeout=30)
+            return ref
+    return ""
 
 
 def create_worktree(
@@ -342,18 +375,17 @@ def create_worktree(
         # A registered default_branch can disagree with the remote's real HEAD
         # ("main" vs "master"), which fails with an opaque "invalid reference".
         # Fall back to what the mirror actually has rather than surfacing that.
-        if base_ref and base_ref != "HEAD":
-            try:
-                _git("--git-dir", str(mirror), "rev-parse", "--verify", base_ref, timeout=30)
-            except WorkspaceError:
-                resolved = default_branch(repo_id)
+        start = _find_ref(mirror, base_ref) if base_ref != "HEAD" else ""
+        if not start:
+            fallback = default_branch(repo_id)
+            start = _find_ref(mirror, fallback) or "HEAD"
+            if base_ref not in ("", "HEAD"):
                 log.info(
                     "workspace.base_ref_fallback",
                     repo_id=repo_id,
                     requested=base_ref,
-                    resolved=resolved or "HEAD",
+                    resolved=start,
                 )
-                base_ref = resolved or "HEAD"
         _git(
             "--git-dir",
             str(mirror),
@@ -366,7 +398,7 @@ def create_worktree(
             "-B",
             target_branch,
             str(wt),
-            base_ref,
+            start,
         )
     _write_local_excludes(mirror)
     log.info("workspace.worktree_created", ws_id=ws_id, repo_id=repo_id, branch=target_branch)
