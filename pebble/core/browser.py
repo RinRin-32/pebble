@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import unquote_plus, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 import httpx
 
@@ -80,10 +80,18 @@ class BrowserClient:
 _DATA = re.compile(
     r"[A-Za-z0-9+=]{30}"  # one long run of characters
     r"|(?=[A-Za-z+=]*\d)[A-Za-z0-9+=]{20}"  # or a shorter one with digits, like a key
-    r"|\d[\d .-]{10,}\d"  # phone or card numbers
     r"|[^\s/@=&?]+@[^\s/@]+\.\w"  # a mail address
     r"|[\x00-\x1f\x7f]|%[0-9A-Fa-f]{2}"  # control characters, or encoded twice
 )
+# Phone and card numbers.  In a path only in their usual form, since the names of
+# papers, books and posts are full of digits.
+_NUMBER = re.compile(r"\d[\d .-]{10,}\d")
+_NUMBER_IN_PATH = re.compile(
+    r"\+\d[\d .-]{8,}\d|(?<![\w.-])0\d{1,3}[ -]\d{3,4}[ -]\d{4}(?!\d)"
+    r"|\d{4}[ -]\d{4}[ -]\d{4}[ -]\d{3,4}(?!\d)|(?<![A-Za-z\d])\d{15,16}(?!\d)"
+)
+_COMMIT = re.compile(r"(?<=/)[0-9a-f]{40}(?=/|$)")
+_CODE_HOSTS = ("github.com", "raw.githubusercontent.com", "gitlab.com")
 
 
 def carries_data(url: str) -> bool:
@@ -96,15 +104,19 @@ def carries_data(url: str) -> bool:
         host = parts.hostname or ""
     except ValueError:
         return True
-    rest = unquote_plus(url.split(parts.netloc, 1)[-1])
+    path = unquote(parts.path)
+    rest = unquote_plus(f"{parts.query} {parts.fragment}")
+    if host in _CODE_HOSTS:
+        path = _COMMIT.sub("", path)
     return bool(
         "@" in parts.netloc
         or len(url) > 300
         or len(parts.query) + len(parts.fragment) > 100
         or len(host) > 80
         or any(len(label) > 30 for label in host.split("."))
-        or _DATA.search(rest)
-        or _DATA.search(host)
+        or any(_DATA.search(part) for part in (host, path, rest))
+        or _NUMBER_IN_PATH.search(path)
+        or _NUMBER.search(rest)
     )
 
 

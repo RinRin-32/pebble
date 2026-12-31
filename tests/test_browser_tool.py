@@ -302,6 +302,24 @@ PLAIN = [
     "https://shop.example/search?q=red+shoes&page=2",
     "https://medium.example/@ann/a-story",
     "https://a.example:8443/x#part-2",
+    # Research
+    "https://arxiv.org/abs/2401.12345v2",
+    "https://doi.org/10.1038/s41586-021-03819-2",
+    "https://www.nature.com/articles/s41586-021-03819-2.pdf",
+    "https://dl.acm.org/doi/10.1145/3292500.3330701",
+    "https://www.sciencedirect.com/science/article/pii/S0140673620301835",
+    "https://pubmed.ncbi.nlm.nih.gov/33782455/",
+    "https://openreview.net/forum?id=YicbFdNTTy",
+    "https://books.example/isbn/978-0-13-468599-1",
+    "https://github.com/a/b/blob/0123456789abcdef0123456789abcdef01234567/src/main.rs#L10-L20",
+    "https://github.com/a/b/commit/0123456789abcdef0123456789abcdef01234567",
+    "https://stackoverflow.com/questions/11227809/why-is-processing-a-sorted-array-faster",
+    "https://x.example/ann/status/1789012345678901234",
+    "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=120s",
+    "https://docs.python.org/3/library/urllib.parse.html#urllib.parse.urlsplit",
+    "https://news.example/20261231/550e8400-e29b-41d4-a716-446655440000",
+    "https://de.wikipedia.org/wiki/Donaudampfschifffahrt",
+    "https://html.duckduckgo.com/html/?q=what+is+the+weather+like+in+osaka+in+january",
 ]
 ODD = [
     "https://a.example/?q=" + "word+" * 25,
@@ -311,6 +329,13 @@ ODD = [
     "https://a.example/" + "abcdefghij" * 3,
     "https://a.example/?tel=+81 90-1234-5678",
     "https://a.example/?card=4111%201111%201111%201111",
+    "https://a.example/0123456789abcdef0123456789abcdef01234567",
+    "https://a.example/x/4111111111111111",
+    "https://a.example/x/4111-1111-1111-1111",
+    "https://a.example/x/090-1234-5678",
+    "https://a.example/x/+819012345678",
+    "https://a.example/ann@mail.example",
+    "https://github.com/a/b/issues?q=0123456789abcdef0123456789abcdef01234567",
     "https://a.example/?u=ann%40mail.example",
     "https://a.example/?q=a%0Ab",
     "https://a.example/?q=%2541",
@@ -324,8 +349,9 @@ ODD = [
 
 @pytest.mark.parametrize("url", [*PLAIN, *ODD])
 def test_an_address_with_data_in_it_is_asked_in_auto(url: str) -> None:
-    item = {"func_name": "browser", "func_args": {"action": "open", "url": url}}
-    assert approval_mode.may_run_in_auto(item) is (url in PLAIN)
+    for name, args in (("browser", {"action": "open"}), ("web_fetch", {"question": "What?"})):
+        item = {"func_name": name, "func_args": {**args, "url": url}}
+        assert approval_mode.may_run_in_auto(item) is (url in PLAIN), name
 
 
 def test_the_model_is_told_when_it_lands_on_another_site(

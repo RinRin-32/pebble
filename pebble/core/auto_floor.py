@@ -76,6 +76,8 @@ _PEBBLE_CODE = str(Path(pebble.__file__).resolve().parent)
 _RUNS_COMMANDS = frozenset({"bash", "watch", "kb"})
 #: What these write is not something they read or send.
 _ONLY_PATH = frozenset({"write_file", "edit_file"})
+#: What they open could carry something out in the address.
+_OPENS = frozenset({"browser", "web_fetch"})
 #: These send work out by themselves.
 _ALWAYS = frozenset({"publish_work"})
 
@@ -100,8 +102,7 @@ def needs_person(item: dict[str, Any]) -> bool:
     if name in _ALWAYS:
         return True
     args = item.get("func_args")
-    address = args.get("url") if name == "browser" and isinstance(args, dict) else None
-    if address is not None and carries_data(str(address)):
+    if name in _OPENS and isinstance(args, dict) and carries_data(str(args.get("url", ""))):
         return True
     if name in _ONLY_PATH and isinstance(args, dict):
         args = args.get("path")

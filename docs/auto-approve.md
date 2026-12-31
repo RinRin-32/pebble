@@ -84,8 +84,9 @@ Whatever the judge says, you are asked about a call that
   computer, `nc` and the like, and `gh` commands that change something
 - pushes: `git push`, `publish_work`
 - touches pebble's own database, settings or files
-- opens an address in the browser that is long or carries unusual data, such as a
-  key, a phone number or a mail address
+- opens an address (`browser`, `web_fetch`) that is long or carries unusual data,
+  such as a key, a phone number or a mail address. Ordinary links, papers and code
+  do not ask
 - opens an address in the browser after you took it over, or after something was
   typed into a page, until it is closed
 - runs a script the judge cannot read whole. Scripts a command starts are shown
