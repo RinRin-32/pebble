@@ -42,7 +42,7 @@ def serve_ws(handler: Callable[[Any], Any]) -> tuple[int, Callable[[], None]]:
     ready, port = threading.Event(), [0]
 
     async def run() -> None:
-        async with serve(handler, "127.0.0.1", 0) as listening:
+        async with serve(handler, "127.0.0.1", 0, close_timeout=0.5) as listening:
             port[0] = next(iter(listening.sockets)).getsockname()[1]
             ready.set()
             await stop.wait()
