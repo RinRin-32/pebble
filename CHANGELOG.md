@@ -18,8 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
-- **Removing a person also ends what runs in their name.** Their schedules are switched off,
-  and their extra rights and stored GitHub token are deleted. Schedules of people who were
+- **Removing a person also ends what runs in their name.** Their schedules and the
+  watches in their chats are switched off, and their extra rights and stored GitHub token are
+  deleted. Schedules of people who were
   removed earlier are switched off when they are due, with the reason in the run history.
 - **Watches on a node are only for the chat's owner** and for people with `admin.watches`.
   Before, everybody who may write could list them and cancel any of them.
@@ -426,6 +427,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 - **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
   list, because pebble looked for them in the wrong place of its answer.
+- **Adding an MCP server from the public list takes the version shown.** Before, it took the
+  first one of that name, often an old one. The API has a `version` for this; without it the
+  latest is taken. Packages that need arguments or do not talk over stdio are not offered.
 - **Chat is highlighted on the home page when it is picked,** in orange, as the other three
   kinds already were in their colours.
 - **Binding a repository no longer deletes unpublished branches of other chats.** The

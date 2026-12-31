@@ -153,6 +153,18 @@ def test_reading_the_tools_again_names_the_nodes_that_failed() -> None:
     assert run["said"] == ["This did not work on two"]
 
 
+@pytest.mark.parametrize(
+    ("results", "said"),
+    [({}, "No node answered"), ({"one": {"status": "skipped"}}, "Busy with it already: one")],
+)
+def test_what_no_node_did_is_not_called_done(results: dict[str, Any], said: str) -> None:
+    replies = {_SERVERS + p: {"results": results} for p in ("/files/refresh", "/reload")}
+    assert _run("mcp-files1", 'await press("Read");', _server(), replies=replies)["said"] == [said]
+    assert _run("mcp", 'await press("Send: to the nodes");', _server(), replies=replies)[
+        "said"
+    ] == [said]
+
+
 def test_taking_back_the_accounts_asks_and_says_what_it_does() -> None:
     server = _remote(auth_type="oauth_user", consented_users_count=2)
     run = _run("mcp-files1", 'await press("Take back");', server)
@@ -374,6 +386,7 @@ def test_the_public_list_warns_and_what_needs_nothing_is_added_at_once() -> None
     assert url == _REGISTRY + "/install"
     assert body == {
         "registry_name": "io.x/files",
+        "version": "2.0",
         "source": "remote",
         "index": 0,
         "variables": {},
@@ -391,6 +404,17 @@ def test_a_program_is_never_added_without_saying_that_it_runs_on_the_nodes() -> 
     assert "downloads @x/files and runs it with npx on all nodes" in run["asks"]
     assert (run["sent"][0][2]["source"], run["sent"][0][2]["index"]) == ("package", 0)
     assert _find('await press("Add: Files");', _found(packages=[package]))["sent"] == []
+
+
+def test_the_question_names_the_version_that_runs_and_what_cannot_start_is_left_out() -> None:
+    good = {"registry_type": "npm", "identifier": "good", "version": "2.1"}
+    bad = {"registry_type": "npm", "identifier": "bad", "problem": "Package needs arguments"}
+    steps = 'await press("Add: Files");'
+    run = _find(steps, _found(packages=[bad, good]), _found(title="Box", packages=[bad]))
+    assert "downloads good 2.1 and" in run["text"]
+    assert "Box" not in run["text"] and "bad" not in run["text"]
+    assert "Left out: 1 that pebble cannot start from here" in run["text"]
+    assert "Left out" not in _find("", _found(packages=[good]))["text"]
 
 
 def test_only_packages_pebble_can_run_are_offered() -> None:

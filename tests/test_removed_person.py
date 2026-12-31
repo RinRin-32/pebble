@@ -171,6 +171,18 @@ def test_who_may_cancel_a_watch(
     assert bool(watches.get_watch("w-ben")["active"]) is (status == 403)
 
 
+def test_removing_a_person_ends_the_watches_in_their_chats(watches: Any) -> None:
+    for name in ("w-ann", "w-ben"):
+        watches.update_watch(name, next_poll="2020-01-01T00:00:00")
+    watches.delete_user("ben")
+    gone = watches.get_watch("w-ben")
+    assert not gone["active"] and not gone["next_poll"]
+    assert watches.get_watch("w-ann")["active"]
+    # What the watch runner works from.
+    due = watches.list_due_watches("2025-01-01T00:00:00")
+    assert [w["watch_id"] for w in due] == ["w-ann"]
+
+
 def test_taking_over_needs_more_than_owning_the_chat(watches: Any) -> None:
     chats = SimpleNamespace(get=lambda _ws: None)
     for scopes, may in ((("write",), False), (("write", "approve"), True)):

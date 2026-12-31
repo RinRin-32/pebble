@@ -25,6 +25,8 @@ Each result has its description, how it runs (somewhere else, or as a program fr
 
 pebble then opens the page of the new server, which shows whether it connects. If there is a newer version than yours, the list says so; delete the server and add it again to get it.
 
+"Add" takes exactly the version shown, or refuses when the registry no longer has it. Not offered are kinds pebble cannot run (such as `oci`), packages that do not talk over stdio, and packages that need arguments to start; the page says how many it left out. Add those by hand.
+
 ## Configuration
 
 ### Registry URL
@@ -73,6 +75,7 @@ POST /v1/api/admin/mcp-registry/install
 ```json
 {
   "registry_name": "io.example/mcp-server",
+  "version": "1.2.0",
   "source": "remote",
   "index": 0,
   "name": "",
@@ -85,6 +88,7 @@ POST /v1/api/admin/mcp-registry/install
 | Field | Required | Description |
 |-------|----------|-------------|
 | `registry_name` | Yes | Server name from registry search results. |
+| `version` | No | Exactly this version; `404` if there is none. Empty: the latest. |
 | `source` | Yes | `"remote"` (streamable-http) or `"package"` (npm/pypi). |
 | `index` | No | Which remote or package entry to use (default `0`). |
 | `name` | No | Custom server name. Auto-derived from registry name if empty. |
