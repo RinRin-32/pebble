@@ -377,6 +377,7 @@
       lead: "Access for scripts and other programs.",
       icon: "M12 14a4 4 0 1 1-8 0a4 4 0 1 1 8 0M11 11l8-8M16 6l3 3",
       tabs: { tokens: "API tokens" },
+      load: "loadTokens",
     },
     {
       id: "chat-apps",
@@ -384,6 +385,7 @@
       lead: "Whose Discord or Slack account belongs to whom.",
       icon: "M4 5h16v11H10l-5 4v-4H4z",
       tabs: { channels: "Chat apps" },
+      load: "loadChatApps",
     },
     {
       id: "agents",
@@ -589,11 +591,16 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role)-([\w-]+)$/.exec(id);
-      if (one && mayOpen(one[1] + "s"))
-        return one[1] === "user"
-          ? window.personPage(id, one[2])
-          : window.rolePage(id, one[2]);
+      const one = /^(user|role|tokens|chat-apps)-([\w-]+)$/.exec(id);
+      if (one) {
+        const [tab, page] = {
+          user: ["users", window.personPage],
+          role: ["roles", window.rolePage],
+          tokens: ["tokens", window.tokensPage],
+          "chat-apps": ["channels", window.chatAppsPage],
+        }[one[1]];
+        return mayOpen(tab) ? page(id, one[2]) : null;
+      }
       if (id === EVERYONES_VOICES.id)
         return holds("admin.models") ? EVERYONES_VOICES : null;
       const pages = this.groups().flatMap((g) => g.pages);

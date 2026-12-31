@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -86,7 +87,7 @@ def _run(
     known = _ANSWERS | {f"{_BEN}/{name}": data for name, data in answers.items()}
     code = "".join(
         (_ROOT / "console/static" / name).read_text("utf-8")
-        for name in ("people_settings.js", "role_settings.js")
+        for name in ("people_settings.js", "role_settings.js", "access_settings.js")
     )
     return _node(  # type: ignore[no-any-return]
         f"""
@@ -127,7 +128,7 @@ def _run(
           input.checked = !input.checked;
           input.on.change?.();
         }};
-        const pick = (value) => root.all().find((e) => e.value === value).on.change();
+        const pick = (value) => root.all().find((e) => e.type === "radio" && e.value === value).on.change();
         const fill = (label, value) => {{
           const input = root.all().find((e) => e.tag === "label" && e.kids[0].own === label).kids[1];
           input.value = value;
@@ -162,11 +163,13 @@ def test_a_persons_page_shows_everything() -> None:
 
 
 def test_pages_of_one_person_or_role_need_the_right() -> None:
-    probe = "const ids = ['user-ben', 'role-op', 'users', 'roles'];"
+    probe = (
+        "const ids = ['user-ben', 'tokens-ben', 'chat-apps-ben', 'role-op', 'channels', 'roles'];"
+    )
     probe += "said.push(ids.filter((id) => TS_SETTINGS.find(id)));"
     for rights, open_ in (
         ("read", []),
-        ("read,admin.users", ["user-ben", "users"]),
+        ("read,admin.users", ["user-ben", "tokens-ben", "chat-apps-ben", "channels"]),
         ("read,admin.roles", ["role-op", "roles"]),
     ):
         assert _run("users", probe, rights=rights)["said"][0] == open_
@@ -252,7 +255,7 @@ def test_a_token_for_somebody_else_goes_to_their_route() -> None:
 
 def test_their_tokens_and_chat_apps_open_at_the_person() -> None:
     steps = "await press('Show: API tokens'); await press('Show: Chat apps');"
-    assert _run("user-ben", steps)["opened"] == [["tokens", "ben"], ["channels", "ben"]]
+    assert _run("user-ben", steps)["opened"] == ["tokens-ben", "chat-apps-ben"]
 
 
 def test_a_part_that_does_not_load_can_not_be_changed() -> None:
@@ -292,3 +295,94 @@ def test_a_new_role() -> None:
     steps = "fill('Name', 'Night Shift!'); tick('Read'); await press('Add');"
     (sent,) = _run("role-new", steps)["sent"]
     assert sent[2] == {"name": "night-shift", "display_name": "Night Shift!", "permissions": "read"}
+
+
+# ----- API tokens and chat apps -----
+_TOKENS = {
+    "tokens": [
+        {
+            "token_id": "t1",
+            "token_prefix": "ts_ab",
+            "name": "Old script",
+            "scopes": "write, read",
+            "created": "2001-01-01T00:00:00",
+            "expires": "2002-01-01T00:00:00",
+        },
+        {
+            "token_id": "t2",
+            "token_prefix": "ts_cd",
+            "name": "",
+            "scopes": "read,special",
+            "created": "2001-01-01T00:00:00",
+            "expires": None,
+        },
+    ]
+}
+_FOR = "fill('What it is for', ' backup ');"
+
+
+@pytest.mark.parametrize("entry", ["tokens", "chat-apps"])
+def test_choose_a_person_first(entry: str) -> None:
+    steps = "shown().filter((e) => e.tag === 'button')[1].on.click();"
+    assert _run(entry, steps)["opened"] == [f"{entry}-ben"]
+
+
+def test_tokens_in_plain_words() -> None:
+    out = _run("tokens-ben", "await press('Revoke: Old script');", tokens=_TOKENS)
+    assert out["heads"][0] == "Ben"
+    assert "Read and write, ts_ab" in out["text"] and "ended " in out["text"]
+    assert "read,special, ts_cd" in out["text"] and "never ends" in out["text"]
+    assert out["sent"] == [["DELETE", "/v1/api/admin/tokens/t1", None]]
+
+
+def test_the_servers_times_are_utc() -> None:
+    """Read as local time, a token would end hours too early or too late."""
+    end = (datetime.now(UTC) + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M:%S")
+    token = _TOKENS["tokens"][1] | {"expires": end}
+    steps = (
+        "process.env.TZ = 'Asia/Tokyo'; TS_SETTINGS.find('tokens-ben').render(root); await wait();"
+    )
+    out = _run("tokens-ben", steps, tokens={"tokens": [token]})
+    assert "ends " in out["text"]
+
+
+def test_a_new_token_may_only_read_and_ends_by_itself() -> None:
+    steps = "await press('Make a token');" + _FOR + "await press('Make it');"
+    out = _run("tokens-ben", steps, tokens={"tokens": [], "token": "ts_once"})
+    body = {"name": "backup", "scopes": "read", "expires_days": 90}
+    assert out["sent"] == [["POST", f"{_BEN}/tokens", body]]
+    steps = "await press('Make a token'); pick('read,write,approve'); pick('');" + _FOR
+    out = _run("tokens-ben", steps + "await press('Make it');", tokens={"tokens": []})
+    assert out["sent"][0][2] == {"name": "backup", "scopes": "read,write,approve"}
+    out = _run("tokens-ben", "await press('Make a token'); await press('Make it');")
+    assert out["sent"] == [] and "Say what it is for" in out["text"]
+
+
+def test_a_new_token_is_shown_once() -> None:
+    see = "said.push(root.all().some((e) => e.value === 'ts_once'));"
+    steps = "await press('Make a token');" + _FOR + "await press('Make it');"
+    steps += see + "await press('Done');" + see
+    out = _run("tokens-ben", steps, tokens={"tokens": [], "token": "ts_once"})
+    assert out["said"] == [True, False] and "ts_once" not in out["text"]
+
+
+def test_chat_apps() -> None:
+    account = {"channel_type": "discord", "channel_user_id": "1/2", "created": "2001-01-01"}
+    known = {"channels": [account]}
+    out = _run("chat-apps-ben", "await press('Unlink: Discord 1/2');", channels=known)
+    assert out["sent"] == [["DELETE", "/v1/api/admin/channels/discord/1%2F2", None]]
+    steps = "await press('Link an account'); pick('slack');"
+    steps += "fill('Their user ID in that app', ' U1 '); await press('Link');"
+    out = _run("chat-apps-ben", steps, channels=known)
+    body = {"channel_type": "slack", "channel_user_id": "U1"}
+    assert out["sent"] == [["POST", f"{_BEN}/channels", body]]
+    out = _run("chat-apps-ben", steps, channels=known, refuse="/channels")
+    assert "No, not this" in out["text"] and out["said"] == []
+
+
+@pytest.mark.parametrize("page", ["tokens-gone", "chat-apps-gone"])
+def test_a_person_who_is_gone(page: str) -> None:
+    gone = "/v1/api/admin/users/gone"
+    _ANSWERS.setdefault(f"{gone}/tokens", {"tokens": []})
+    _ANSWERS.setdefault(f"{gone}/channels", {"channels": []})
+    assert "not there any more" in _run(page)["text"]

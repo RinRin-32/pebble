@@ -85,6 +85,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;
   before, it said "Roles updated". The list of users in the API now has their roles.
+- **API tokens and chat apps in the settings**, one page per person. A new token may only
+  read and ends after 90 days unless you choose otherwise; before, it could do everything
+  and never ended.
 - **Settings behind your icon**, on the computer and the phone: look, voice, approvals,
   devices, GitHub and account in one place. Admins find the administration there too;
   for everybody else it is not shown. Voice, Approvals and Devices moved there from the

@@ -37,8 +37,7 @@ function mkEl(id) {
            querySelectorAll() { return []; }, addEventListener() {},
            setAttribute() {}, getAttribute() { return ''; }, style: {} };
 }
-['admin-token-user', 'admin-channel-user', 'audit-user-filter',
- 'admin-users-table'].forEach(function (i) { els[i] = mkEl(i); });
+['first-picker', 'second-picker', 'audit-user-filter'].forEach(function (i) { els[i] = mkEl(i); });
 global.document = {
   getElementById: (id) => els[id] || null,
   createElement: () => ({ value: '', textContent: '' }),
@@ -78,9 +77,9 @@ class TestPickersLoadTheirOwnUsers:
         """The exact reported bug: open API/tokens first, get an empty list."""
         out = _run(
             """
-            _populateTokenUserSelect();
+            _fillUserSelect('first-picker', 'Select user...');
             setTimeout(function () {
-              console.log(JSON.stringify({ n: els['admin-token-user'].children.length }));
+              console.log(JSON.stringify({ n: els['first-picker'].children.length }));
             }, 40);
             """
         )
@@ -89,9 +88,9 @@ class TestPickersLoadTheirOwnUsers:
     def test_the_channel_picker_populates_on_its_own(self) -> None:
         out = _run(
             """
-            _populateChannelUserSelect();
+            _fillUserSelect('second-picker', 'Select user...');
             setTimeout(function () {
-              console.log(JSON.stringify({ n: els['admin-channel-user'].children.length }));
+              console.log(JSON.stringify({ n: els['second-picker'].children.length }));
             }, 40);
             """
         )
@@ -102,12 +101,12 @@ class TestPickersLoadTheirOwnUsers:
         # choice mid-interaction is its own kind of jank.
         out = _run(
             """
-            _populateTokenUserSelect();
+            _fillUserSelect('first-picker', 'Select user...');
             setTimeout(function () {
-              els['admin-token-user'].value = 'u2';
-              _populateTokenUserSelect();
+              els['first-picker'].value = 'u2';
+              _fillUserSelect('first-picker', 'Select user...');
               setTimeout(function () {
-                console.log(JSON.stringify({ v: els['admin-token-user'].value }));
+                console.log(JSON.stringify({ v: els['first-picker'].value }));
               }, 40);
             }, 40);
             """
@@ -124,8 +123,8 @@ class TestItDoesNotStampede:
         """
         out = _run(
             """
-            _populateTokenUserSelect();
-            _populateChannelUserSelect();
+            _fillUserSelect('first-picker', 'Select user...');
+            _fillUserSelect('second-picker', 'Select user...');
             _fillUserSelect('audit-user-filter', 'All users');
             setTimeout(function () {
               console.log(JSON.stringify({ fetches: fetches,
@@ -139,10 +138,10 @@ class TestItDoesNotStampede:
     def test_a_warm_cache_costs_no_request(self) -> None:
         out = _run(
             """
-            _populateTokenUserSelect();
+            _fillUserSelect('first-picker', 'Select user...');
             setTimeout(function () {
               fetches = 0;
-              _populateChannelUserSelect();
+              _fillUserSelect('second-picker', 'Select user...');
               setTimeout(function () {
                 console.log(JSON.stringify({ fetches: fetches }));
               }, 40);
@@ -158,12 +157,12 @@ class TestFailureKeepsTheLastGoodList:
         stale one: the operator cannot tell which happened."""
         out = _run(
             """
-            _populateTokenUserSelect();
+            _fillUserSelect('first-picker', 'Select user...');
             setTimeout(function () {
               global.authFetch = function () { return Promise.reject(new Error('offline')); };
-              _fillUserSelect('admin-token-user', 'Select user...');
+              _fillUserSelect('first-picker', 'Select user...');
               setTimeout(function () {
-                console.log(JSON.stringify({ n: els['admin-token-user'].children.length }));
+                console.log(JSON.stringify({ n: els['first-picker'].children.length }));
               }, 40);
             }, 40);
             """

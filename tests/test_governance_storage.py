@@ -112,6 +112,13 @@ class TestRoleCRUD:
         db.assign_role("u2", "r1")
         assert db.role_names_by_user() == {"u1": ["Editors", "Writers"], "u2": ["Writers"]}
 
+    def test_a_taken_chat_account_names_its_person(self, db):
+        from pebble.console.server import _linked_to
+
+        db.create_user("u1", "alice", "Alice", "$2b$hash")
+        assert _linked_to(db, {"user_id": "u1"}).endswith("linked to Alice")
+        assert _linked_to(db, {"user_id": "gone"}).endswith("linked to somebody")
+
     def test_assign_role_idempotent(self, db):
         db.create_role("r1", "editor", "Editor", "read,write", builtin=False, org_id="")
         db.create_user("u1", "alice", "Alice", "$2b$hash")

@@ -119,8 +119,8 @@ interact with the bot. Unlinked users' messages are silently ignored.
    `channel_users` mapping is created.
 4. The user can now @mention the bot or use slash commands.
 
-An admin can also force-link or unlink users via the console admin panel
-(Admin > Channels tab).
+An admin can also force-link or unlink users in the console
+(Settings > Chat apps).
 
 ---
 
@@ -267,8 +267,7 @@ Passing both starts both adapters in the same process.
   turnstone `user_id`
 - Self-service linking via the `/link` slash command (modal input, not
   visible in Discord audit logs)
-- Admin can force-link or unlink via the console admin panel (Admin >
-  Channels tab). Unlinking uses a styled confirmation modal.
+- Admin can force-link or unlink in the console (Settings > Chat apps)
 - Unlinked users' messages are silently dropped
 - A user can be linked across multiple platforms (e.g. Discord + Slack)
 

@@ -6057,6 +6057,11 @@ async def admin_list_channels(request: Request) -> JSONResponse:
     return JSONResponse({"channels": channels})
 
 
+def _linked_to(storage: Any, link: dict[str, Any]) -> str:
+    user = storage.get_user(link["user_id"])
+    return f"This account is already linked to {user['display_name'] if user else 'somebody'}"
+
+
 async def admin_create_channel(request: Request) -> JSONResponse:
     """POST /v1/api/admin/users/{user_id}/channels — link a channel account."""
     from pebble.core.auth import require_permission
@@ -6094,7 +6099,7 @@ async def admin_create_channel(request: Request) -> JSONResponse:
     existing = storage.get_channel_user(channel_type, channel_user_id)
     if existing is not None:
         return JSONResponse(
-            {"error": f"Channel user already linked to user {existing['user_id']}"},
+            {"error": _linked_to(storage, existing)},
             status_code=409,
         )
 
@@ -6105,7 +6110,7 @@ async def admin_create_channel(request: Request) -> JSONResponse:
     # Guard against race: another request may have claimed this channel_user_id.
     if result.get("user_id") != user_id:
         return JSONResponse(
-            {"error": f"Channel user already linked to user {result['user_id']}"},
+            {"error": _linked_to(storage, result)},
             status_code=409,
         )
 

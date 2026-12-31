@@ -135,7 +135,9 @@
 }
 .set-head {
   display: flex;
+  align-items: center;
   gap: 16px;
+  margin-bottom: 26px;
 }
 .set-head h2 {
   color: var(--ink);
@@ -163,7 +165,7 @@
   font-size: 17px;
 }
 .set-lead {
-  margin: 4px 0 26px;
+  margin: 4px 0 0;
   color: var(--ink-3);
 }
 .set-body h3 {
@@ -522,8 +524,11 @@ label.set-row {
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .set-head {
+    margin-bottom: 18px;
+  }
   .set-lead {
-    margin: 4px 4px 18px;
+    margin: 4px 4px 0;
     font-size: 15px;
   }
   .set-row {

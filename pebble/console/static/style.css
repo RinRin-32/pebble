@@ -834,18 +834,6 @@
   grid-template-columns: 140px 1fr 100px 80px;
 }
 
-/* Tokens grid: PREFIX | NAME | SCOPES | CREATED | EXPIRES | ACTIONS */
-#admin-tokens .admin-colheaders,
-#admin-tokens .admin-row {
-  grid-template-columns: 100px 1fr 160px 100px 100px 80px;
-}
-
-/* Channels grid: CHANNEL | EXTERNAL ID | LINKED | ACTIONS */
-#admin-channels .admin-colheaders,
-#admin-channels .admin-row {
-  grid-template-columns: 100px 1fr 100px 80px;
-}
-
 /* TLS grid: DOMAIN | SANS | ISSUED | EXPIRES | ACTIONS */
 #admin-tls .admin-colheaders,
 #admin-tls .admin-row {
@@ -898,18 +886,6 @@
 .scope-approve {
   color: var(--accent);
   border-color: var(--accent-dim);
-}
-/* Per-platform channel badges first — a row uses scope-discord OR
-   scope-slack OR (for unknown platforms) the generic scope-channel
-   fallback below.  Source order matters less now that the per-platform
-   classes are exclusive of scope-channel; keeping it tidy regardless. */
-.scope-discord {
-  color: var(--discord);
-  border-color: var(--discord-glow);
-}
-.scope-slack {
-  color: var(--slack);
-  border-color: var(--slack-glow);
 }
 .scope-channel {
   color: var(--magenta);
@@ -1851,19 +1827,7 @@ h3.skill-spec-heading {
   .admin-col-created {
     display: none;
   }
-  #admin-tokens .admin-colheaders,
-  #admin-tokens .admin-row {
-    grid-template-columns: 80px 1fr 100px 80px;
-  }
-  .admin-col-created,
-  .admin-col-expires {
-    display: none;
-  }
-  #admin-channels .admin-colheaders,
-  #admin-channels .admin-row {
-    grid-template-columns: 80px 1fr 80px;
-  }
-  #admin-channels .admin-col-created {
+  .admin-col-created {
     display: none;
   }
   #admin-schedules .admin-colheaders,

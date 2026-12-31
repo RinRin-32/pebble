@@ -415,8 +415,8 @@
     });
   }
 
-  function show(label, tab, id) {
-    return button("Show", () => window.TS_SHELL.openAdmin(tab, id), {
+  function show(label, entry, id) {
+    return button("Show", () => settings().open(entry + "-" + id), {
       name: label,
     });
   }
@@ -441,7 +441,7 @@
       );
       return [
         row("Chat apps", types.length ? types.join(", ") + " linked" : "None linked", [
-          show("Chat apps", "channels", id),
+          show("Chat apps", "chat-apps", id),
         ]),
       ];
     });

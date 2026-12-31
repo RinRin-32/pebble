@@ -454,7 +454,7 @@ def test_each_settings_page_has_its_script() -> None:
     after = scripts[scripts.index("settings_pages.js") + 1 :]
     code = "".join((_ROOT / "console/static" / name).read_text("utf-8") for name in after)
     pages = _PAGES.read_text("utf-8")
-    loaders = re.findall(r"window\.(load\w+)\(root|load: \"(load\w+)\"|window\.(\w+Page)\(", pages)
+    loaders = re.findall(r"window\.(load\w+)\(root|load: \"(load\w+)\"|window\.(\w+Page)\b", pages)
     loaders = ["".join(found) for found in loaders]
     assert "loadPeople" in loaders and "rolePage" in loaders
     assert "loadBrowserLogins" in loaders
