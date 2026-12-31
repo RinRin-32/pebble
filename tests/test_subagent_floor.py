@@ -70,7 +70,10 @@ class Chat:
         )
         turns = [Turn.user("go")]
         work = threading.Thread(
-            target=self.session._run_agent, args=(turns,), kwargs={"tools": TASK_AGENT_TOOLS}
+            target=self.session._run_agent,
+            args=(turns,),
+            kwargs={"tools": TASK_AGENT_TOOLS},
+            daemon=True,  # a failed check must not leave pytest waiting for the card
         )
         work.start()
         stop = time.monotonic() + 20
