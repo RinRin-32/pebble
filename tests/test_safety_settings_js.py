@@ -140,6 +140,18 @@ def test_taking_a_protection_away_is_explained_and_asked_about(
     assert run["asked"] == [] and len(run["sent"]) == 1
 
 
+@pytest.mark.parametrize(("value", "asks"), [("0", 1), ("0.79", 1), ("0.8", 0), ("0.9", 0)])
+def test_a_model_that_need_not_be_sure_is_asked_about(value: str, asks: int) -> None:
+    name = "How sure the model must be"
+    red = """const red = () => root.all().filter((e) => e.className?.includes("set-danger")).length;
+        out.before = red();"""
+    steps = f"{red} await set('{name}', '{value}'); out.after = red(); await press('Save: {name}');"
+    stored = {"judge.confidence_threshold": 0.95}
+    run = _run("safety", steps, stored=stored, agree=False)
+    assert (len(run["asked"]), len(run["sent"])) == (asks, 1 - asks)
+    assert run["after"] - run["before"] == asks and "need not be sure" in run["text"]
+
+
 def test_the_models_are_here_only_for_who_cannot_choose_them_under_models() -> None:
     assert "Model that judges steps" in _run("safety")["text"]
     run = _run("safety", rights="admin.judge,admin.models,admin.settings")
@@ -165,16 +177,40 @@ def test_the_page_counts_and_leads_to_the_lists() -> None:
     assert run["opened"] == ["safety-steps"]
 
 
-def test_the_rules_stand_in_the_order_they_are_looked_at() -> None:
-    rules = [
-        _rule("low", tier="low"),
-        _rule("second", priority=1),
-        _rule("first", priority=9),
-        _rule("mid", tier="medium", risk_level="critical"),
-    ]
+def test_the_rules_stay_in_the_order_of_the_server() -> None:
+    rules = [_rule("one", tier="low"), _rule("two", priority=1), _rule("three", priority=9)]
     text = _run("safety-steps", rules=rules)["text"].split("|")
-    names = [t for t in text if t in {"low", "second", "first", "mid"}]
-    assert names == ["first", "second", "mid", "low"]
+    assert [t for t in text if t in {"one", "two", "three"}] == ["one", "two", "three"]
+
+
+_WRONG = {"text_error": "Only these"}
+
+
+def test_a_rule_with_a_mistake_is_marked_until_its_text_is_saved() -> None:
+    rules = [_rule("old", rule_id="9", **_OWN, **_WRONG), _rule("fine", text_error="")]
+    assert "1 with a mistake" in _run("safety", rules=rules)["text"]
+    assert _run("safety-steps", rules=rules)["text"].count("has a mistake") == 1
+    assert "mistake" not in _run("safety-steps-fine", rules=rules)["text"]
+    steps = """out.before = visible(root).map((e) => e.own).join("|");
+        await tick("Switched on"); root.all().find((e) => e.type === "checkbox").on.change(); await wait();
+        out.off = visible(root).map((e) => e.own).join("|"); await press("Save");"""
+    run = _run("safety-steps-old", steps, rules, replies={_RULES + "/9": {"enabled": False}})
+    assert "every step it fits fails. Only these" in run["before"]
+    assert "would fail" in run["off"] and "mistake" not in run["text"]
+
+
+@pytest.mark.parametrize("page", ["safety-steps-rm-root", "safety-results-keys"])
+def test_switching_off_a_built_in_one_asks_first(page: str) -> None:
+    flip = """await tick("Switched on");
+        root.all().find((e) => e.type === "checkbox").on.change(); await wait();
+        out.on = root.all().find((e) => e.type === "checkbox").checked;"""
+    run = _run(page, flip, agree=False)
+    assert "Switch off " in run["asked"][0] and run["sent"] == [] and run["on"] is True
+    assert len(_run(page, flip)["sent"]) == 1
+    off = {"rules": [_rule(enabled=False)], "patterns": [_pattern(enabled=False)]}
+    assert _run(page, flip, **off)["asked"] == []
+    own = {"rules": [_rule(rule_id="9", **_OWN)], "patterns": [_pattern(pattern_id="9", **_OWN)]}
+    assert _run(page, flip, **own)["asked"] == []
 
 
 def test_the_list_can_be_searched() -> None:

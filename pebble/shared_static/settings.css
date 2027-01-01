@@ -28,6 +28,24 @@
 .settings[open] {
   display: flex;
 }
+.settings.set-once {
+  flex-direction: column;
+  gap: 16px;
+  width: min(480px, 100vw - 32px);
+  height: fit-content;
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+}
+.set-once h2 {
+  color: var(--ink);
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.set-once::backdrop {
+  background: rgba(0, 0, 0, 0.6);
+}
 .settings button,
 .settings select,
 .settings input {
@@ -135,7 +153,9 @@
 }
 .set-head {
   display: flex;
+  align-items: center;
   gap: 16px;
+  margin-bottom: 26px;
 }
 .set-head h2 {
   overflow-wrap: anywhere;
@@ -164,7 +184,7 @@
   font-size: 17px;
 }
 .set-lead {
-  margin: 4px 0 26px;
+  margin: 4px 0 0;
   color: var(--ink-3);
 }
 .set-body h3 {
@@ -357,7 +377,8 @@ label.set-row {
 .set-setting > .set-note:not([hidden], :empty) {
   margin-bottom: 12px;
 }
-.set-setting > .set-danger {
+.set-setting > .set-danger,
+.set-card > .set-danger {
   color: var(--err);
 }
 .set-setting + .set-link {
@@ -824,8 +845,11 @@ label.set-row {
     overflow: hidden;
     clip-path: inset(50%);
   }
+  .set-head {
+    margin-bottom: 18px;
+  }
   .set-lead {
-    margin: 4px 4px 18px;
+    margin: 4px 4px 0;
     font-size: 15px;
   }
   .set-row {

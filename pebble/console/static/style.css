@@ -825,18 +825,6 @@
   grid-template-columns: 140px 1fr 100px 80px;
 }
 
-/* Tokens grid: PREFIX | NAME | SCOPES | CREATED | EXPIRES | ACTIONS */
-#admin-tokens .admin-colheaders,
-#admin-tokens .admin-row {
-  grid-template-columns: 100px 1fr 160px 100px 100px 80px;
-}
-
-/* Channels grid: CHANNEL | EXTERNAL ID | LINKED | ACTIONS */
-#admin-channels .admin-colheaders,
-#admin-channels .admin-row {
-  grid-template-columns: 100px 1fr 100px 80px;
-}
-
 /* Scope badges */
 .scope-badge {
   display: inline-block;
@@ -859,18 +847,6 @@
 .scope-approve {
   color: var(--accent);
   border-color: var(--accent-dim);
-}
-/* Per-platform channel badges first — a row uses scope-discord OR
-   scope-slack OR (for unknown platforms) the generic scope-channel
-   fallback below.  Source order matters less now that the per-platform
-   classes are exclusive of scope-channel; keeping it tidy regardless. */
-.scope-discord {
-  color: var(--discord);
-  border-color: var(--discord-glow);
-}
-.scope-slack {
-  color: var(--slack);
-  border-color: var(--slack-glow);
 }
 .scope-channel {
   color: var(--magenta);
@@ -1584,25 +1560,6 @@ label.toggle-switch.toggle--flush {
   color: var(--err);
 }
 
-/* Token display (show-once) */
-.token-created-warning {
-  font-family: var(--font-ui);
-  font-size: 11px;
-  color: var(--yellow);
-  margin-bottom: 12px;
-}
-.token-display {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-bright);
-  background: var(--bg);
-  padding: 12px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  word-break: break-all;
-  user-select: all;
-}
-
 /* The narrow layouts follow the panel, not the window: the side menu and a
    split view take their share of the window. */
 #admin-content {
@@ -1616,19 +1573,7 @@ label.toggle-switch.toggle--flush {
   .admin-col-created {
     display: none;
   }
-  #admin-tokens .admin-colheaders,
-  #admin-tokens .admin-row {
-    grid-template-columns: 80px 1fr 100px 80px;
-  }
-  .admin-col-created,
-  .admin-col-expires {
-    display: none;
-  }
-  #admin-channels .admin-colheaders,
-  #admin-channels .admin-row {
-    grid-template-columns: 80px 1fr 80px;
-  }
-  #admin-channels .admin-col-created {
+  .admin-col-created {
     display: none;
   }
   #admin-schedules .admin-colheaders,

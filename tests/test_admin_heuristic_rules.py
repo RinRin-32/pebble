@@ -49,7 +49,9 @@ def client(storage: SQLiteBackend, monkeypatch: pytest.MonkeyPatch) -> TestClien
     return TestClient(app)
 
 
-@pytest.mark.parametrize("text", ["Runs {cmd}", "{", "}", "{}", "{arg_snippet.x}", "{0}"])
+@pytest.mark.parametrize(
+    "text", ["Runs {cmd}", "{", "}", "{}", "{arg_snippet.x}", "{0}", "{arg_snippet[a]}"]
+)
 def test_a_text_the_judge_cannot_fill_in_is_refused(client: TestClient, text: str) -> None:
     refused = client.post(_URL, json={"name": "mine", "intent_template": text})
     assert refused.status_code == 400 and "{arg_snippet}" in refused.json()["error"]
@@ -72,3 +74,51 @@ def test_a_changed_built_in_rule_is_used_and_fills_in_its_text(
     rules = RuleRegistry(storage=storage).heuristic_rules
     verdict = evaluate_heuristic("bash", {"command": "rm -rf /etc"}, "bash", rules=rules)
     assert verdict.confidence == 0.5 and verdict.intent_summary.startswith("bash does ")
+
+
+def _own(client: TestClient, name: str, **more: object) -> None:
+    rule = {"name": name, "tool_pattern": "bash", "tier": "high", "risk_level": "high"}
+    assert client.post(_URL, json=rule | more).status_code == 201
+
+
+def test_the_list_has_the_order_the_judge_uses(client: TestClient, storage: SQLiteBackend) -> None:
+    _own(client, "own-no", recommendation="deny")
+    _own(client, "own-look", recommendation="review", priority=3)
+    _own(client, "own-critical", recommendation="review", risk_level="critical")
+    _own(client, "own-fine", recommendation="approve", priority=9)
+    changed = {r["name"]: r for r in client.get(_URL).json()["rules"]}["http-mutation"]
+    _own(client, "http-mutation", **{k: changed[k] for k in ("recommendation", "builtin")})
+    listed = [r["name"] for r in client.get(_URL).json()["rules"]]
+    assert listed == [r.name for r in RuleRegistry(storage=storage).heuristic_rules]
+    high = listed[listed.index("own-no") : listed.index("own-fine") + 1]
+    assert high[:4] == ["own-no", "own-critical", "own-look", "sudo-su"]
+    # A changed built-in one stays in its place.
+    assert high.index("http-mutation") == high.index("edit-secrets") + 1
+
+
+def test_an_own_no_wins_over_a_built_in_rule_of_the_same_order(
+    client: TestClient, storage: SQLiteBackend
+) -> None:
+    def advice() -> str:
+        rules = RuleRegistry(storage=storage).heuristic_rules
+        command = {"command": "curl -X POST -d @f http://x"}
+        return evaluate_heuristic("bash", command, "bash", rules=rules).recommendation
+
+    assert advice() == "review"
+    _own(client, "own-fine", recommendation="approve", arg_patterns=["curl"], priority=9)
+    assert advice() == "review"
+    _own(client, "no-curl", recommendation="deny", arg_patterns=["curl"])
+    assert advice() == "deny"
+
+
+def test_the_built_in_rules_keep_their_order() -> None:
+    names = [r.name for r in RuleRegistry(storage=None).heuristic_rules]
+    assert names == [r.name for r in _HEURISTIC_RULES]
+
+
+def test_an_older_rule_with_a_mistake_is_marked(client: TestClient, storage: SQLiteBackend) -> None:
+    _own(client, "old")
+    (row,) = storage.list_heuristic_rules()
+    storage.update_heuristic_rule(row["rule_id"], intent_template="Runs {cmd}")
+    listed = client.get(_URL).json()["rules"]
+    assert [r["name"] for r in listed if r["text_error"]] == ["old"]

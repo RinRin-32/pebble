@@ -111,7 +111,11 @@ a result.
 ## Heuristic Rules
 
 The heuristic tier scans a priority-ordered rule table (critical first, low
-last) and returns the first matching rule. Each rule has:
+last) and returns the first matching rule. Within a tier the strictest
+recommendation comes first (`deny`, `review`, `approve`), then the higher risk,
+then the higher priority. So your own `deny` wins over a built-in `review` of the
+same tier; to allow something against a stricter rule, give yours a more serious
+tier. Each rule has:
 
 - **Tool pattern**: fnmatch glob matched against `func_name` and `approval_label`
 - **Argument patterns**: Regex patterns matched against the tool's primary

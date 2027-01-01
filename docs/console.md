@@ -397,14 +397,12 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 
 Reached through your icon → Settings → Administration, which lists what you
 have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back: API tokens, chat apps, schedules,
-watches, tool rules and prompt rules. See also
-[Governance](governance.md) for roles, policies, skills, usage and
-the activity log, and [Settings](settings.md) for the database-backed
+older screen, with "‹ Settings" to go back: schedules, watches, tool rules
+and prompt rules. See also [Governance](governance.md) for roles, policies,
+skills, usage and the activity log, and [Settings](settings.md) for the database-backed
 configuration editor.
 
-The **Channels** tab links users to either a Discord or Slack account
-via a per-row channel-type selector.  The **Nodes** tab edits per-node
+The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
@@ -473,7 +471,9 @@ tab is not shown:
 - "Rules for steps" and "Patterns for results": a list to search, and a page for
   each. A built-in one can be switched off or changed, and "Back to the built-in
   one" undoes that. Your own ones can be added and deleted
-- Rules stand in the order they are looked at; the first that fits decides
+- Rules stand in the order they are looked at; the first that fits decides. Among rules
+  of the same order the strictest advice comes first, your own or built in
+- A rule stored earlier with a text the judge cannot fill in is marked
 
 **Usage and activity** (`admin.usage`, `admin.audit`, `admin.memories`):
 
@@ -484,31 +484,13 @@ tab is not shown:
 - Memories: search, narrow by kind and by where they count; a page for each with
   its text and "Delete"
 
-**Tokens tab:**
+**API tokens and Chat apps** are pages of the settings too. Choose a person, then:
 
-- User selector dropdown to pick which user's tokens to manage
-- Grid table listing tokens for the selected user (name, prefix, scopes,
-  creation date)
-- Scope badges rendered as colored pills for visual clarity
-- "Create Token" button opens a modal with fields for token name and scope
-  checkboxes
-- On creation, a "Token Created" modal displays the raw `ts_`-prefixed
-  token with a copy button. The token is shown once and cannot be retrieved
-  again.
-- Revoke button on each row opens a styled confirmation modal before
-  deleting the token
-
-**Channels tab:**
-
-- User selector dropdown to pick which user's channel links to manage
-- Grid table listing linked channel accounts for the selected user
-  (channel type, channel user ID, creation date)
-- "Link Channel" button opens a modal with fields for channel type
-  (e.g. `discord`) and the platform user ID
-- Unlink button on each row opens a styled confirmation modal before
-  removing the channel mapping
-- Admins can force-link users who have not self-linked via `/link` in
-  Discord
+- API tokens lists what each token may do and when it ends. "Make a token" shows the
+  new `ts_` token once; it cannot be seen again. A new one may only read and ends after
+  90 days unless you choose otherwise
+- Chat apps lists the linked Discord and Slack accounts. An admin can link somebody who
+  has not used `/link` in the app, and unlink an account
 
 **Accessibility:**
 

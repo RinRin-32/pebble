@@ -212,9 +212,11 @@
     const before = i.type === "checkbox" ? i.checked : i.value;
 
     const [bad, warning] = s.danger || DANGER[s.key] || [];
+    const isBad = (value) =>
+      typeof bad === "function" ? bad(value) : value === bad;
     /** False when somebody thinks better of it. */
     const sure = (value) =>
-      !warning || value !== bad || window.confirm(warning + " Save it?");
+      !warning || !isBad(value) || window.confirm(warning + " Save it?");
     const danger = el("p", "set-note", warning || "");
 
     const problem = el("p", "set-note");
@@ -267,7 +269,7 @@
       (b) => {
         const what =
           (s.is_secret ? "" : " It is: " + shown(s.default) + ".") +
-          (warning && s.default === bad ? " " + warning : "");
+          (warning && isBad(s.default) ? " " + warning : "");
         if (!window.confirm(`Use the usual value for “${name}”?${what}`))
           return;
         reset(b).catch(fail);
@@ -284,7 +286,7 @@
     const changed = () => {
       const now = i.type === "checkbox" ? i.checked : i.value;
       // Always there to read, and red while the dangerous value is chosen.
-      danger.className = "set-note" + (now === bad ? " set-danger" : "");
+      danger.className = "set-note" + (isBad(now) ? " set-danger" : "");
       save.hidden = cancel.hidden = now === before && !i.validity?.badInput;
     };
     changed();

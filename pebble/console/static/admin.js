@@ -1,6 +1,6 @@
 /* Admin panel — user & token management for pebble console */
 
-let _adminTab = "tokens";
+let _adminTab = "schedules";
 let _adminUsers = [];
 // In-flight /admin/users request, so N pickers opening at once make ONE call
 // and none of them race each other's writes to _adminUsers.
@@ -59,9 +59,6 @@ function _fillUserSelect(selectId, placeholder) {
   if (_adminUsers.length) paint(_adminUsers);
   _ensureAdminUsers().then(paint);
 }
-let _adminTokenUserId = "";
-let _adminChannelUserId = "";
-let _lastCreatedToken = "";
 let _adminWatches = [];
 let _confirmCallbackFn = null;
 
@@ -165,18 +162,8 @@ window.TS_ADMIN.isTabAllowed = adminTabAllowed;
 window.TS_ADMIN.getActiveTab = function () {
   return _adminTab;
 };
-/** With a person, "tokens" and "channels" open at theirs. */
-window.TS_ADMIN.openTab = function (tab, userId) {
+window.TS_ADMIN.openTab = function (tab) {
   showAdmin(tab);
-  if (!userId) return;
-  const [id, load] =
-    tab === "tokens"
-      ? ["admin-token-user", loadAdminTokens]
-      : ["admin-channel-user", loadAdminChannels];
-  _ensureAdminUsers().then(function () {
-    document.getElementById(id).value = userId;
-    load();
-  });
 };
 
 // ---------------------------------------------------------------------------
@@ -219,8 +206,6 @@ function switchAdminTab(tab) {
   _adminTab = tab;
   _adminTabShown = true;
   const panels = [
-    "tokens",
-    "channels",
     "schedules",
     "watches",
     "projects",
@@ -244,8 +229,6 @@ function switchAdminTab(tab) {
     if (contentEl) contentEl.scrollTop = 0;
   }
 
-  if (tab === "tokens") _populateTokenUserSelect();
-  if (tab === "channels") _populateChannelUserSelect();
   if (tab === "schedules") loadAdminSchedules();
   if (tab === "watches") loadAdminWatches();
   if (tab === "policies") loadGovPolicies();
@@ -455,258 +438,6 @@ function _initKebabMenus() {
     true,
   );
   window.addEventListener("resize", _closeAllKebabs);
-}
-
-// ---------------------------------------------------------------------------
-// Tokens
-// ---------------------------------------------------------------------------
-
-function _populateTokenUserSelect() {
-  _fillUserSelect("admin-token-user", "Select user...");
-}
-
-function loadAdminTokens() {
-  const userId = document.getElementById("admin-token-user").value;
-  _adminTokenUserId = userId;
-  if (!userId) {
-    setSafeHtml(
-      document.getElementById("admin-tokens-table"),
-      '<div class="dashboard-empty">Select a user to view tokens</div>',
-    );
-    return;
-  }
-  authFetch("/v1/api/admin/users/" + encodeURIComponent(userId) + "/tokens")
-    .then(function (r) {
-      if (!r.ok) throw new Error("Failed to load tokens");
-      return r.json();
-    })
-    .then(function (data) {
-      _renderTokens(data.tokens || []);
-    })
-    .catch(function () {
-      setSafeHtml(
-        document.getElementById("admin-tokens-table"),
-        '<div class="dashboard-empty">Failed to load tokens</div>',
-      );
-    });
-}
-
-function _renderTokens(tokens) {
-  const container = document.getElementById("admin-tokens-table");
-  if (!tokens.length) {
-    setSafeHtml(
-      container,
-      '<div class="dashboard-empty">No tokens for this user</div>',
-    );
-    return;
-  }
-  let html = "";
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
-    const expires = t.expires ? escapeHtml(t.expires).slice(0, 10) : "\u2014";
-    html +=
-      '<div class="admin-row" role="listitem">' +
-      '<span class="admin-col admin-col-prefix"><code>' +
-      escapeHtml(t.token_prefix) +
-      "\u2026</code></span>" +
-      '<span class="admin-col admin-col-tname">' +
-      escapeHtml(t.name || "\u2014") +
-      "</span>" +
-      '<span class="admin-col admin-col-scopes">' +
-      _renderScopeBadges(t.scopes) +
-      "</span>" +
-      '<span class="admin-col admin-col-created">' +
-      escapeHtml(t.created || "").slice(0, 10) +
-      "</span>" +
-      '<span class="admin-col admin-col-expires">' +
-      expires +
-      "</span>" +
-      '<span class="admin-col admin-col-actions">' +
-      _kebabMenu([
-        {
-          label: "revoke",
-          kind: "danger",
-          title: "Revoke token",
-          attrs: { "data-revoke-token": t.token_id },
-        },
-      ]) +
-      "</span>" +
-      "</div>";
-  }
-  setSafeHtml(container, html);
-  // Bind revoke buttons via delegation (avoids inline JS injection)
-  const rbtns = container.querySelectorAll("[data-revoke-token]");
-  for (let j = 0; j < rbtns.length; j++) {
-    rbtns[j].addEventListener("click", function () {
-      confirmRevokeToken(this.getAttribute("data-revoke-token"));
-    });
-  }
-}
-
-function _renderScopeBadges(scopes) {
-  if (!scopes) return "";
-  const parts = scopes.split(",");
-  let html = "";
-  for (let i = 0; i < parts.length; i++) {
-    const s = parts[i].trim();
-    if (!s) continue;
-    let cls = "scope-badge";
-    if (s === "approve") cls += " scope-approve";
-    else if (s === "write") cls += " scope-write";
-    html += '<span class="' + cls + '">' + escapeHtml(s) + "</span>";
-  }
-  return html;
-}
-
-function confirmRevokeToken(tokenId) {
-  showConfirmModal(
-    "Revoke Token",
-    "Revoke this API token? Existing JWTs issued from it will remain valid until they expire (max 24h). This cannot be undone.",
-    "Revoke",
-    function () {
-      authFetch("/v1/api/admin/tokens/" + encodeURIComponent(tokenId), {
-        method: "DELETE",
-      })
-        .then(function (r) {
-          if (!r.ok) throw new Error("Revoke failed");
-          showToast("Token revoked");
-          loadAdminTokens();
-        })
-        .catch(function () {
-          showToast("Failed to revoke token");
-        });
-    },
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Channels
-// ---------------------------------------------------------------------------
-
-function _populateChannelUserSelect() {
-  _fillUserSelect("admin-channel-user", "Select user...");
-}
-
-function loadAdminChannels() {
-  const userId = document.getElementById("admin-channel-user").value;
-  _adminChannelUserId = userId;
-  if (!userId) {
-    setSafeHtml(
-      document.getElementById("admin-channels-table"),
-      '<div class="dashboard-empty">Select a user to view channel links</div>',
-    );
-    return;
-  }
-  setSafeHtml(
-    document.getElementById("admin-channels-table"),
-    '<div class="dashboard-empty">Loading channel links...</div>',
-  );
-  authFetch("/v1/api/admin/users/" + encodeURIComponent(userId) + "/channels")
-    .then(function (r) {
-      if (!r.ok) throw new Error("Failed to load channels");
-      return r.json();
-    })
-    .then(function (data) {
-      _renderChannels(data.channels || []);
-    })
-    .catch(function () {
-      setSafeHtml(
-        document.getElementById("admin-channels-table"),
-        '<div class="dashboard-empty">Failed to load channel links</div>',
-      );
-    });
-}
-
-function _renderChannels(channels) {
-  const container = document.getElementById("admin-channels-table");
-  if (!channels.length) {
-    setSafeHtml(
-      container,
-      '<div class="dashboard-empty">No channel links for this user</div>',
-    );
-    return;
-  }
-  let html = "";
-  for (let i = 0; i < channels.length; i++) {
-    const c = channels[i];
-    // Per-platform badge class (scope-discord / scope-slack) so different
-    // adapters render with their own color.  Falls back to the generic
-    // scope-channel for unknown platforms; the per-platform class wins
-    // by being the only class set, not by source order.
-    const ctSlug = (c.channel_type || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]/g, "");
-    const ctClass =
-      ctSlug && (ctSlug === "discord" || ctSlug === "slack")
-        ? "scope-badge scope-" + ctSlug
-        : "scope-badge scope-channel";
-    html +=
-      '<div class="admin-row" role="listitem">' +
-      '<span class="admin-col admin-col-chtype"><span class="' +
-      ctClass +
-      '">' +
-      escapeHtml(c.channel_type) +
-      "</span></span>" +
-      '<span class="admin-col admin-col-chuid"><code>' +
-      escapeHtml(c.channel_user_id) +
-      "</code></span>" +
-      '<span class="admin-col admin-col-created">' +
-      escapeHtml(c.created || "").slice(0, 10) +
-      "</span>" +
-      '<span class="admin-col admin-col-actions">' +
-      _kebabMenu([
-        {
-          label: "unlink",
-          kind: "danger",
-          title: "Unlink channel account",
-          attrs: {
-            "data-unlink-type": c.channel_type,
-            "data-unlink-uid": c.channel_user_id,
-          },
-        },
-      ]) +
-      "</span>" +
-      "</div>";
-  }
-  setSafeHtml(container, html);
-  const btns = container.querySelectorAll("[data-unlink-type]");
-  for (let j = 0; j < btns.length; j++) {
-    btns[j].addEventListener("click", function () {
-      confirmUnlinkChannel(
-        this.getAttribute("data-unlink-type"),
-        this.getAttribute("data-unlink-uid"),
-      );
-    });
-  }
-}
-
-function confirmUnlinkChannel(channelType, channelUserId) {
-  showConfirmModal(
-    "Unlink Channel",
-    "Unlink " +
-      channelType +
-      " account \u2018" +
-      channelUserId +
-      "\u2019? The user will need to re-link via /link to interact with the bot.",
-    "Unlink",
-    function () {
-      authFetch(
-        "/v1/api/admin/channels/" +
-          encodeURIComponent(channelType) +
-          "/" +
-          encodeURIComponent(channelUserId),
-        { method: "DELETE" },
-      )
-        .then(function (r) {
-          if (!r.ok) throw new Error("Unlink failed");
-          showToast("Channel account unlinked");
-          loadAdminChannels();
-        })
-        .catch(function () {
-          showToast("Failed to unlink channel account");
-        });
-    },
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1959,206 +1690,6 @@ function _cancelWatch(watchId, nodeId, name) {
 }
 
 // ---------------------------------------------------------------------------
-// Create Channel Link Modal
-// ---------------------------------------------------------------------------
-
-let _channelWired = false;
-
-function _channelWire() {
-  if (_channelWired) return;
-  _channelWired = true;
-  const ctSel = document.getElementById("cc-type");
-  ctSel.addEventListener("change", function () {
-    document.getElementById("cc-uid").placeholder = _notifyIdPlaceholder(
-      ctSel.value,
-    );
-  });
-  document
-    .getElementById("cc-submit")
-    .addEventListener("click", submitCreateChannel);
-}
-
-function showCreateChannelModal() {
-  if (!_adminChannelUserId) {
-    showToast("Select a user first");
-    return;
-  }
-  _channelWire();
-  const shelf = document.getElementById("channel-shelf");
-  document.getElementById("channel-shelf-error").classList.remove("is-visible");
-  const ctSel = document.getElementById("cc-type");
-  const uidInput = document.getElementById("cc-uid");
-  ctSel.value = "discord";
-  uidInput.value = "";
-  uidInput.placeholder = _notifyIdPlaceholder(ctSel.value);
-  window.TurnstoneHatch.openShelf(shelf);
-  ctSel.focus();
-}
-
-function hideCreateChannelModal() {
-  window.TurnstoneHatch.closeShelf(document.getElementById("channel-shelf"));
-}
-
-function submitCreateChannel() {
-  const shelf = document.getElementById("channel-shelf");
-  const channelType = document.getElementById("cc-type").value;
-  const channelUserId = (document.getElementById("cc-uid").value || "").trim();
-  const errEl = document.getElementById("channel-shelf-error");
-
-  if (!channelUserId)
-    return _showModalError(errEl, "External user ID is required");
-
-  errEl.classList.remove("is-visible");
-  window.TurnstoneHatch.setBusy(shelf, true);
-  authFetch(
-    "/v1/api/admin/users/" +
-      encodeURIComponent(_adminChannelUserId) +
-      "/channels",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        channel_type: channelType,
-        channel_user_id: channelUserId,
-      }),
-    },
-  )
-    .then(function (r) {
-      if (r.status === 409)
-        return r.json().then(function (d) {
-          throw new Error(d.error || "Already linked");
-        });
-      if (!r.ok)
-        return r.json().then(function (d) {
-          throw new Error(d.error || "Failed");
-        });
-      return r.json();
-    })
-    .then(function () {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      hideCreateChannelModal();
-      showToast("Channel account linked");
-      loadAdminChannels();
-    })
-    .catch(function (err) {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      _showModalError(errEl, err.message || "Failed to link channel account");
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Create Token Modal
-// ---------------------------------------------------------------------------
-
-let _tokenWired = false;
-
-function _tokenWire() {
-  if (_tokenWired) return;
-  _tokenWired = true;
-  document
-    .getElementById("ct-submit")
-    .addEventListener("click", submitCreateToken);
-}
-
-function showCreateTokenModal() {
-  if (!_adminTokenUserId) {
-    showToast("Select a user first");
-    return;
-  }
-  _tokenWire();
-  const shelf = document.getElementById("token-shelf");
-  document.getElementById("token-shelf-error").classList.remove("is-visible");
-  document.getElementById("ct-name").value = "";
-  document.getElementById("ct-scopes").value = "read,write,approve";
-  document.getElementById("ct-expires").value = "";
-  window.TurnstoneHatch.openShelf(shelf);
-  document.getElementById("ct-name").focus();
-}
-
-function hideCreateTokenModal() {
-  window.TurnstoneHatch.closeShelf(document.getElementById("token-shelf"));
-}
-
-function submitCreateToken() {
-  const shelf = document.getElementById("token-shelf");
-  const name = (document.getElementById("ct-name").value || "").trim();
-  const scopes = document.getElementById("ct-scopes").value;
-  const expiresDays = document.getElementById("ct-expires").value;
-  const errEl = document.getElementById("token-shelf-error");
-
-  const body = { name: name, scopes: scopes };
-  if (expiresDays) body.expires_days = parseInt(expiresDays, 10);
-
-  errEl.classList.remove("is-visible");
-  window.TurnstoneHatch.setBusy(shelf, true);
-  authFetch(
-    "/v1/api/admin/users/" + encodeURIComponent(_adminTokenUserId) + "/tokens",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    },
-  )
-    .then(function (r) {
-      if (!r.ok)
-        return r.json().then(function (d) {
-          throw new Error(d.error || "Failed");
-        });
-      return r.json();
-    })
-    .then(function (data) {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      hideCreateTokenModal();
-      _lastCreatedToken = data.token;
-      showTokenCreatedModal(data.token);
-      loadAdminTokens();
-    })
-    .catch(function (err) {
-      window.TurnstoneHatch.setBusy(shelf, false);
-      _showModalError(errEl, err.message || "Failed to create token");
-    });
-}
-
-// ---------------------------------------------------------------------------
-// Token Created Modal (show-once)
-// ---------------------------------------------------------------------------
-
-function showTokenCreatedModal(token) {
-  document.getElementById("token-created-value").textContent = token;
-  window.TurnstoneHatch.openDialog(
-    document.getElementById("token-created-dialog"),
-    {
-      onClose: function () {
-        _lastCreatedToken = "";
-      },
-    },
-  );
-}
-
-function hideTokenCreatedModal() {
-  const d = document.getElementById("token-created-dialog");
-  if (d.open) d.close();
-}
-
-function copyCreatedToken() {
-  if (!_lastCreatedToken) return;
-  if (navigator.clipboard) {
-    navigator.clipboard.writeText(_lastCreatedToken).then(function () {
-      showToast("Token copied to clipboard");
-    });
-  } else {
-    // Fallback: select the text
-    const el = document.getElementById("token-created-value");
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(range);
-    showToast("Select and copy the token");
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Confirm Modal (reusable styled replacement for confirm())
 // ---------------------------------------------------------------------------
 
@@ -2266,8 +1797,6 @@ function _annotateEffortSelect(sel, ladder) {
 (function () {
   const confirmBtn = document.getElementById("confirm-submit");
   if (confirmBtn) confirmBtn.addEventListener("click", _confirmCallback);
-  const tcCopy = document.getElementById("tc-copy");
-  if (tcCopy) tcCopy.addEventListener("click", copyCreatedToken);
 })();
 
 // Wire the shared row-action menu once.  admin.js loads at the end of the

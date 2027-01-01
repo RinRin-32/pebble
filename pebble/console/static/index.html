@@ -311,78 +311,6 @@
         <div id="admin-layout" class="admin-layout hatch-host">
           <!-- Content area -->
           <div id="admin-content" class="admin-content">
-            <!-- Tokens Tab -->
-            <div id="admin-tokens" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0">API TOKENS</span>
-                <label for="admin-token-user" class="sr-only"
-                  >Filter tokens by user</label
-                >
-                <select id="admin-token-user" onchange="loadAdminTokens()">
-                  <option value="">Select user...</option>
-                </select>
-                <button
-                  class="admin-action-btn"
-                  onclick="showCreateTokenModal()"
-                >
-                  + Create token
-                </button>
-              </div>
-              <div class="admin-colheaders" aria-hidden="true">
-                <span class="admin-col admin-col-prefix">PREFIX</span>
-                <span class="admin-col admin-col-tname">NAME</span>
-                <span class="admin-col admin-col-scopes">SCOPES</span>
-                <span class="admin-col admin-col-created">CREATED</span>
-                <span class="admin-col admin-col-expires">EXPIRES</span>
-                <span class="admin-col admin-col-actions">ACTIONS</span>
-              </div>
-              <div
-                id="admin-tokens-table"
-                role="list"
-                aria-label="Tokens"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">Select a user to view tokens</div>
-              </div>
-            </div>
-
-            <!-- Channels Tab -->
-            <div id="admin-channels" class="admin-panel" style="display: none">
-              <div class="admin-toolbar">
-                <span class="section-header" style="margin: 0"
-                  >CHANNEL LINKS</span
-                >
-                <label for="admin-channel-user" class="sr-only"
-                  >Filter channels by user</label
-                >
-                <select id="admin-channel-user" onchange="loadAdminChannels()">
-                  <option value="">Select user...</option>
-                </select>
-                <button
-                  class="admin-action-btn"
-                  onclick="showCreateChannelModal()"
-                >
-                  + Link channel
-                </button>
-              </div>
-              <div class="admin-colheaders" aria-hidden="true">
-                <span class="admin-col admin-col-chtype">CHANNEL</span>
-                <span class="admin-col admin-col-chuid">EXTERNAL ID</span>
-                <span class="admin-col admin-col-created">LINKED</span>
-                <span class="admin-col admin-col-actions">ACTIONS</span>
-              </div>
-              <div
-                id="admin-channels-table"
-                role="list"
-                aria-label="Channel links"
-                aria-live="polite"
-              >
-                <div class="dashboard-empty">
-                  Select a user to view channel links
-                </div>
-              </div>
-            </div>
-
             <!-- Schedules Tab -->
             <div id="admin-schedules" class="admin-panel" style="display: none">
               <div class="admin-toolbar">
@@ -862,114 +790,6 @@
             </footer>
           </dialog>
 
-          <!-- Create-token shelf — pane-scoped. The issued secret hands off to
-               the token-created dialog (document tier). -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="token-shelf"
-            data-kind="create"
-            aria-labelledby="token-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="token-shelf-title">New API token</h2>
-              <span class="sh-tag" aria-hidden="true">TOK-NEW</span>
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="token-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <label for="ct-name"
-                >Token name <span class="label-hint">optional</span></label
-              >
-              <input
-                id="ct-name"
-                type="text"
-                placeholder="e.g. CI pipeline, bridge-prod"
-                autocomplete="off"
-              />
-              <label for="ct-scopes">Scopes</label>
-              <select id="ct-scopes">
-                <option value="read,write,approve">
-                  Full access (read, write, approve)
-                </option>
-                <option value="read,write">Read + write</option>
-                <option value="read">Read only</option>
-              </select>
-              <label for="ct-expires"
-                >Expiry <span class="label-hint">optional</span></label
-              >
-              <select id="ct-expires">
-                <option value="">Never</option>
-                <option value="30">30 days</option>
-                <option value="90">90 days</option>
-                <option value="365">1 year</option>
-              </select>
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="ct-submit" class="sh-btn sh-btn--primary">
-                Create
-              </button>
-            </footer>
-          </dialog>
-
-          <!-- Link-channel shelf — pane-scoped. -->
-          <dialog
-            class="hatch hatch--shelf"
-            id="channel-shelf"
-            data-kind="create"
-            aria-labelledby="channel-shelf-title"
-          >
-            <header class="sh-head">
-              <span class="sh-led" aria-hidden="true"></span>
-              <h2 class="sh-title" id="channel-shelf-title">
-                Link channel account
-              </h2>
-              <span class="sh-tag" aria-hidden="true">CHN-LINK</span>
-              <button class="sh-x" data-close aria-label="Close">✕</button>
-            </header>
-            <div class="sh-body">
-              <div
-                id="channel-shelf-error"
-                class="sh-alert"
-                role="alert"
-                aria-live="assertive"
-                aria-atomic="true"
-              ></div>
-              <label for="cc-type">Channel type</label>
-              <select id="cc-type">
-                <option value="discord">Discord</option>
-                <option value="slack">Slack</option>
-              </select>
-              <label for="cc-uid"
-                >External user ID
-                <span class="label-hint"
-                  >the user's ID on the platform</span
-                ></label
-              >
-              <input
-                id="cc-uid"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </div>
-            <footer class="sh-foot">
-              <div class="sh-foot-meta"></div>
-              <button class="sh-btn" data-close>Cancel</button>
-              <button id="cc-submit" class="sh-btn sh-btn--primary">
-                Link
-              </button>
-            </footer>
-          </dialog>
-
           <!-- Schedule-runs shelf — pane-scoped, read-only run history. -->
           <dialog
             class="hatch hatch--shelf hatch--lg"
@@ -1241,34 +1061,6 @@
     <script src="/shared/hljs-11.11.1/highlight.min.js"></script>
     <script type="module" src="/shared/renderer.js"></script>
 
-    <!-- Token Created (show-once) Modal -->
-    <dialog
-      class="hatch hatch--dialog"
-      id="token-created-dialog"
-      data-kind="success"
-      aria-labelledby="token-created-title"
-    >
-      <header class="sh-head">
-        <span class="sh-led" aria-hidden="true"></span>
-        <h2 class="sh-title" id="token-created-title">Token created</h2>
-        <span class="sh-tag" aria-hidden="true">TOK-ISSUE</span>
-        <button class="sh-x" data-close aria-label="Close">✕</button>
-      </header>
-      <div class="sh-body">
-        <div id="token-created-value" class="sh-artifact"></div>
-        <p class="sh-callout">
-          Shown once — store it now. Turnstone keeps only the hash.
-        </p>
-      </div>
-      <footer class="sh-foot">
-        <div class="sh-foot-meta"></div>
-        <button class="sh-btn" data-close>Done</button>
-        <button id="tc-copy" class="sh-btn sh-btn--primary" autofocus>
-          Copy token
-        </button>
-      </footer>
-    </dialog>
-
     <!-- Confirm Action Modal (reusable) -->
     <dialog
       class="hatch hatch--dialog"
@@ -1345,6 +1137,7 @@
     <script src="/static/browser_logins.js"></script>
     <script src="/static/people_settings.js"></script>
     <script src="/static/role_settings.js"></script>
+    <script src="/static/access_settings.js"></script>
     <script src="/static/model_settings.js"></script>
     <script src="/static/skill_settings.js"></script>
     <script src="/static/project_settings.js"></script>

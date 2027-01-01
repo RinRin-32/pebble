@@ -28,8 +28,10 @@
   // ----- the settings -----
   const OFF = false;
   const ON = true;
+  const belowUsual = (value, usual) =>
+    String(value).trim() !== "" && Number(value) < usual;
   /** key: name, what it does, and for some the value that takes a protection
-      away with what that means. */
+      away (or a test for it) with what that means. */
   const WORDS = {
     "judge.enabled": [
       "Judge steps before they run",
@@ -46,6 +48,8 @@
     "judge.confidence_threshold": [
       "How sure the model must be",
       "From 0 to 1. Only for steps that run without asking.",
+      belowUsual,
+      "Below the usual value, steps also run unasked when the model is less sure that they are harmless. At 0 it need not be sure at all.",
     ],
     "judge.output_guard": [
       "Check what a tool brings back",
@@ -121,7 +125,10 @@
         ...s,
         name: name || s.key,
         description: description ?? s.description,
-        danger: warning && [bad, warning],
+        danger: warning && [
+          typeof bad === "function" ? (value) => bad(value, s.default) : bad,
+          warning,
+        ],
         url: JUDGE + "settings",
       },
       [],
@@ -150,7 +157,6 @@
   ];
   const wordOf = (list, value) =>
     (list.find(([v]) => v === value) || [value, value])[1];
-  const seriousness = (value) => RISKS.findIndex(([v]) => v === value);
   const lines = (text) => text.split("\n").filter((l) => l.trim());
   const plain = (text) => input("text", text, { spellcheck: "false" });
 
@@ -179,11 +185,9 @@
       list: "rules",
       id: "rule_id",
       title: "Rules for steps",
-      lead: "They judge a step at once, before any model does. The most serious rules come first, and the first that fits decides.",
+      lead: "They judge a step at once, before any model does. They are looked at from top to bottom, and the first that fits decides.",
       one: "rule",
-      // As the server looks at them.
-      order: (a, b) =>
-        seriousness(b.tier) - seriousness(a.tier) || b.priority - a.priority,
+      without: "Steps it fits are then judged by the other rules alone.",
       about: (r) => [
         r.tool_pattern,
         wordOf(RISKS, r.risk_level) + " risk",
@@ -230,7 +234,11 @@
             ),
             line("Advice", "What pebble says about such a step.", advice),
             line("Risk", "", risk),
-            line("Order", "Looked at together with these.", tier),
+            line(
+              "Order",
+              "Critical rules are looked at first, low ones last. Among rules of the same order the strictest advice wins.",
+              tier,
+            ),
             line("How sure", "From 0 to 1.", sure),
             line(
               "What the step does",
@@ -268,6 +276,7 @@
       title: "Patterns for results",
       lead: "What is looked for in the result of a tool.",
       one: "pattern",
+      without: "What it finds then reaches the agent without this warning.",
       order: (a, b) =>
         LOOKS_FOR.findIndex(([v]) => v === a.category) -
           LOOKS_FOR.findIndex(([v]) => v === b.category) ||
@@ -382,8 +391,12 @@
   const NEW = "_new"; // no name starts with _
   const pageOf = (kind, name = "") =>
     "safety-" + kind + (name ? "-" + name : "");
-  const get = async (kind) =>
-    (await ask(KINDS[kind].url))[KINDS[kind].list].sort(KINDS[kind].order);
+  /** Rules come in the order the server looks at them, and stay in it. */
+  const get = async (kind) => {
+    const { url, list, order } = KINDS[kind];
+    const all = (await ask(url))[list];
+    return order ? all.sort(order) : all;
+  };
 
   /** Where one comes from, if that is not just built in. */
   const origin = (r) =>
@@ -400,6 +413,7 @@
       count((r) => origin(r) === "changed" && r.enabled) + " changed",
       count((r) => !r.builtin) + " your own",
       count((r) => !r.enabled) + " switched off",
+      count((r) => r.text_error) + " with a mistake",
     ]
       .filter((text) => !text.startsWith("0 "))
       .join(", ");
@@ -419,6 +433,7 @@
         ...about(r),
         origin(r),
         !r.enabled && "switched off",
+        r.text_error && "has a mistake",
       ].filter(Boolean);
       const place = link(r.name, text.join(" · "), () =>
         settings().open(pageOf(kind, r.name)),
@@ -450,7 +465,7 @@
   }
 
   async function renderOne(root, page, kind, name) {
-    const { url, id, one, fresh, fields } = KINDS[kind];
+    const { url, id, one, without, fresh, fields } = KINDS[kind];
     const list = () => settings().open(pageOf(kind));
     const isNew = name === NEW;
     let all;
@@ -476,7 +491,15 @@
       if (r[id])
         r = { ...r, ...(await ask(url + "/" + r[id], "PUT", changes)) };
       else {
-        const { source, created, updated, created_by, [id]: _, ...whole } = r;
+        const {
+          source,
+          created,
+          updated,
+          created_by,
+          text_error,
+          [id]: _,
+          ...whole
+        } = r;
         r = {
           ...r,
           ...(await ask(url, "POST", {
@@ -486,6 +509,8 @@
           })),
         };
       }
+      // The server takes no text with a mistake.
+      if ("intent_template" in changes) r.text_error = "";
     }
 
     // Drawn anew by itself, so that what is typed below stays.
@@ -493,6 +518,14 @@
     function drawState() {
       const on = toggle("Switched on", "", Boolean(r.enabled));
       on.input.addEventListener("change", () => {
+        if (
+          r.builtin &&
+          !on.input.checked &&
+          !window.confirm("Switch off " + r.name + "? " + without)
+        ) {
+          on.input.checked = true;
+          return;
+        }
         on.input.disabled = true;
         store({ enabled: on.input.checked })
           .then(() => showToast(r.enabled ? "Switched on" : "Switched off"))
@@ -536,7 +569,16 @@
               ),
             ])
           : null;
-      state.replaceChildren(card(on.row, ...(end ? [end] : [])));
+      const mistake = el("p", "set-note set-danger");
+      if (r.text_error)
+        mistake.textContent =
+          "This rule has a mistake: " +
+          (r.enabled
+            ? "every step it fits fails. "
+            : "switched on, every step it fits would fail. ") +
+          r.text_error +
+          ". Correct “What the step does” and save.";
+      state.replaceChildren(card(on.row, mistake, ...(end ? [end] : [])));
     }
     if (!isNew) drawState();
 

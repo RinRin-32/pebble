@@ -142,6 +142,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   change for them: roles, models, voices, personas, extra rights, GitHub, sign-in. Each role
   has one with its rights in plain words. When the server refuses a role, the page says so;
   before, it said "Roles updated". The list of users in the API now has their roles.
+- **API tokens and chat apps in the settings**, one page per person. The page suggests that
+  a new token may only read and ends after 90 days. Only the page does: a script that asks
+  the API for a token without saying so still gets one that may do everything and never
+  ends. An `expires_days` that is no number of days is now refused with 400.
 - **"Where am I" and "what is near me".** When your phone shares its location, the agent can
   ask it for your position or for places near you. The first time in a chat you are asked,
   in Auto too; after that the chat may look again for a day. Sending the position on to a
@@ -469,8 +473,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   page and the map of skills blank. "Change it" on an installed skill no longer drops what
   you typed. The personas say that their choice of tools is no lock, and are not offered to
   people whom the server refuses there.
+- **Your own "Better not" wins over a built-in rule of the same order.** Built-in rules used to
+  be looked at first, so a built-in "Look at it" could hide it. Now the strictest advice comes
+  first within an order, also before a higher priority. The list shows the order that is used.
 - **A rule of the safety check with an unknown name in curly brackets is refused.** Until now
-  it was saved, and every step it fitted then failed.
+  it was saved, and every step it fitted then failed. Rules stored earlier are marked.
 - **Dangerous server settings**, such as "Never ask before a tool runs", show what they mean
   and ask before they are saved. The default model can go back to the usual one, and 1.5 is
   refused where a whole number belongs instead of being cut to 1.
