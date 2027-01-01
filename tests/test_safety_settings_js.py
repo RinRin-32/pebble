@@ -244,6 +244,37 @@ def test_a_built_in_rule_gets_its_own_row_with_the_first_change_and_keeps_the_re
     assert "Back to the built-in one" in run["text"]
 
 
+@pytest.mark.parametrize("before", ["deny", "review"])
+def test_calling_a_built_in_rule_harmless_asks_first(before: str) -> None:
+    rules = [_rule(recommendation=before)]
+    steps = 'await set("Advice", "approve"); await press("Save"); out.now = named("Advice").value;'
+    run = _run("safety-steps-rm-root", steps, rules, agree=False)
+    assert "no longer warns" in run["asked"][0]
+    assert run["sent"] == [] and run["now"] == "approve" and run["said"] == []
+    assert len(_run("safety-steps-rm-root", steps, rules)["sent"]) == 1
+    own = [_rule(rule_id="9", recommendation=before, **_OWN)]
+    assert _run("safety-steps-rm-root", steps, own)["asked"] == []
+    fine = [_rule(recommendation="approve")]
+    assert _run("safety-steps-rm-root", 'await press("Save");', fine)["asked"] == []
+
+
+@pytest.mark.parametrize(("secret", "says"), [(True, "no longer blacked out"), (False, "without")])
+def test_switching_off_a_pattern_says_what_is_lost(secret: bool, says: str) -> None:
+    flip = (
+        """await tick("Switched on"); root.all().find((e) => e.type === "checkbox").on.change();"""
+    )
+    run = _run("safety-results-keys", flip, patterns=[_pattern(is_credential=secret)], agree=False)
+    assert says in run["asked"][0] and ("blacked" in run["asked"][0]) is secret
+
+
+@pytest.mark.parametrize(
+    "page", ["steps", "results", "steps-rm-root", "results-keys", "steps-_new"]
+)
+def test_it_says_when_a_change_counts(page: str) -> None:
+    run = _run("safety-" + page, f'out.lead = TS_SETTINGS.find("safety-{page}").lead;')
+    assert "after a restart" in run["lead"] + "".join(h["lead"] for h in run["heads"])
+
+
 def test_switching_off_sends_only_that_and_keeps_what_is_typed() -> None:
     steps = """await set("Tool", "typed"); await tick("Switched on");
         root.all().find((e) => e.type === "checkbox").on.change(); await wait();

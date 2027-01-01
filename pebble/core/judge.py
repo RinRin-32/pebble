@@ -61,10 +61,13 @@ class IntentVerdict:
     tier: str = "heuristic"  # "heuristic" | "llm" | "arbitrated"
     judge_model: str = ""
     latency_ms: int = 0
+    # Of all fixed rules that fit, when it is above ``risk_level``.
+    highest_risk: str = ""
 
     def to_dict(self) -> dict[str, object]:
         """Serialize for SSE/JSON transport."""
-        return {
+        more = {"highest_risk": self.highest_risk} if self.highest_risk else {}
+        return more | {
             "verdict_id": self.verdict_id,
             "call_id": self.call_id,
             "func_name": self.func_name,
@@ -699,6 +702,24 @@ def _match_rule(
     return True
 
 
+_RISK_ORDER = {"low": 0, "medium": 1, "high": 2, "critical": 3}
+
+
+def _higher_risk(winner: Any, rules: Any, fits: Callable[[Any], bool]) -> str:
+    """The highest risk of all *rules* that fit, if it is above the *winner*'s.
+
+    The winner gives the advice, but must not hide that another rule finds the
+    same step riskier.  Only riskier rules are searched: with the built-in ones
+    alone there are none left, they come in the order of their risk.
+    """
+    risk = winner.risk_level
+    for rule in rules:
+        riskier = _RISK_ORDER.get(rule.risk_level, 1) > _RISK_ORDER.get(risk, 1)
+        if riskier and fits(rule):
+            risk = rule.risk_level
+    return "" if risk == winner.risk_level else risk
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -747,8 +768,12 @@ def evaluate_heuristic(
     except (TypeError, ValueError):
         func_args_json = honest_truncate(str(func_args), _VERDICT_ARG_CAP)
 
-    for rule in rules if rules is not None else _HEURISTIC_RULES:
-        if _match_rule(rule, func_name, func_args, approval_label, arg_text):
+    def fits(rule: Any) -> bool:
+        return _match_rule(rule, func_name, func_args, approval_label, arg_text)
+
+    table = rules if rules is not None else _HEURISTIC_RULES
+    for rule in table:
+        if fits(rule):
             elapsed_ms = int((time.monotonic() - start) * 1000)
             return IntentVerdict(
                 verdict_id=uuid.uuid4().hex,
@@ -766,6 +791,7 @@ def evaluate_heuristic(
                 evidence=[f"Matched rule: {rule.name}"],
                 tier="heuristic",
                 latency_ms=elapsed_ms,
+                highest_risk=_higher_risk(rule, table, fits),
             )
 
     # Default: no rule matched.

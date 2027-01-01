@@ -2125,7 +2125,7 @@ class SessionUIBase:
             and llm.get("recommendation") == "approve"
             and self._verdict_confidence(llm) >= self.smart_approval_threshold
             and heuristic.get("recommendation") != "deny"
-            and heuristic.get("risk_level") != "critical"
+            and approval_mode.rules_risk(heuristic) != "critical"
         )
 
     # ------------------------------------------------------------------

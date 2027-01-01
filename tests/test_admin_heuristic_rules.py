@@ -3,7 +3,7 @@ use is refused, and what the settings page sends is taken."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from starlette.applications import Starlette
@@ -15,8 +15,10 @@ from pebble.console.server import (
     admin_list_heuristic_rules,
     admin_update_heuristic_rule,
 )
+from pebble.core.approval_mode import judge_finds_harmless
 from pebble.core.judge import _HEURISTIC_RULES, evaluate_heuristic
 from pebble.core.rule_registry import RuleRegistry
+from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage._sqlite import SQLiteBackend
 
 if TYPE_CHECKING:
@@ -109,6 +111,39 @@ def test_an_own_no_wins_over_a_built_in_rule_of_the_same_order(
     assert advice() == "review"
     _own(client, "no-curl", recommendation="deny", arg_patterns=["curl"])
     assert advice() == "deny"
+
+
+@pytest.mark.parametrize("risk", ["high", "critical"])
+def test_a_risky_rule_counts_also_behind_a_milder_one(
+    client: TestClient, storage: SQLiteBackend, risk: str
+) -> None:
+    def verdict() -> dict[str, Any]:
+        rules = RuleRegistry(storage=storage).heuristic_rules
+        call = ("bash", {"command": "python3 a.py"}, "bash")
+        return evaluate_heuristic(*call, rules=rules).to_dict()
+
+    def unasked() -> tuple[bool, bool]:
+        """With a model that finds it harmless: Smart Approvals, Auto."""
+        llm = {"tier": "llm", "recommendation": "approve", "confidence": 1.0, "risk_level": "low"}
+        smart = SessionUIBase()._qualifies(llm, verdict())
+        return smart, smart and judge_finds_harmless(llm, verdict())
+
+    assert unasked() == (True, True) and "highest_risk" not in verdict()
+    _own(client, "odd", tier="medium", recommendation="approve", risk_level=risk, priority=5)
+    shown = verdict()
+    assert (shown["evidence"], shown["risk_level"]) == (
+        ["Matched rule: interpreter-exec"],
+        "medium",
+    )
+    assert shown["highest_risk"] == risk
+    assert unasked() == (risk == "high", False)
+    (row,) = storage.list_heuristic_rules()
+    storage.update_heuristic_rule(row["rule_id"], risk_level="odd")  # by hand
+    assert "highest_risk" not in verdict()
+    storage.update_heuristic_rule(row["rule_id"], risk_level=risk)
+    # Nor does a milder rule in front hide it.
+    _own(client, "first", tier="critical", recommendation="approve", risk_level="low")
+    assert verdict()["evidence"] == ["Matched rule: first"] and unasked() == (risk == "high", False)
 
 
 def test_the_built_in_rules_keep_their_order() -> None:

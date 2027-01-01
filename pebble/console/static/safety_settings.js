@@ -187,7 +187,7 @@
       title: "Rules for steps",
       lead: "They judge a step at once, before any model does. They are looked at from top to bottom, and the first that fits decides.",
       one: "rule",
-      without: "Steps it fits are then judged by the other rules alone.",
+      without: () => "Steps it fits are then judged by the other rules alone.",
       about: (r) => [
         r.tool_pattern,
         wordOf(RISKS, r.risk_level) + " risk",
@@ -276,7 +276,10 @@
       title: "Patterns for results",
       lead: "What is looked for in the result of a tool.",
       one: "pattern",
-      without: "What it finds then reaches the agent without this warning.",
+      without: (p) =>
+        p.is_credential
+          ? "The passwords or keys it finds are then no longer blacked out: they reach the agent and its model as they are, without a warning."
+          : "What it finds then reaches the agent without this warning.",
       order: (a, b) =>
         LOOKS_FOR.findIndex(([v]) => v === a.category) -
           LOOKS_FOR.findIndex(([v]) => v === b.category) ||
@@ -388,6 +391,10 @@
     },
   };
 
+  // A chat reads them once, when it is opened.
+  const WHEN =
+    " Changes count in new chats; in open ones only after a restart of the server.";
+
   const NEW = "_new"; // no name starts with _
   const pageOf = (kind, name = "") =>
     "safety-" + kind + (name ? "-" + name : "");
@@ -483,7 +490,8 @@
     if (!isNew)
       settings().describe(page, {
         label: r.name,
-        lead: r.builtin ? "Comes with pebble." : "Your own " + one + ".",
+        lead:
+          (r.builtin ? "Comes with pebble." : "Your own " + one + ".") + WHEN,
       });
 
     /** A built-in one gets a row of its own with the first change. */
@@ -521,7 +529,7 @@
         if (
           r.builtin &&
           !on.input.checked &&
-          !window.confirm("Switch off " + r.name + "? " + without)
+          !window.confirm("Switch off " + r.name + "? " + without(r))
         ) {
           on.input.checked = true;
           return;
@@ -602,6 +610,15 @@
             throw wrong(called, "There is one with this name already");
           values.name = wanted;
         }
+        if (
+          r.builtin &&
+          values.recommendation === "approve" &&
+          r.recommendation !== "approve" &&
+          !window.confirm(
+            `${r.name} comes with the advice “${wordOf(ADVICE, r.recommendation)}”. With “Harmless” it no longer warns of steps it fits. Save it?`,
+          )
+        )
+          return;
         await store(values);
         showToast(isNew ? "Added" : "Saved");
         if (isNew) list();
@@ -683,14 +700,14 @@
       return {
         ...more,
         label: title,
-        lead,
+        lead: lead + WHEN,
         parent: "safety",
         render: (root) => renderList(root, kind),
       };
     return {
       ...more,
       label: name === NEW ? "New " + one : title,
-      lead: "",
+      lead: name === NEW ? WHEN.trim() : "",
       parent: pageOf(kind),
       render: (root) => renderOne(root, page, kind, name),
     };

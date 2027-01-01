@@ -114,13 +114,21 @@ The heuristic tier scans a priority-ordered rule table (critical first, low
 last) and returns the first matching rule. Within a tier the strictest
 recommendation comes first (`deny`, `review`, `approve`), then the higher risk,
 then the higher priority. So your own `deny` wins over a built-in `review` of the
-same tier; to allow something against a stricter rule, give yours a more serious
-tier. Each rule has:
+same tier; to give something a milder recommendation than a stricter rule does,
+give yours a more serious tier. Each rule has:
 
 - **Tool pattern**: fnmatch glob matched against `func_name` and `approval_label`
 - **Argument patterns**: Regex patterns matched against the tool's primary
   argument text (command string for bash, path for file tools, JSON for others)
 - **Risk level, confidence, and recommendation**: Pre-assigned per rule
+
+The first rule gives the recommendation and the risk that are shown. Whether a
+step may **run without asking** (Smart Approvals, Auto) goes by the highest risk
+of all rules that fit, which the verdict carries as `highest_risk` when it is
+above `risk_level`. A milder rule in front therefore does not hide a riskier one.
+
+A chat reads the rules and patterns once, when it is opened. A change counts in
+new chats, and in open ones after a restart of the server.
 
 The argument patterns of **your own rules** are searched as you write them, and
 no other chat of the node gets a turn during the search. A pattern with several
