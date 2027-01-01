@@ -405,8 +405,7 @@ Usage, Audit, Memories, Nodes, Settings, and TLS.  See also
 Audit tabs, and [Settings](settings.md) for the database-backed
 configuration editor.
 
-The **Channels** tab links users to either a Discord or Slack account
-via a per-row channel-type selector.  The **Nodes** tab edits per-node
+The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
@@ -466,31 +465,13 @@ live; edits apply without restart.
 - "Send" makes all nodes read the list again. Only an import needs it; every other
   change is sent by itself
 
-**Tokens tab:**
+**API tokens and Chat apps** are pages of the settings too. Choose a person, then:
 
-- User selector dropdown to pick which user's tokens to manage
-- Grid table listing tokens for the selected user (name, prefix, scopes,
-  creation date)
-- Scope badges rendered as colored pills for visual clarity
-- "Create Token" button opens a modal with fields for token name and scope
-  checkboxes
-- On creation, a "Token Created" modal displays the raw `ts_`-prefixed
-  token with a copy button. The token is shown once and cannot be retrieved
-  again.
-- Revoke button on each row opens a styled confirmation modal before
-  deleting the token
-
-**Channels tab:**
-
-- User selector dropdown to pick which user's channel links to manage
-- Grid table listing linked channel accounts for the selected user
-  (channel type, channel user ID, creation date)
-- "Link Channel" button opens a modal with fields for channel type
-  (e.g. `discord`) and the platform user ID
-- Unlink button on each row opens a styled confirmation modal before
-  removing the channel mapping
-- Admins can force-link users who have not self-linked via `/link` in
-  Discord
+- API tokens lists what each token may do and when it ends. "Make a token" shows the
+  new `ts_` token once; it cannot be seen again. A new one may only read and ends after
+  90 days unless you choose otherwise
+- Chat apps lists the linked Discord and Slack accounts. An admin can link somebody who
+  has not used `/link` in the app, and unlink an account
 
 **Accessibility:**
 

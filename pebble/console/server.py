@@ -5997,9 +5997,17 @@ async def admin_create_token(request: Request) -> JSONResponse:
     if expires_days is not None:
         from datetime import UTC, datetime, timedelta
 
-        expires = (datetime.now(UTC) + timedelta(days=int(expires_days))).strftime(
-            "%Y-%m-%dT%H:%M:%S"
-        )
+        try:
+            days = 0 if isinstance(expires_days, bool) else int(expires_days)
+            if days < 1:
+                raise ValueError
+            end = datetime.now(UTC) + timedelta(days=days)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse(
+                {"error": "expires_days must be a number of days, at least 1"},
+                status_code=400,
+            )
+        expires = end.strftime("%Y-%m-%dT%H:%M:%S")
 
     # A token acts as its person.
     if request.state.auth_result.user_id != user_id:
@@ -6092,6 +6100,11 @@ async def admin_list_channels(request: Request) -> JSONResponse:
     return JSONResponse({"channels": channels})
 
 
+def _linked_to(storage: Any, link: dict[str, Any]) -> str:
+    user = storage.get_user(link["user_id"])
+    return f"This account is already linked to {user['display_name'] if user else 'somebody'}"
+
+
 async def admin_create_channel(request: Request) -> JSONResponse:
     """POST /v1/api/admin/users/{user_id}/channels — link a channel account."""
     from pebble.core.auth import require_permission
@@ -6135,7 +6148,7 @@ async def admin_create_channel(request: Request) -> JSONResponse:
     existing = storage.get_channel_user(channel_type, channel_user_id)
     if existing is not None:
         return JSONResponse(
-            {"error": f"Channel user already linked to user {existing['user_id']}"},
+            {"error": _linked_to(storage, existing)},
             status_code=409,
         )
 
@@ -6146,7 +6159,7 @@ async def admin_create_channel(request: Request) -> JSONResponse:
     # Guard against race: another request may have claimed this channel_user_id.
     if result.get("user_id") != user_id:
         return JSONResponse(
-            {"error": f"Channel user already linked to user {result['user_id']}"},
+            {"error": _linked_to(storage, result)},
             status_code=409,
         )
 
@@ -7277,9 +7290,11 @@ def _refuse_beyond_own(request: Request, rights: set[str]) -> JSONResponse | Non
     missing = rights - request.state.auth_result.permissions
     if not missing:
         return None
+    names = ", ".join(sorted(missing)[:3])
+    if len(missing) > 3:
+        names += f" and {len(missing) - 3} more"
     return JSONResponse(
-        {"error": f"This includes permissions you do not hold: {', '.join(sorted(missing))}"},
-        status_code=403,
+        {"error": f"This includes permissions you do not hold: {names}"}, status_code=403
     )
 
 
@@ -7301,9 +7316,11 @@ def _refuse_extras_beyond_own(
 
 def _refuse_acting_for(request: Request, storage: Any, user_id: str) -> JSONResponse | None:
     """Refuse to act for, or remove, a person who may do more than the caller."""
-    return _refuse_beyond_own(
+    if _refuse_beyond_own(
         request, storage.get_user_permissions(user_id)
-    ) or _refuse_extras_beyond_own(request, storage, set(storage.list_user_capabilities(user_id)))
+    ) or _refuse_extras_beyond_own(request, storage, set(storage.list_user_capabilities(user_id))):
+        return JSONResponse({"error": "This person may do more than you"}, status_code=403)
+    return None
 
 
 def _check_admin_lockout(

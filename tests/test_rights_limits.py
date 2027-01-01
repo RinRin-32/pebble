@@ -110,7 +110,7 @@ _CHAT = {"channel_type": "discord", "channel_user_id": "1"}
 # ----- acting as somebody else -----
 def test_no_token_for_somebody_with_more_rights(site: _Site) -> None:
     assert site.do("people", "POST", "users/ann/tokens", {}) == 403
-    assert "do not hold" in site.error
+    assert site.error == "This person may do more than you"
     assert site.db.list_api_tokens("ann") == []
 
 
@@ -164,6 +164,14 @@ def test_no_right_beyond_ones_own_into_or_out_of_a_role(site: _Site) -> None:
         before = site.db.get_role(role)["permissions"]
         assert site.do("roles", "PUT", f"roles/{role}", {"permissions": wanted}) == 403
         assert site.db.get_role(role)["permissions"] == before
+
+
+def test_a_refusal_names_at_most_three_rights(site: _Site) -> None:
+    assert site.do("people", "POST", "users/vic/roles", {"role_id": "builtin-admin"}) == 403
+    more = len(_ADMIN - {"read", "admin.users"}) - 3
+    assert site.error.endswith(
+        f"admin.audit, admin.cluster.inspect, admin.coordinator and {more} more"
+    )
 
 
 def test_a_role_with_more_rights_can_still_be_changed_in_ones_own(site: _Site) -> None:
@@ -387,3 +395,15 @@ def test_the_way_back_for_an_admin_role_that_was_reduced_earlier(site: _Site) ->
 def test_who_is_not_there_is_not_found(site: _Site) -> None:
     assert site.do("ann", "DELETE", "users/nobody") == 404
     assert site.do("ann", "DELETE", "users/vic/roles/nothing") == 404
+
+
+def test_an_end_that_is_no_number_of_days_is_refused(site: Any) -> None:
+    make = ("people", "POST", "users/people/tokens")
+    for wrong in ("x", "", -1, 0, True, [], {}, 10**9, 10**400):
+        assert site.do(*make, {"expires_days": wrong}) == 400, wrong
+        assert "expires_days" in site.error
+    assert site.db.list_api_tokens("people") == []
+    assert site.do(*make, {"expires_days": 30}) == 200
+    assert site.do(*make, {"expires_days": None}) == 200
+    ends = {bool(t.get("expires")) for t in site.db.list_api_tokens("people")}
+    assert ends == {True, False}
