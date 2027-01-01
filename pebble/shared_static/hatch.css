@@ -145,9 +145,6 @@
   .hatch--shelf[open] {
     animation: shelf-in-sheet 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
   }
-  .field-pair {
-    grid-template-columns: 1fr;
-  }
 }
 @keyframes shelf-in-sheet {
   from {
@@ -524,13 +521,6 @@
   opacity: 0.7;
 }
 
-/* two side-by-side fields */
-.field-pair {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 14px;
-}
-
 /* confirm prose + show-once artifact + callout (dialog-tier content) */
 .sh-prose {
   font-size: 13px;
@@ -834,33 +824,6 @@
 [data-theme="light"] .readout-label,
 [data-theme="light"] .readout-row .rel {
   color: var(--ink-3);
-}
-
-/* live match preview chips (patterns / priority neighbors) */
-.match-strip {
-  margin-top: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  align-items: baseline;
-}
-.match-strip .match-count {
-  font-size: 11px;
-  color: var(--ink-3);
-  margin-right: 2px;
-}
-.match-strip .match-count b {
-  color: var(--green);
-  font-weight: 600;
-}
-.match-chip {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--ink-2);
-  background: var(--bg);
-  border: 1px solid var(--hair);
-  border-radius: var(--r-sm);
-  padding: 2px 7px;
 }
 
 /* ---- reduced motion ------------------------------------------------------ */

@@ -50,8 +50,8 @@ package "Skill Runtime" {
 }
 
 package "Console UI" {
-  [Admin Panel\n10 tabs] as ui
-  [governance.js] as govjs
+  [Settings:\nadministration] as ui
+  [settings_pages.js] as govjs
   [sessionStorage\npermissions] as ss
 }
 

@@ -547,12 +547,12 @@ function _reapplyBadges() {
 }
 
 /**
- * Keep the Admin pane and the Manage section (`root`; null where there is a
- * settings page) in step with who is signed in: both go when they sign out,
- * and are built for the rights they then have.
+ * Keep the Admin pane and the Manage section (`root`) in step with who is
+ * signed in: both go when they sign out, and are built for the rights they
+ * then have.
  */
 export function followRights(root, paneManager) {
-  const label = root && root.previousElementSibling;
+  const label = root.previousElementSibling;
   let builtFor = null;
   const closeAdmin = () => {
     const pane = paneManager.getPane("admin");
@@ -562,29 +562,24 @@ export function followRights(root, paneManager) {
     const rights = sessionStorage.getItem("turnstone_permissions") || "";
     if (rights === builtFor) return;
     builtFor = rights;
-    if (root) {
-      mountManage(root, paneManager);
-      label.hidden = !root.childElementCount;
-    }
+    mountManage(root, paneManager);
+    label.hidden = !root.childElementCount;
     const TS = window.TS_ADMIN;
     if (rights && !TS.isTabAllowed(TS.getActiveTab())) closeAdmin();
-    else if (paneManager.getPane("admin")) TS.fill();
   };
   window.addEventListener("pebble:rights", build);
   window.addEventListener("pebble:signed-out", () => {
     builtFor = null;
-    if (root) {
-      root.replaceChildren();
-      label.hidden = true;
-    }
+    root.replaceChildren();
+    label.hidden = true;
     closeAdmin();
   });
   build();
 }
 
 /**
- * Build the rail's Manage groups from the admin IA seam (admin.js exposes
- * `window.TS_ADMIN`).  Each group is a collapsible `.grp` whose head toggles
+ * Build the rail's Manage groups from the admin IA seam (the node's app.js
+ * exposes `window.TS_ADMIN`).  Each group is a collapsible `.grp` whose head toggles
  * its `.grp-items`; items are the admin tabs the user is permitted to see.  A
  * row click opens/focuses the singleton Admin pane on that tab via the seam's
  * `openTab`.  The IA is static, so this builds once; only the active-row marker
@@ -703,7 +698,7 @@ export function mountManage(root, paneManager) {
   _reapplyBadges();
 
   // Single writer for the Manage active-row: the row for the current admin tab
-  // carries `.active`.  admin.js notifies on every switchAdminTab; seed it here
+  // carries `.active`.  app.js notifies on every tab change; seed it here
   // for an already-open (restored) Admin pane.
   function markActive(tab) {
     for (const [t, row] of rowByTab) row.classList.toggle("active", t === tab);

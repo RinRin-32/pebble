@@ -40,7 +40,7 @@ window.onLogout = function () {
   }
 };
 // --- State ---
-let currentView = "home"; // "home" | "overview" | "filtered" | "admin"
+let currentView = "home"; // "home" | "overview" | "filtered"
 let currentFilter = { state: null, node: null, page: 1, per_page: 50 };
 let evtSource = null;
 let retryDelay = 1000;
@@ -416,15 +416,9 @@ function showHome() {
   currentView = "home";
   currentFilter = { state: null, node: null, page: 1, per_page: 50 };
   _setLandingView("home");
-  // #view-admin is its own pane now; re-focus the Dashboard pane (home/filtered
-  // sub-views live inside it) instead of toggling the old in-#main admin view.
+  // Home and filtered live inside the Dashboard pane.
   const pm = window.TS_SHELL && window.TS_SHELL.panes;
   if (pm) pm.openPane("dashboard");
-  const adminBtn = document.getElementById("admin-btn");
-  if (adminBtn) {
-    adminBtn.classList.remove("active");
-    adminBtn.setAttribute("aria-expanded", "false");
-  }
   document.getElementById("breadcrumb").style.display = "none";
   document.getElementById("main").scrollTop = 0;
   if (clusterState) renderFromState();
@@ -463,15 +457,9 @@ function drillDownByState(state) {
   currentView = "filtered";
   currentFilter = { state: state, node: null, page: 1, per_page: 50 };
   _setLandingView("filtered");
-  // #view-admin is its own pane now; re-focus the Dashboard pane (home/filtered
-  // sub-views live inside it) instead of toggling the old in-#main admin view.
+  // Home and filtered live inside the Dashboard pane.
   const pm = window.TS_SHELL && window.TS_SHELL.panes;
   if (pm) pm.openPane("dashboard");
-  const adminBtn = document.getElementById("admin-btn");
-  if (adminBtn) {
-    adminBtn.classList.remove("active");
-    adminBtn.setAttribute("aria-expanded", "false");
-  }
   document.getElementById("breadcrumb").style.display = "";
   const sd = STATE_DISPLAY[state] || STATE_DISPLAY.idle;
   document.getElementById("breadcrumb-label").textContent =
@@ -490,15 +478,9 @@ function drillDownByNode(nodeId) {
   currentView = "filtered";
   currentFilter = { state: null, node: nodeId, page: 1, per_page: 50 };
   _setLandingView("filtered");
-  // #view-admin is its own pane now; re-focus the Dashboard pane (home/filtered
-  // sub-views live inside it) instead of toggling the old in-#main admin view.
+  // Home and filtered live inside the Dashboard pane.
   const pm = window.TS_SHELL && window.TS_SHELL.panes;
   if (pm) pm.openPane("dashboard");
-  const adminBtn = document.getElementById("admin-btn");
-  if (adminBtn) {
-    adminBtn.classList.remove("active");
-    adminBtn.setAttribute("aria-expanded", "false");
-  }
   document.getElementById("breadcrumb").style.display = "";
   document.getElementById("breadcrumb-label").textContent = nodeId;
   document.getElementById("filtered-title").textContent =

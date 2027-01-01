@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from tests.test_settings_js import _DOM, _PAGES, _ROOT, _menu, _node
+from tests.test_settings_js import _DOM, _PAGES, _ROOT, _node
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 
@@ -100,7 +100,6 @@ def _run(
         f"""
         globalThis.window = globalThis;
         {_DOM}
-        globalThis._adminUsers = [];
         const kept = {{ turnstone_permissions: {json.dumps(rights)}, "ts.user_id": {json.dumps(me)} }};
         globalThis.sessionStorage = {{ getItem: (k) => kept[k] }};
         const said = [], sent = [], opened = [], heads = [];
@@ -114,10 +113,7 @@ def _run(
         }};
         window.TS_SHELL = {{
           settings: {{ open: (id) => opened.push(id), describe: (_, d) => heads.push(d.label) }},
-          openAdmin: (...a) => opened.push(a),
         }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         {code}
         const wait = () => new Promise((done) => setTimeout(done, 5));

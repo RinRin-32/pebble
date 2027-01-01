@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from tests.test_settings_js import _DOM, _PAGES, _menu, _node
+from tests.test_settings_js import _DOM, _PAGES, _node
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -50,8 +50,6 @@ def open_page(
         window.TS_SHELL = {{ settings: {{
           open: (id) => opened.push(id), describe: (_, text) => heads.push(text),
         }} }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         {"".join(f.read_text("utf-8") for f in files)}
         const wait = (ms = 5) => new Promise((done) => setTimeout(done, ms));

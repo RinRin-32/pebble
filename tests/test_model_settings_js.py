@@ -12,7 +12,7 @@ import pytest
 from pebble.console.server import _MODEL_USE_KEYS
 from pebble.core import audio
 from pebble.core.settings_registry import SETTINGS
-from tests.test_settings_js import _DOM, _PAGES, _ROOT, _menu, _node
+from tests.test_settings_js import _DOM, _PAGES, _ROOT, _node
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 
@@ -91,7 +91,6 @@ def _run(
         globalThis.showToast = (t) => said.push(t);
         const asked = [];
         globalThis.confirm = (t) => (asked.push(t), true);
-        globalThis._annotateEffortSelect = (_, ladder) => ladders.push(ladder);
         const replies = {json.dumps(replies)}, known = {json.dumps(known or {})};
         const quiet = {json.dumps(_LADDER)};
         globalThis.authFetch = async (url, o) => {{
@@ -105,10 +104,9 @@ def _run(
           return {{ ok: !bad, json: async () => (bad ? {{ error: "No, not this" }} : data) }};
         }};
         window.TS_SHELL = {{ settings: {{ open: (id) => opened.push(id), describe() {{}} }} }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         {_CODE.read_text("utf-8")}
+        globalThis._annotateEffortSelect = (_, ladder) => ladders.push(ladder);
         const wait = (ms = 5) => new Promise((done) => setTimeout(done, ms));
         const root = new El("div");
         const visible = (e) => e.hidden ? [] : [e, ...e.kids.flatMap((k) => (k.all ? visible(k) : []))];

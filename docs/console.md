@@ -396,9 +396,10 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 ### 5. Admin Panel
 
 Reached through your icon → Settings → Administration, which lists what you
-have the rights for. See also [Governance](governance.md) for roles, tool and
-prompt rules, skills, usage and the activity log, and [Settings](settings.md)
-for the database-backed configuration editor.
+have the rights for; there is no other administration screen. See also
+[Governance](governance.md) for roles, tool and prompt rules, skills, usage and
+the activity log, and [Settings](settings.md) for the database-backed
+configuration editor.
 
 The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the

@@ -1119,6 +1119,57 @@
     form(root, model);
   }
 
+  /* Effort-ladder annotation: each knob position states, in plain words,
+     what the request will carry — from the server-computed projection
+     (providers/effort_ladder.py — equal "effective" tokens ⇒ identical
+     requests).  A position whose delivered level matches its name stays
+     plain ("Max"); a snapped position says so ("Low — sends high"); the
+     adaptive none position warns "thinking stays on"; budget detail
+     lives in the tooltip.  Never label a position after a sibling that
+     shares its token — that rendered "Max (= minimal)", implying a
+     downgrade the wire doesn't contain.  skill_settings.js uses it too. */
+  function _annotateEffortSelect(sel, ladder) {
+    if (!sel) return;
+    const byVal = {};
+    (ladder || []).forEach(function (row) {
+      byVal[row.value] = row.effective;
+    });
+    Array.from(sel.options).forEach(function (opt) {
+      if (!opt.value) return; // "" = inherit-the-default option
+      if (!opt.dataset.baseLabel) opt.dataset.baseLabel = opt.textContent;
+      let label = opt.dataset.baseLabel;
+      let title = "";
+      const eff = byVal[opt.value];
+      if (eff !== undefined) {
+        title = "sends: " + eff;
+        if (eff === "default") {
+          label += " — model default";
+        } else if (eff === "on") {
+          // Local adaptive lane, none position: we send only the thinking
+          // toggle (no effort grade exists), so the knob can't turn
+          // thinking off — that is the whole story here.
+          label += " — thinking stays on";
+        } else if (eff === "adaptive") {
+          // Native Anthropic adaptive: thinking is ALWAYS on and an effort
+          // level rides output_config on every graded position, so
+          // "thinking stays on" is true everywhere and not what sets the
+          // none position apart.  What "none" uniquely means is that no
+          // effort is pinned — the model self-regulates it.
+          label += " — model sets effort";
+        } else if (eff !== "off") {
+          // "off" needs no echo on the none position.  Otherwise strip
+          // the toggle prefix and budget qualifier ("on+high" → "high",
+          // "high·budget:16384" → "high", bare "budget:4096" → "" = no
+          // suffix); the tooltip keeps the full token.
+          const wire = eff.replace(/^on\+/, "").replace(/(^|·)budget:\d+$/, "");
+          if (wire && wire !== opt.value) label += " — sends " + wire;
+        }
+      }
+      opt.textContent = label;
+      opt.title = title;
+    });
+  }
+  window._annotateEffortSelect = _annotateEffortSelect;
   window.loadModels = loadModels;
   window.modelPage = (page, id) => ({
     id: page,
