@@ -151,6 +151,9 @@ def test_a_dangerous_value_is_explained_openly_and_asked_about(
               i.checked = %s; i.on.change(); await press("Save: %s");"""
     safe = _setting(key, not bad)
     assert word in _run(safe)["text"]
+    red = "out.red = root.all().some((e) => /set-danger/.test(e.className));"
+    assert _run(safe, steps=red)["red"] is False
+    assert _run(_setting(key, bad), steps=red)["red"] is True
     steps = flip % (str(bad).lower(), name)
     run = _run(safe, steps=steps, agree=False)
     assert len(run["asked"]) == 1 and word in run["asked"][0] and run["sent"] == []

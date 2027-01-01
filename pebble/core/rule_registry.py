@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 # -- Public dataclasses ------------------------------------------------------
 
 _TIER_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+_ADVICE_ORDER = {"deny": 0, "review": 1, "approve": 2}
 _RE_FLAGS_MAP = {
     "IGNORECASE": re.IGNORECASE,
     "MULTILINE": re.MULTILINE,
@@ -54,7 +55,23 @@ class HeuristicRuleDef:
     intent_template: str  # may use {func_name}, {arg_snippet}
     reasoning_template: str
     tier: str  # critical/high/medium/low — evaluation order
-    priority: int = 0  # within-tier ordering (higher = first)
+    priority: int = 0  # between equally strict rules of a tier (higher = first)
+
+
+def heuristic_order(
+    tier: str, recommendation: str, risk_level: str, priority: int
+) -> tuple[int, int, int, int]:
+    """Sort key for the order rules are looked at; the first that fits decides.
+
+    Within a tier the strictest answer comes first, so that somebody's own
+    ``deny`` is not hidden by a built-in ``review`` that fits the same step.
+    """
+    return (
+        _TIER_ORDER.get(tier, 4),
+        _ADVICE_ORDER.get(recommendation, 1),
+        _TIER_ORDER.get(risk_level, 4),
+        -priority,
+    )
 
 
 def _compile_flags(flags_str: str) -> int:
@@ -178,10 +195,10 @@ class RuleRegistry:
 
     @staticmethod
     def _sort_heuristic(rules: list[HeuristicRuleDef]) -> list[HeuristicRuleDef]:
-        """Sort: critical first, then high, medium, low; within tier by priority desc."""
+        """Sort as :func:`heuristic_order` says; equal ones keep their place."""
         return sorted(
             rules,
-            key=lambda r: (_TIER_ORDER.get(r.tier, 4), -r.priority),
+            key=lambda r: heuristic_order(r.tier, r.recommendation, r.risk_level, r.priority),
         )
 
     def _merge_output_patterns(self) -> dict[str, list[OutputGuardPatternDef]]:

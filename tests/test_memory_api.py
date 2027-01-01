@@ -468,6 +468,13 @@ class TestAdminSearchMemories:
 
 
 class TestAdminGetMemory:
+    def test_it_names_the_person_it_is_for(self, admin_client, storage):
+        storage.create_user("u-tea", "ann", "Ann", "x")
+        _seed_memory(storage, "tea", "1", scope="user", scope_id="u-tea")
+        (listed,) = admin_client.get("/v1/api/admin/memories").json()["memories"]
+        one = admin_client.get("/v1/api/admin/memories/" + listed["memory_id"]).json()
+        assert one["scope_label"] == listed["scope_label"] == "ann"
+
     def test_found(self, admin_client, storage):
         mid = _seed_memory(storage, "k", "content")
         r = admin_client.get(f"/v1/api/admin/memories/{mid}")

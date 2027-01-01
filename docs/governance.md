@@ -246,7 +246,7 @@ Full OpenAPI spec at `/openapi.json` and Swagger UI at `/docs`.
 
 ## Admin Console UI
 
-Governance-related tabs within the 18-tab admin panel:
+Under Settings, Administration:
 
 - **Roles** — in the settings: a page per role with a switch for every right; a
   person's roles are on their page under Users
@@ -254,9 +254,11 @@ Governance-related tabs within the 18-tab admin panel:
   tool rule says between which others its order puts it. Prompt rules need names of their own
 - **Skills** — in the settings: a page per skill with its text, how it runs, its
   files and its safety check; "Find one" adds skills from skills.sh or GitHub
-- **Judge** — Intent validation configuration and verdict history
-- **Usage** — Summary readouts + CSS bar chart, time range + group-by selectors
-- **Audit** — Filterable log with relative timestamps, load-more pagination
+- **Safety check** — in the settings: how steps are judged and results checked, with
+  a page for each rule and pattern
+- **Usage** — in the settings: tokens, steps and cache by day, model or person
+- **Activity log** — in the settings: the audit log, by action and person
+- **Memories** — in the settings: what agents remember, with search
 
 Tabs are permission-gated: hidden if the user lacks the required permission.
 See [docs/console.md](console.md) for the full tab list and

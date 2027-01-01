@@ -208,11 +208,7 @@ function switchAdminTab(tab) {
     "projects",
     "personas",
     "skills",
-    "usage",
-    "audit",
-    "memories",
     "mcp",
-    "judge",
   ];
   for (let p = 0; p < panels.length; p++) {
     const el = document.getElementById("admin-" + panels[p]);
@@ -228,13 +224,6 @@ function switchAdminTab(tab) {
     if (contentEl) contentEl.scrollTop = 0;
   }
 
-  if (tab === "usage") loadGovUsage();
-  if (tab === "audit") {
-    _populateAuditUserFilter();
-    loadGovAudit();
-  }
-  if (tab === "memories") loadAdminMemories();
-  if (tab === "judge") loadJudgeTab();
 }
 
 // ---------------------------------------------------------------------------
@@ -432,22 +421,6 @@ function _initKebabMenus() {
 }
 
 // ---------------------------------------------------------------------------
-// Escape closes any open settings help popover (the settings panels and the
-// shelf form help buttons share the same popover component).
-document.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape") return;
-  const openHelp = document.querySelector('.settings-help-popover[style=""]');
-  if (openHelp) {
-    e.preventDefault();
-    // Layered dismissal: a popover inside an open shelf consumes this
-    // Escape entirely — hatch.js's document listener (registered later, on
-    // first openShelf) must not also close the shelf underneath it.
-    e.stopImmediatePropagation();
-    _closeAllSettingsHelp();
-  }
-});
-
-// ---------------------------------------------------------------------------
 // Confirm Modal (reusable styled replacement for confirm())
 // ---------------------------------------------------------------------------
 
@@ -478,44 +451,6 @@ function _confirmCallback() {
   _confirmCallbackFn = null;
   hideConfirmModal();
   if (fn) fn();
-}
-
-function _toggleSettingsHelp(e, btn) {
-  // Stop both flavours of cascade: bubble to label/checkbox parents (would
-  // toggle the form control behind the button) AND any default action on
-  // the button click itself (irrelevant for type="button" but cheap insurance).
-  e.stopPropagation();
-  e.preventDefault();
-  const targetId = btn.getAttribute("data-help-target");
-  if (!targetId) return;
-  const popover = document.getElementById(targetId);
-  if (!popover) return;
-  const isVisible = popover.style.display !== "none";
-  _closeAllSettingsHelp(popover);
-  popover.style.display = isVisible ? "none" : "";
-  btn.setAttribute("aria-expanded", isVisible ? "false" : "true");
-}
-
-// Single document-delegated handler for every .settings-help-btn — both the
-// settings-tab buttons emitted by _renderSettingRow and the static skill-modal
-// buttons in index.html.  Bound once at module load.
-document.addEventListener("click", function (e) {
-  const btn = e.target.closest(".settings-help-btn[data-help-target]");
-  if (btn) _toggleSettingsHelp(e, btn);
-});
-
-function _closeAllSettingsHelp(except) {
-  const allOpen = document.querySelectorAll('.settings-help-popover[style=""]');
-  for (let i = 0; i < allOpen.length; i++) {
-    if (allOpen[i] === except) continue;
-    const popover = allOpen[i];
-    popover.style.display = "none";
-    if (!popover.id) continue;
-    const helpBtn = document.querySelector(
-      '.settings-help-btn[data-help-target="' + popover.id + '"]',
-    );
-    if (helpBtn) helpBtn.setAttribute("aria-expanded", "false");
-  }
 }
 
 // ---------------------------------------------------------------------------

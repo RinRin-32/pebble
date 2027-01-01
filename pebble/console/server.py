@@ -10045,7 +10045,7 @@ async def admin_get_memory(request: Request) -> JSONResponse:
     mem = storage.get_structured_memory(memory_id)
     if not mem:
         return JSONResponse({"error": "Memory not found"}, status_code=404)
-    return JSONResponse(mem)
+    return JSONResponse(_enrich_memory_scope_labels([mem], storage)[0])
 
 
 async def admin_delete_memory(request: Request) -> JSONResponse:
@@ -13777,6 +13777,16 @@ _VALID_PATTERN_FLAGS = frozenset({"IGNORECASE", "MULTILINE", "DOTALL"})
 _FLAG_NAME_RE = re.compile(r"^[a-z][a-z_]*$")
 
 
+def _rule_text_error(text: str) -> str | None:
+    """Why the judge could not fill in *text*, or None.  It would fail at every
+    step the rule fits."""
+    try:
+        text.format(func_name="", arg_snippet="")
+    except (LookupError, ValueError, AttributeError, TypeError):
+        return "Only {arg_snippet} and {func_name} may stand in curly brackets"
+    return None
+
+
 def _validate_regex_pattern(pattern: str, flags: int = 0) -> str | None:
     """Validate a regex pattern. Returns error message or None if valid.
 
@@ -13985,53 +13995,50 @@ async def admin_list_heuristic_rules(request: Request) -> JSONResponse:
     if err:
         return err
 
-    # Get DB rules
-    db_rules = storage.list_heuristic_rules()
-
-    # Get built-in rules
-    from pebble.core.judge import _HEURISTIC_RULES
-
-    # Build merged list
-    result: list[dict[str, Any]] = []
-
-    # Start with DB rules
-    seen_names: set[str] = set()
-    for row in db_rules:
-        name = row["name"]
-        seen_names.add(name)
-        entry = dict(row)
-        if row.get("builtin"):
-            entry["source"] = "builtin-overridden" if row.get("enabled") else "builtin-disabled"
-        else:
-            entry["source"] = "db"
-        result.append(entry)
-
-    # Add built-ins not overridden in DB
     import json as _json
 
-    for rule in _HEURISTIC_RULES:
-        if rule.name not in seen_names:
-            result.append(
-                {
-                    "rule_id": "",
-                    "name": rule.name,
-                    "risk_level": rule.risk_level,
-                    "confidence": rule.confidence,
-                    "recommendation": rule.recommendation,
-                    "tool_pattern": rule.tool_pattern,
-                    "arg_patterns": _json.dumps(rule.arg_patterns),
-                    "intent_template": rule.intent_template,
-                    "reasoning_template": rule.reasoning_template,
-                    "tier": rule.risk_level,
-                    "priority": 0,
-                    "builtin": True,
-                    "enabled": True,
-                    "source": "builtin",
-                    "created_by": "",
-                    "created": "",
-                    "updated": "",
-                }
-            )
+    from pebble.core.judge import _HEURISTIC_RULES
+    from pebble.core.rule_registry import heuristic_order
+
+    # Merged and sorted as RuleRegistry does it: the page shows this order.
+    by_name: dict[str, dict[str, Any]] = {
+        rule.name: {
+            "rule_id": "",
+            "name": rule.name,
+            "risk_level": rule.risk_level,
+            "confidence": rule.confidence,
+            "recommendation": rule.recommendation,
+            "tool_pattern": rule.tool_pattern,
+            "arg_patterns": _json.dumps(rule.arg_patterns),
+            "intent_template": rule.intent_template,
+            "reasoning_template": rule.reasoning_template,
+            "tier": rule.risk_level,
+            "priority": 0,
+            "builtin": True,
+            "enabled": True,
+            "source": "builtin",
+            "created_by": "",
+            "created": "",
+            "updated": "",
+        }
+        for rule in _HEURISTIC_RULES
+    }
+    for row in storage.list_heuristic_rules():
+        if row.get("builtin"):
+            source = "builtin-overridden" if row.get("enabled") else "builtin-disabled"
+        else:
+            source = "db"
+        by_name[row["name"]] = {**row, "source": source}
+
+    result = sorted(
+        by_name.values(),
+        key=lambda r: heuristic_order(
+            r["tier"], r["recommendation"], r["risk_level"], r["priority"]
+        ),
+    )
+    for entry in result:
+        # Stored before such texts were refused: the rule fails where it fits.
+        entry["text_error"] = _rule_text_error(entry["intent_template"]) or ""
 
     return JSONResponse({"rules": result})
 
@@ -14117,6 +14124,9 @@ async def admin_create_heuristic_rule(request: Request) -> JSONResponse:
         priority = int(body.get("priority", 0))
     except (ValueError, TypeError):
         return JSONResponse({"error": "priority must be an integer"}, status_code=400)
+
+    if text_error := _rule_text_error(str(body.get("intent_template", ""))):
+        return JSONResponse({"error": text_error}, status_code=400)
 
     rule_id = uuid.uuid4().hex
     audit_uid, ip = _audit_context(request)
@@ -14259,6 +14269,8 @@ async def admin_update_heuristic_rule(request: Request) -> JSONResponse:
 
     if "intent_template" in body:
         fields["intent_template"] = str(body["intent_template"])
+        if text_error := _rule_text_error(fields["intent_template"]):
+            return JSONResponse({"error": text_error}, status_code=400)
     if "reasoning_template" in body:
         fields["reasoning_template"] = str(body["reasoning_template"])
     if "priority" in body:

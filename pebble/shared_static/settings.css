@@ -400,8 +400,61 @@ textarea.set-input {
 .set-setting > .set-note:not([hidden], :empty) {
   margin-bottom: 12px;
 }
-.set-setting > .set-danger {
+.set-setting > .set-danger,
+.set-card > .set-danger {
   color: var(--err);
+}
+.set-setting + .set-link {
+  border-top: 1px solid var(--hair) !important;
+}
+.set-card > .set-buttons,
+.set-card > .set-note {
+  margin: 0;
+  padding: 0 18px 12px;
+}
+.set-card > .set-buttons + .set-note + * {
+  border-top: 1px solid var(--hair);
+}
+.set-part-gap {
+  margin-bottom: 16px;
+}
+.set-card + .set-card {
+  margin-top: 16px;
+}
+.set-card > .set-note:empty {
+  display: none;
+}
+.set-row .set-amount {
+  display: block;
+  height: 4px;
+  min-width: 2px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--moss);
+}
+.set-event + .set-event {
+  border-top: 1px solid var(--hair);
+}
+.set-event > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.set-event > summary::-webkit-details-marker {
+  display: none;
+}
+.set-event > summary:focus-visible {
+  outline-offset: -2px;
+}
+.set-facts {
+  margin: 0;
+  min-width: 0;
+  font: 13px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.set-event > .set-facts {
+  padding: 0 18px 14px;
+  color: var(--fg-dim);
 }
 .settings .set-btn--quiet {
   min-height: 0;
@@ -620,6 +673,7 @@ textarea.set-input {
 }
 .set-seg {
   display: flex;
+  white-space: nowrap;
   padding: 3px;
   border: 1px solid var(--edge);
   border-radius: 11px;

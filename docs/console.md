@@ -396,12 +396,9 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 ### 5. Admin Panel
 
 Reached through your icon → Settings → Administration, which lists what you
-have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back: the safety check, usage, the
-activity log and memories.  See also
-[Governance](governance.md) for roles, tool and prompt rules, skills, usage and
-the activity log, and [Settings](settings.md) for the database-backed
-configuration editor.
+have the rights for. See also [Governance](governance.md) for roles, tool and
+prompt rules, skills, usage and the activity log, and [Settings](settings.md)
+for the database-backed configuration editor.
 
 The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
@@ -469,6 +466,26 @@ tab is not shown:
   "Import" takes the `mcpServers` JSON of another program
 - "Send" makes all nodes read the list again. Only an import needs it; every other
   change is sent by itself
+
+**Safety check** (`admin.judge`):
+
+- The settings of the [judge](judge.md) in plain words. Taking a protection away
+  says what that means and asks first
+- "Rules for steps" and "Patterns for results": a list to search, and a page for
+  each. A built-in one can be switched off or changed, and "Back to the built-in
+  one" undoes that. Your own ones can be added and deleted
+- Rules stand in the order they are looked at; the first that fits decides. Among rules
+  of the same order the strictest advice comes first, your own or built in
+- A rule stored earlier with a text the judge cannot fill in is marked
+
+**Usage and activity** (`admin.usage`, `admin.audit`, `admin.memories`):
+
+- Usage: tokens, steps with tools and the cache for 24 hours, 7 or 30 days, split
+  by days, models or people
+- Activity log: who did what, by action and person; an entry opens to all that is
+  known about it
+- Memories: search, narrow by kind and by where they count; a page for each with
+  its text and "Delete"
 
 **API tokens and Chat apps** are pages of the settings too. Choose a person, then:
 

@@ -106,13 +106,19 @@ def _is_cut(value: Any) -> bool:
     return isinstance(value, str) and _CUT.search(value) is not None
 
 
+def rules_risk(heuristic: dict[str, Any]) -> Any:
+    """How risky the fixed rules find a step: the highest of all that fit, not
+    only of the one whose advice is shown."""
+    return heuristic.get("highest_risk") or heuristic.get("risk_level")
+
+
 def judge_finds_harmless(llm: dict[str, Any], heuristic: dict[str, Any]) -> bool:
     """The part of Auto that is stricter than Smart Approvals.
 
     The fixed rules come from the call alone, so no text can argue with them.
     """
     risky = ("high", "critical")
-    return llm.get("risk_level") not in risky and heuristic.get("risk_level") not in risky
+    return llm.get("risk_level") not in risky and rules_risk(heuristic) not in risky
 
 
 # ---------------------------------------------------------------------------

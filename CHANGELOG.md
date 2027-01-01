@@ -369,6 +369,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The safety check, usage, the activity log and memories are pages of the settings**, for
+  the computer and the phone. Every rule and pattern of the safety check has a page of its
+  own, the lists can be searched, and what takes a protection away asks first. The activity
+  log has plain words for every action, can be narrowed to each of them, and shows all that
+  is known about an entry.
 - **Tool rules and prompt rules are pages of the settings**, for the computer and the phone.
   The list says in words what each rule does, each has a page with a switch, and a prompt
   rule with a name that is taken is refused beside the field. What takes a protection away
@@ -489,6 +494,14 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   page and the map of skills blank. "Change it" on an installed skill no longer drops what
   you typed. The personas say that their choice of tools is no lock, and are not offered to
   people whom the server refuses there.
+- **Your own "Better not" wins over a built-in rule of the same order.** Built-in rules used to
+  be looked at first, so a built-in "Look at it" could hide it. Now the strictest advice comes
+  first within an order, also before a higher priority. The list shows the order that is used.
+  **If you have rules of your own:** a "Harmless" one that won by its priority now loses to a
+  stricter rule of the same order; give it a more serious order to keep it. Whether a step may
+  run without asking goes by the highest risk of all rules that fit it, not only of the first.
+- **A rule of the safety check with an unknown name in curly brackets is refused.** Until now
+  it was saved, and every step it fitted then failed. Rules stored earlier are marked.
 - **Dangerous server settings**, such as "Never ask before a tool runs", show what they mean
   and ask before they are saved. The default model can go back to the usual one, and 1.5 is
   refused where a whole number belongs instead of being cut to 1.
