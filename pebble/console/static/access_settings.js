@@ -277,6 +277,8 @@
     );
   }
 
+  Object.assign(window.SettingsUI, { panel, removing, time });
+
   window.loadTokens = chooser("tokens");
   window.loadChatApps = chooser("chat-apps");
   window.tokensPage = pageOf({
