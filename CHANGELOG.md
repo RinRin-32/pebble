@@ -374,6 +374,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   asks first.
 - **Tool rules with the same number: the stricter one counts now**, forbid before ask before
   allow. Before, it was the older one, and on PostgreSQL the order was not fixed.
+  To keep an exception, such as an allowed tool beside a forbidden `*`, give the allowing rule
+  a higher number.
 - **Schedules and watches are a page of the settings.** Each schedule has its own page with a
   switch, its next time and its runs, and says why if it does not run. Times are chosen in
   words as before; the next ones are shown in your own time. Its page says who made it and
