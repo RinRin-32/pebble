@@ -60,7 +60,9 @@ def _run(
 ) -> dict[str, Any]:
     answers: dict[str, Any] = {
         _SKILLS: {"skills": [*skills]},
-        "/v1/api/models": {"models": [{"alias": "big", "effort_ladder": [{"value": "low"}]}]},
+        "/v1/api/models?all=true": {
+            "models": [{"alias": "big", "effort_ladder": [{"value": "low"}]}]
+        },
     }
     for s in skills:
         answers[f"{_SKILLS}/{s['template_id']}"] = s

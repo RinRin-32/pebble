@@ -428,3 +428,45 @@ def test_speech_models_are_not_offered(storage: SQLiteBackend) -> None:
     _seed_model(storage, definition_id="m2", alias="voice", model="gpt-4o-mini-tts")
     body = _get_models(_make_client(storage))
     assert [m["alias"] for m in body["models"]] == ["chat"]
+
+
+# ---------------------------------------------------------------------------
+# What the caller may use
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def limited(storage: SQLiteBackend) -> TestClient:
+    """A client of somebody who may use only one of two models, not the usual one."""
+    for alias in ("big", "small"):
+        _seed_model(storage, definition_id=alias, alias=alias)
+    storage.set_user_allowed_models("admin", ["small"])
+    return _make_client(storage, settings={"model.default_alias": "big"}, registry_default="big")
+
+
+def test_only_the_models_one_may_use_are_listed(limited: TestClient) -> None:
+    body = _get_models(limited)
+    assert [m["alias"] for m in body["models"]] == ["small"]
+    # A new chat would not take "big", so it is not called the usual one.
+    assert body["default_alias"] == body["coordinator_default_alias"] == ""
+
+
+def test_somebody_without_limits_sees_all(limited: TestClient) -> None:
+    body = limited.get("/v1/api/models", headers={"X-Test-User": "other"}).json()
+    assert [m["alias"] for m in body["models"]] == ["big", "small"]
+    assert body["default_alias"] == body["coordinator_default_alias"] == "big"
+
+
+@pytest.mark.parametrize(
+    ("rights", "seen"),
+    [
+        ("admin.models", ["big", "small"]),
+        ("admin.skills", ["big", "small"]),
+        ("workstreams.create", ["small"]),
+    ],
+)
+def test_all_models_are_for_the_administration(
+    limited: TestClient, rights: str, seen: list[str]
+) -> None:
+    asked = limited.get("/v1/api/models?all=true", headers={"X-Test-Perms": rights})
+    assert [m["alias"] for m in asked.json()["models"]] == seen

@@ -1305,6 +1305,27 @@ class TestWiring:
             start = src.index("approval_mode.make_http_handler(")
             assert "ws_access=" in src[start : start + 200]
 
+    @pytest.mark.parametrize("never", [True, False])
+    def test_a_server_that_never_asks_says_so(self, store: Store, never: bool) -> None:
+        from types import SimpleNamespace
+
+        client = _client(store, _auth())
+        assert client.get("/default").json()["never_asks"] is False
+        client.app.state.collector = SimpleNamespace(never_asks=lambda: never)
+        body = client.get("/default").json()
+        assert (body["never_asks"], body["mode"]) == (never, "ask")  # the choice stays
+
+    @pytest.mark.parametrize("never", [True, False])
+    def test_a_node_tells_the_console(self, never: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+        from types import SimpleNamespace
+
+        from pebble import server
+
+        monkeypatch.setattr(server, "_build_health_dict", lambda _state: {})
+        chats = SimpleNamespace(list_all=list)
+        state = SimpleNamespace(workstreams=chats, skip_permissions=never)
+        assert server._build_node_snapshot(state)["never_asks"] is never
+
     def test_a_chat_that_never_asks_says_so(self, store: Store) -> None:
         app = Starlette(
             routes=[

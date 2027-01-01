@@ -1588,7 +1588,7 @@
     },
     "/v1/api/models": {
       "get": {
-        "summary": "List available model aliases",
+        "summary": "List the models the caller may start a chat with",
         "operationId": "v1_api_models_get",
         "tags": [
           "Models"

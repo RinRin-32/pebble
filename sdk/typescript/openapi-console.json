@@ -2268,10 +2268,22 @@
     },
     "/v1/api/models": {
       "get": {
-        "summary": "List enabled model aliases for workstream creation",
+        "summary": "List the models the caller may start a chat with",
         "operationId": "v1_api_models_get",
         "tags": [
           "Models"
+        ],
+        "parameters": [
+          {
+            "name": "all",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "All that are switched on; needs admin.models or admin.skills"
+          }
         ],
         "responses": {
           "200": {

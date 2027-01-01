@@ -1971,12 +1971,21 @@ async def mcp_oauth_clear_all_pending(request: Request) -> Response:
 
 
 async def list_available_models(request: Request) -> JSONResponse:
-    """GET /v1/api/models — enabled chat models for workstream creation."""
-    from pebble.core.web_helpers import require_storage_or_503
+    """GET /v1/api/models — the models the caller may start a chat with.
+
+    ``?all=true`` gives all that are switched on, for the administration.
+    """
+    from pebble.core.access import model_alias_filter
+    from pebble.core.auth import require_any_permission
+    from pebble.core.web_helpers import auth_user_id, require_storage_or_503
 
     storage, err = require_storage_or_503(request)
     if err:
         return err
+    every = request.query_params.get("all") == "true" and not require_any_permission(
+        request, ("admin.models", "admin.skills")
+    )
+    allowed = model_alias_filter(storage, "" if every else auth_user_id(request))
 
     rows = storage.list_model_definitions(enabled_only=True)
     # Only expose alias/model/provider (+ the derived effort ladder) —
@@ -1988,6 +1997,8 @@ async def list_available_models(request: Request) -> JSONResponse:
 
     models = []
     for r in rows:
+        if not allowed(r["alias"]):
+            continue
         # ``effort_ladder`` starts as the empty list so the row schema is
         # stable even when the try block below bails on a malformed
         # capabilities column — clients can index the key unconditionally.
@@ -2061,6 +2072,11 @@ async def list_available_models(request: Request) -> JSONResponse:
         registry_default = getattr(coord_registry, "default", "") or ""
         if registry_default in enabled_aliases:
             coordinator_default_alias = registry_default
+    # A new chat takes another model when its person may not use the usual one.
+    if not allowed(default_alias):
+        default_alias = ""
+    if not allowed(coordinator_default_alias):
+        coordinator_default_alias = ""
     # Judge falls back to the resolved coordinator alias when
     # ``judge.model`` is empty *or* not a registered alias — judge.model
     # is alias-only (matches IntentJudge.__init__), so an unknown value is
@@ -2082,6 +2098,20 @@ async def list_available_models(request: Request) -> JSONResponse:
 # ---------------------------------------------------------------------------
 # Route handlers — workstream creation
 # ---------------------------------------------------------------------------
+
+
+def _refusal(resp: httpx.Response) -> str:
+    """What a node says to the person whose chat it does not start, or "".
+
+    A 401 is about the console's own token, and would sign the person out.
+    """
+    if not 400 <= resp.status_code < 500 or resp.status_code == 401:
+        return ""
+    try:
+        why = resp.json()["error"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return why if isinstance(why, str) else ""
 
 
 async def create_workstream(request: Request) -> JSONResponse:
@@ -2249,6 +2279,8 @@ async def create_workstream(request: Request) -> JSONResponse:
             )
         else:
             resp = await client.post(node_url, json=ws_body, headers=headers)
+        if why := _refusal(resp):
+            return JSONResponse({"error": why}, status_code=resp.status_code)
         resp.raise_for_status()
     except httpx.HTTPError as exc:
         log.warning("Workstream dispatch to %s failed: %s", node_id, exc)

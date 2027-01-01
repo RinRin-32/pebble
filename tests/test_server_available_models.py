@@ -24,7 +24,7 @@ the coordinator launcher) alongside the pre-existing model default.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -33,6 +33,9 @@ from starlette.testclient import TestClient
 
 from pebble.server import list_available_models
 from tests._coord_test_helpers import _AuthMiddleware, _FakeConfigStore
+
+if TYPE_CHECKING:
+    import pytest
 
 
 class _StubRegistry:
@@ -182,3 +185,18 @@ def test_model_default_blanks_only_when_registry_default_also_unresolvable() -> 
         )
     )
     assert body["default_alias"] == ""
+
+
+def test_only_the_models_one_may_use_are_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    allowed = {"admin": ["small"]}
+    storage = SimpleNamespace(list_user_allowed_models=lambda user: allowed.get(user, []))
+    monkeypatch.setattr("pebble.core.storage.get_storage", lambda: storage)
+    client = _make_client(
+        aliases={"big": "v/big", "small": "v/small"}, settings={"model.default_alias": "big"}
+    )
+    body = _get_models(client)
+    assert [m["alias"] for m in body["models"]] == ["small"]
+    assert body["default_alias"] == ""
+    body = client.get("/v1/api/models", headers={"X-Test-User": "other"}).json()
+    assert [m["alias"] for m in body["models"]] == ["big", "small"]
+    assert body["default_alias"] == "big"

@@ -991,6 +991,8 @@ def _build_node_snapshot(app_state: Any) -> dict[str, Any]:
         "node_id": getattr(app_state, "node_id", ""),
         "workstreams": ws_list,
         "health": _build_health_dict(app_state),
+        # Chats made here never ask.  Not in ``health``, which needs no login.
+        "never_asks": bool(getattr(app_state, "skip_permissions", False)),
         "aggregate": {
             "total_tokens": total_tokens,
             "total_tool_calls": total_tool_calls,
@@ -1244,14 +1246,18 @@ async def list_skills_summary(request: Request) -> JSONResponse:
 
 
 async def list_available_models(request: Request) -> JSONResponse:
-    """GET /v1/api/models — list the model aliases one can chat with."""
+    """GET /v1/api/models — the models the caller may start a chat with."""
     registry = getattr(request.app.state, "registry", None)
     if registry is None:
         return JSONResponse({"models": []})
+    from pebble.core.access import model_alias_filter
     from pebble.core.audio import chat_aliases
+    from pebble.core.storage import get_storage
+    from pebble.core.web_helpers import auth_user_id
 
+    allowed = await asyncio.to_thread(model_alias_filter, get_storage(), auth_user_id(request))
     models = []
-    for alias in chat_aliases(registry):
+    for alias in filter(allowed, chat_aliases(registry)):
         cfg = registry.get_config(alias)
         models.append(
             {
@@ -1280,8 +1286,9 @@ async def list_available_models(request: Request) -> JSONResponse:
     enabled_aliases = set(registry.list_aliases())
     if default_alias not in enabled_aliases:
         default_alias = registry.default
-    # Defensive: only blank if even registry.default is unknown/disabled.
-    if default_alias and default_alias not in enabled_aliases:
+    # Blank if even registry.default is unknown/disabled, or not for this person:
+    # a new chat takes another model then.
+    if default_alias and (default_alias not in enabled_aliases or not allowed(default_alias)):
         default_alias = ""
     if channel_default_alias and channel_default_alias not in enabled_aliases:
         channel_default_alias = ""
@@ -1302,17 +1309,9 @@ async def list_available_models(request: Request) -> JSONResponse:
     tts_default_alias = resolve_role_alias(config_store=cs, registry=registry, role="tts") or ""
     if tts_default_alias and not await asyncio.to_thread(_speech_for(request).available):
         tts_default_alias = ""  # this user may use none of the voices
-    from pebble.core.access import model_alias_filter
     from pebble.core.audio import hears_audio
-    from pebble.core.storage import get_storage
-    from pebble.core.web_helpers import auth_user_id
 
-    allowed = await asyncio.to_thread(model_alias_filter, get_storage(), auth_user_id(request))
-    voice_aliases = [
-        m["alias"]
-        for m in models
-        if allowed(m["alias"]) and hears_audio(registry.get_config(m["alias"]))
-    ]
+    voice_aliases = [m["alias"] for m in models if hears_audio(registry.get_config(m["alias"]))]
     return JSONResponse(
         {
             "models": models,
