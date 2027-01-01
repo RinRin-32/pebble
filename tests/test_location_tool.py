@@ -698,3 +698,33 @@ def test_a_device_without_a_yes_is_asked_about_first(several: Any) -> None:
     assert item["grant"] == step_hash("ipad", "location_get", {})
     client.says.pop("ipad")
     assert "From My iPad:" in item["execute"](item)[1]
+    assert _prepare(several, **WHERE)["device"] == "My iPad"  # it answered, so the chat stays
+
+
+def test_a_declined_suggestion_leaves_the_chat_with_its_device(several: Any) -> None:
+    client = several._device_client
+    client.here = [PHONE, IPAD]
+    client.says = {"phone": DeviceError("off"), "ipad": DeviceError("not_approved", undone=True)}
+    _run(several, **WHERE)
+    assert _prepare(several, **WHERE)["device"] == "My iPad"  # and the person says no
+    client.says = {}
+    client.asked()
+    assert "From My iPhone:" in _run(several, **WHERE) and client.asked() == ["phone"]
+
+
+# What both apps send when the person switches access off during a look.
+REDUCED = DeviceError("off", "Stopped: access was changed in the pebble app. Look again.")
+
+
+def test_taking_access_away_during_a_look_is_final(several: Any) -> None:
+    client = several._device_client
+    client.says = {"phone": REDUCED}
+    assert _run(several, **WHERE).startswith("Error") and client.asked() == ["phone"]
+
+
+@pytest.mark.parametrize("no", [REDUCED, DeviceError("denied"), DeviceError("stopped")])
+def test_after_a_no_no_other_device_is_suggested(several: Any, no: DeviceError) -> None:
+    not_approved = DeviceError("not_approved", undone=True)
+    several._device_client.says = {"phone": DeviceError("off"), "ipad": not_approved, "third": no}
+    assert "call it again" not in _run(several, **WHERE)
+    assert _prepare(several, **WHERE)["device"] == "My iPhone"

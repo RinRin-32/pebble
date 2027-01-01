@@ -558,6 +558,18 @@ def test_only_a_look_goes_to_the_other_device(session: Any, code: str) -> None:
     assert [device for device, _, _ in client.sent] == ["mac"]
 
 
+def test_taking_access_away_during_a_look_is_final(session: Any) -> None:
+    client = session._device_client
+    client.here = [MAC, PHONE]
+    session._agenda_seen.device.clear()
+    # What the apps send then, with the code of a device that is only not ready.
+    reduced = DeviceError("off", "Stopped: access was changed in the pebble app. Look again.")
+    client.on_mac = {"calendar_list": reduced}
+    client.sent.clear()
+    assert _run(session, "calendar", action="calendars").startswith("Error")
+    assert [device for device, _, _ in client.sent] == ["mac"]
+
+
 @pytest.mark.parametrize("code", ["stopped", "denied", "timeout", "failed"])
 def test_a_look_that_failed_otherwise_stays_there(session: Any, code: str) -> None:
     client = session._device_client

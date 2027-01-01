@@ -1760,6 +1760,8 @@ class ChatSession:
         self._agenda_seen = agenda.Seen(user_id or "")
         # Until when a device may be asked where the owner is, after their yes.
         self._location_until: dict[str, float] = {}
+        # A device the next call asks for.  It is the chat's own only once it answered.
+        self._location_next = ""
         # Where the owner was, as this chat was told; None: not looked up yet.
         self._positions: list[places.Position] | None = None
         self._opened = Opened()  # in this turn
@@ -3890,6 +3892,7 @@ class ChatSession:
             self._sender_label_nonce = fence.mint_nonce()
             self.computer_view = None
             self._location_until.clear()
+            self._location_next = ""
         self.messages = turns
         self._positions = None
         # Shared-workstream state is per-workstream: this session object now
@@ -11906,7 +11909,10 @@ class ChatSession:
             return refuse("only the owner of this chat can use their location")
         try:
             plan = places.plan(args)
-            device = self._agenda_device(devices, "location", "", None)
+            suggested, self._location_next = self._location_next, ""
+            device = (suggested and devices.find("location", suggested)) or (
+                self._agenda_device(devices, "location", "", None)
+            )
         except ValueError as e:
             return refuse(str(e))
         device_id, name = str(device.get("device_id")), computer.line(device.get("name"))
@@ -20321,8 +20327,9 @@ class ChatSession:
             why = places.why_not(e, item["device"]) if isinstance(e, DeviceError) else str(e)
             if other := item.get("needs_yes"):
                 self._location_until.pop(other["device_id"], None)
-                self._agenda_seen.device["location"] = other["device_id"]
-                why += f". Or call it again: then the user is asked for {other['device']}"
+                if isinstance(e, DeviceError) and e.not_now:
+                    self._location_next = other["device_id"]
+                    why += f". Or call it again: then the user is asked for {other['device']}"
             self._report_tool_result(call_id, "location", f"Error: {why}", is_error=True)
             self._check_cancelled()
             return call_id, f"Error: {why}"

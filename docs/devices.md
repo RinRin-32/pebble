@@ -34,7 +34,8 @@ device out until you press *Allow again* or the console restarts.
   agent is told of the others. When it looks on another one by name, the chat stays
   with that one from then on. An entry is only changed on the device it was listed
   on. If that one cannot be read now (locked, switched off, not open in front, just gone),
-  only a look goes to the next one. A no of the person, or Stop, is final.
+  only a look goes to the next one. A no of the person, Stop, or switching the access
+  off during the look is final.
 - If it is unclear whether a change was saved, adding something asks in Auto too: on
   another device for 10 minutes, on the same one until the agent has looked there. If
   the change was a new entry, the look has to show where it would be: that calendar or
