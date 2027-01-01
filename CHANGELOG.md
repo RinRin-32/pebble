@@ -485,6 +485,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **The menus for a new chat list only the models you may use.** Before, they had all, and a
+  chat with another one failed with "Dispatch to node … failed". When a node refuses a
+  chat, its reason is now shown.
+- **Apps can see that a server never asks:** `never_asks` in `/v1/api/approval-default`.
 - **A coding agent told not to continue its last session** did so anyway when the model sent
   the "false" as text, while the card said false.
 - **A long first message arrives whole.** When a chat was started through the console, the

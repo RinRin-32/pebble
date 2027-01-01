@@ -411,11 +411,14 @@ async def default_handler(request: Request) -> JSONResponse:
         )
     own = await asyncio.to_thread(get_default, storage, person)
     smart = _setting(request, "judge.enabled") and _setting(request, "judge.smart_approvals")
+    collector = getattr(request.app.state, "collector", None)
     return JSONResponse(
         {
             "ok": True,
             "mode": own or (AUTO if smart else ASK),
             "from_server": not own,
             "judge": _setting(request, "judge.enabled"),
+            # Whatever the mode says: a server can be set to approve everything.
+            "never_asks": bool(collector and collector.never_asks()),
         }
     )

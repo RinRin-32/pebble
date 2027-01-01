@@ -202,7 +202,7 @@
 
   /** The models with their levels of thinking; the form works without them. */
   const modelList = () =>
-    ask("/v1/api/models").then(
+    ask("/v1/api/models?all=true").then(
       (d) => d.models || [],
       () => [],
     );

@@ -640,7 +640,15 @@ CONSOLE_ENDPOINTS: list[EndpointSpec] = [
     EndpointSpec(
         "/v1/api/models",
         "GET",
-        "List enabled model aliases for workstream creation",
+        "List the models the caller may start a chat with",
+        query_params=[
+            QueryParam(
+                "all",
+                "All that are switched on; needs admin.models or admin.skills",
+                schema_type="boolean",
+                default=False,
+            ),
+        ],
         response_model=ListAvailableModelsResponse,
         tags=["Models"],
     ),

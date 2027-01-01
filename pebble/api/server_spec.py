@@ -393,7 +393,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
     EndpointSpec(
         "/v1/api/models",
         "GET",
-        "List available model aliases",
+        "List the models the caller may start a chat with",
         response_model=ListAvailableModelsResponse,
         tags=["Models"],
     ),

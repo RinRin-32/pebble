@@ -1022,7 +1022,18 @@ stored or read.
 
 What the caller's own new chats start with: `{"mode": "ask"}` or `"auto"`. Only
 for a person, not for coordinator or service tokens. The response has `mode`,
-`from_server` and `judge`.
+`from_server`, `judge` and `never_asks`.
+
+`never_asks` is `true` when a new chat may run every step without asking, whatever `mode`
+says: a connected node was started with `tools.skip_permissions` on, or with
+`--skip-permissions`. A change of the setting counts after the node's restart.
+
+### `GET /v1/api/models`
+
+The models the caller may start a chat with, and the usual ones (`default_alias` and
+others). A usual one is empty if there is none, or if the caller may not use it; a new chat
+then takes one that they may use. On the console, `?all=true` lists all that are switched
+on, for somebody with `admin.models` or `admin.skills`; for others it changes nothing.
 
 ### `GET|PUT|DELETE /v1/api/github` (Console)
 

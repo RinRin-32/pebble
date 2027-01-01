@@ -226,6 +226,17 @@ class TestCollectorNotifyWireIn:
 class TestCollectorSnapshot:
     """Applying node_snapshot SSE events."""
 
+    def test_a_node_that_never_asks_is_known(self):
+        c = _make_collector()
+        for name in ("a", "b"):
+            c._nodes[name] = NodeSnapshot(node_id=name)
+            c._apply_snapshot(name, {"type": "node_snapshot", "workstreams": []})
+        assert c.never_asks() is False
+        c._apply_snapshot("b", {"type": "node_snapshot", "workstreams": [], "never_asks": True})
+        assert c.never_asks() is True
+        c._nodes["b"].reachable = False
+        assert c.never_asks() is False
+
     def test_apply_snapshot_populates_workstreams(self):
         c = _make_collector()
         c._nodes["node-a"] = NodeSnapshot(node_id="node-a", server_url="http://a:8080")
@@ -1374,6 +1385,32 @@ class TestConsoleWorkstreamCreation:
         )
         assert resp.status_code == 200
         assert mock_post.call_args[1]["json"]["initial_message"] == text
+
+    @pytest.mark.parametrize(
+        ("status", "body", "answer"),
+        [
+            (403, {"error": "model 'big' is not permitted for this user"}, 403),
+            (400, {"error": "unknown persona"}, 400),
+            (403, "<html>", 502),
+            (401, {"error": "Unauthorized"}, 502),  # must not sign the person out
+            (500, {"error": "internal"}, 502),
+        ],
+    )
+    def test_the_reason_of_the_node_is_passed_on(
+        self, client_and_mock, mock_collector, status, body, answer
+    ):
+        import httpx
+
+        client, mock_post = client_and_mock
+
+        async def refuse(url, **_kw):
+            return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+        mock_post.side_effect = refuse
+        resp = client.post("/v1/api/cluster/workstreams/new", json={"node_id": "node-a"})
+        failed = "Dispatch to node node-a failed"
+        assert resp.status_code == answer
+        assert resp.json()["error"] == (body["error"] if answer == status else failed)
 
     def test_create_with_initial_message_pool(self, client_and_mock, mock_collector):
         """Pool mode picks the best node and dispatches via HTTP."""

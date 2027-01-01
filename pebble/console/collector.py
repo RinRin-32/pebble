@@ -50,6 +50,7 @@ class NodeSnapshot:
     health: dict[str, Any] = field(default_factory=dict)
     aggregate: dict[str, Any] = field(default_factory=dict)
     reachable: bool = True
+    never_asks: bool = False  # started with every tool call approved
     # Last unreachable-reason string (e.g. ``"HTTP 403"``,
     # ``"ConnectError"``, ``"node_id mismatch"``).  Surfaced through
     # ``get_snapshot`` / ``get_nodes`` / ``get_node_detail`` so ops
@@ -590,6 +591,7 @@ class ClusterCollector:
             node.reachable_reason = ""
             node.health = data.get("health", {})
             node.aggregate = data.get("aggregate", {})
+            node.never_asks = bool(data.get("never_asks"))
             pending_events = self._reconcile_node(node_id, node, data.get("workstreams", []))
         for event in pending_events:
             self._fanout(event)
@@ -1010,6 +1012,11 @@ class ClusterCollector:
         start = (page - 1) * per_page
         page_ws = all_ws[start : start + per_page]
         return page_ws, total
+
+    def never_asks(self) -> bool:
+        """Whether a new chat may land on a node that approves every tool call."""
+        with self._lock:
+            return any(n.never_asks and n.reachable for n in self._nodes.values())
 
     def get_node_detail(self, node_id: str) -> dict[str, Any] | None:
         """Return a single node's workstreams and health."""
