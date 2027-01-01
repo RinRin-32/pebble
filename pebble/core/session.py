@@ -9280,9 +9280,7 @@ class ChatSession:
                 # tiers.  The judge window is split evenly across children so
                 # the total stays bounded regardless of child count; each
                 # ``initial_message`` is honestly truncated to its share.
-                # ``name`` (cosmetic) and ``model`` (registry alias) skipped
-                # to keep the payload lean; risk-relevant fields are skill,
-                # persona, initial_message, target_node — a persona swaps the
+                # Of the fields beside it, a persona swaps the
                 # child's entire base prompt and tool envelope, so the judge
                 # must see it like the human approval header does.
                 children = it.get("children") or []
@@ -9291,6 +9289,8 @@ class ChatSession:
                     "child_count": len(children),
                     "children": [
                         {
+                            "name": c.get("name", "") if isinstance(c, dict) else "",
+                            "model": c.get("model", "") if isinstance(c, dict) else "",
                             "skill": c.get("skill", "") if isinstance(c, dict) else "",
                             "persona": c.get("persona", "") if isinstance(c, dict) else "",
                             "initial_message": (
@@ -9360,17 +9360,17 @@ class ChatSession:
                 }
             elif it.get("mcp_args"):
                 it["func_args"] = it["mcp_args"]
-            elif "func_args" not in it:
-                # No view of its own: the call as the model wrote it.  Left
-                # out when it cannot be read, and Auto then asks a person.
-                raw = it.get("_call_args")
-                with contextlib.suppress(TypeError, ValueError):
-                    parsed = json.loads(raw) if isinstance(raw, str) and raw else raw or {}
-                    if isinstance(parsed, dict):
-                        it["func_args"] = {
-                            k: honest_truncate(v, arg_budget) if isinstance(v, str) else v
-                            for k, v in parsed.items()
-                        }
+            # The rest of the call, so that the judge sees what the person sees.  The
+            # views of these tools are whole.  Without arguments to read there is no
+            # view at all, and Auto then asks a person.
+            call = it.get("_call_args")
+            seen = it.get("func_args") or {}
+            if isinstance(call, dict) and not (seen and (name in _OWN_CARD or name == "edit_file")):
+                it["func_args"] = seen | {
+                    k: honest_truncate(v, arg_budget) if isinstance(v, str) else v
+                    for k, v in call.items()
+                    if k not in seen
+                }
 
         # Publish this judge generation as the session's current cancel event
         # BEFORE spawning the daemon, so the callback can detect when a later
@@ -10396,6 +10396,8 @@ class ChatSession:
         approval_name = str(item.get("approval_label") or name)
         if not item.get("error") and _forbidden(name, approval_name):
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
+        # For the judge, which gets what its own view of the tool leaves out.
+        item["_call_args"] = item.get("_args")
         _complete_card(item)
         return item
 
@@ -10423,10 +10425,7 @@ class ChatSession:
         from pebble.core.memory import sanitize_error_text
 
         try:
-            item = self._prepare_guarded(tc)
-            # For tools without a view of their own in ``_evaluate_intent``.
-            item["_call_args"] = tc.get("function", {}).get("arguments")
-            return item
+            return self._prepare_guarded(tc)
         except (KeyboardInterrupt, GenerationCancelled):
             raise
         except Exception as exc:

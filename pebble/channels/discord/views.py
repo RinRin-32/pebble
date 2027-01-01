@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from pebble.channels._routing import pop_cycle_entry
 from pebble.core.log import get_logger
+from pebble.core.output_guard import redact_credentials
 
 if TYPE_CHECKING:
     import discord
@@ -72,6 +73,12 @@ async def disable_message_buttons(message: discord.Message, label: str) -> None:
     if embed is not None:
         embed.color = discord.Color.greyple()
         embed.title = f"{embed.title} - {label}"
+        # In full only while it waited.  A mark can be longer than what it hides.
+        if embed.description:
+            embed.description = redact_credentials(embed.description)[:4096]
+        for i, field in enumerate(embed.fields):
+            value = redact_credentials(field.value or "")[:1024]
+            embed.set_field_at(i, name=field.name, value=value, inline=field.inline)
 
     await message.edit(embed=embed, view=view)
 
@@ -89,9 +96,12 @@ async def _disable_buttons(interaction: discord.Interaction, label: str) -> None
 
 
 class ApprovalView:
-    """Persistent view with Approve / Reject / Always Approve buttons."""
+    """Persistent view with Approve / Reject / Always Approve buttons.
 
-    def __init__(self, bot: TurnstoneBot) -> None:
+    *may_approve* is off for a card that could not show all of the call.
+    """
+
+    def __init__(self, bot: TurnstoneBot, *, may_approve: bool = True) -> None:
         import discord
 
         self.bot = bot
@@ -138,6 +148,10 @@ class ApprovalView:
                 await view_self._handle(interaction, approved=True, always=True)
 
         self._view = _View()
+        if not may_approve:
+            for button in list(self._view.children):
+                if getattr(button, "custom_id", "") != "ts:reject":
+                    self._view.remove_item(button)
 
     async def _handle(
         self,

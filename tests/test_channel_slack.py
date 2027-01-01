@@ -818,6 +818,9 @@ class TestWsEventDispatch:
             shown = client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
             assert (text in shown) is whole
             assert ("Too long to show here" in shown) is not whole
+            buttons = client.chat_postMessage.call_args.kwargs["blocks"][-1]["elements"]
+            expected = ["ts_approve", "ts_deny"] if whole else ["ts_deny"]
+            assert [b["action_id"] for b in buttons] == expected
 
     def test_intent_verdict_updates_approval_message(self) -> None:
         from pebble.channels.slack.bot import PendingApproval
