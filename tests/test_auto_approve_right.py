@@ -336,10 +336,14 @@ def discord(monkeypatch: pytest.MonkeyPatch) -> Any:
     fake.TextChannel = type("TextChannel", (MagicMock,), {})
     monkeypatch.setitem(sys.modules, "discord", fake)
     monkeypatch.setitem(sys.modules, "discord.ext", fake.ext)
+    package = importlib.import_module("pebble.channels.discord")
     for name in ("cog", "views"):  # loaded with the stand-in, and not left behind
         full = f"pebble.channels.discord.{name}"
-        monkeypatch.delitem(sys.modules, full, raising=False)
-        monkeypatch.setitem(sys.modules, full, importlib.import_module(full))
+        # Both places an import fills, noted before it does.
+        monkeypatch.setitem(sys.modules, full, None)
+        monkeypatch.setattr(package, name, None, raising=False)
+        del sys.modules[full]
+        importlib.import_module(full)
     return fake
 
 

@@ -1995,3 +1995,32 @@ class TestApprovalCard:
         assert "ls" in text and "ts:approve" in buttons
         text, buttons = _run(card("x" * 5000))
         assert "Too long to show here" in text and buttons == ["ts:reject"]
+
+    def test_a_running_step_is_masked(self):
+        from types import SimpleNamespace
+
+        from pebble.channels.discord.bot import TurnstoneBot
+        from pebble.sdk.events import ToolInfoEvent
+
+        secret = "ghp_" + "a1B2" * 9
+        bot = SimpleNamespace(_thinking_msgs={}, _tool_info_msgs={})
+        thread = AsyncMock()
+        items = [{"func_name": "bash", "preview": f"TOKEN={secret} ./run"}]
+        event = ToolInfoEvent(ws_id="ws-1", items=items)
+        _run(TurnstoneBot._handle_tool_info(bot, "ws-1", thread, event))
+        shown = thread.send.await_args.kwargs["embed"].description
+        assert "./run" in shown and secret not in shown
+
+    @pytest.mark.parametrize("approved", [True, False])
+    def test_an_old_card_that_is_not_whole_takes_no_yes(self, approved):
+        from pebble.channels.discord.views import ApprovalView
+
+        bot = _make_view_bot()
+        bot.storage = MagicMock()
+        interaction = _make_view_interaction(user_id=42, footer=None)
+        text = "Too long to show here. Read it in pebble before you approve."
+        embed = discord.Embed(title="T", description=text).set_footer(text="ws-1|corr-1|42")
+        interaction.message = MagicMock(embeds=[embed], components=[], edit=AsyncMock())
+        _run(ApprovalView(bot)._handle(interaction, approved=approved, always=False))
+        assert bot.router.send_approval.await_count == (0 if approved else 1)
+        assert interaction.response.send_message.await_count == (1 if approved else 0)

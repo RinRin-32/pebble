@@ -97,7 +97,8 @@ def chunk_message(text: str, max_length: int = 2000) -> list[str]:
 
 # Said in place of a text that does not fit, instead of showing only its start.  Such a
 # card offers no "Approve": nobody can say yes to what they cannot read.
-TOO_LONG_TO_SHOW = "Too long to show here. Here you can only refuse it; approve it in pebble."
+TOO_LONG = "Too long to show here"
+TOO_LONG_TO_SHOW = f"{TOO_LONG}. Here you can only refuse it; approve it in pebble."
 _CARD_CHARS = 3900  # a Discord embed holds 4096
 _COLOUR = re.compile("\x1b\\[[0-9;]*m")
 
