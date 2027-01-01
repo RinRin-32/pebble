@@ -1,6 +1,6 @@
 /* Admin panel — user & token management for pebble console */
 
-let _adminTab = "policies";
+let _adminTab = "judge";
 let _adminUsers = [];
 // In-flight /admin/users request, so N pickers opening at once make ONE call
 // and none of them race each other's writes to _adminUsers.
@@ -207,13 +207,11 @@ function switchAdminTab(tab) {
   const panels = [
     "projects",
     "personas",
-    "policies",
     "skills",
     "usage",
     "audit",
     "memories",
     "mcp",
-    "prompt-policies",
     "judge",
   ];
   for (let p = 0; p < panels.length; p++) {
@@ -230,14 +228,12 @@ function switchAdminTab(tab) {
     if (contentEl) contentEl.scrollTop = 0;
   }
 
-  if (tab === "policies") loadGovPolicies();
   if (tab === "usage") loadGovUsage();
   if (tab === "audit") {
     _populateAuditUserFilter();
     loadGovAudit();
   }
   if (tab === "memories") loadAdminMemories();
-  if (tab === "prompt-policies") loadPromptPolicies();
   if (tab === "judge") loadJudgeTab();
 }
 
@@ -245,8 +241,7 @@ function switchAdminTab(tab) {
 // Row action overflow menu (kebab)
 // ---------------------------------------------------------------------------
 // Shared affordance for every admin table's ACTIONS column.  _kebabMenu()
-// returns the markup string; _kebabMenuEl() the equivalent DOM node for the
-// few tables that build rows with createElement.  Each menu item carries the
+// returns the markup string.  Each menu item carries the
 // SAME data-* attribute its inline-button predecessor had, so every existing
 // click binding (querySelectorAll('[data-...]')) keeps working untouched —
 // only the markup generation changes.  _initKebabMenus() wires open/close,
@@ -327,16 +322,6 @@ function _kebabMenu(items) {
     "</div>" +
     "</div>"
   );
-}
-
-function _kebabMenuEl(items) {
-  // DOM-node variant for createElement-built rows.  Parsed via DOMParser
-  // (same as setSafeHtml) rather than innerHTML; _kebabMenu() has already
-  // escaped every interpolated value.
-  const html = _kebabMenu(items);
-  if (!html) return null;
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-  return parsed.body.firstElementChild;
 }
 
 function _closeAllKebabs() {

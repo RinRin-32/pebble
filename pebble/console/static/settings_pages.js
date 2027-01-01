@@ -506,6 +506,7 @@
       lead: "What is allowed, and what every agent is told.",
       icon: "M6 3h9l4 4v14H6zM9 12h6M9 16h6",
       tabs: { policies: "Tool rules", "prompt-policies": "Prompt rules" },
+      loads: { policies: "loadToolRules", "prompt-policies": "loadPromptRules" },
     },
     {
       id: "safety",
@@ -719,7 +720,7 @@
 
     /** Also finds an entry by the name of one of its old tabs. */
     find(id) {
-      const one = /^(user|role|model|skill|mcp|project|persona|note|tokens|chat-apps|schedule)-([\w-]+)$/.exec(
+      const one = /^(user|role|model|skill|mcp|project|persona|note|tokens|chat-apps|schedule|tool-rule|prompt-rule)-([\w-]+)$/.exec(
         id,
       );
       if (one) {
@@ -735,6 +736,8 @@
           tokens: ["tokens", window.tokensPage],
           "chat-apps": ["channels", window.chatAppsPage],
           schedule: ["schedules", window.schedulePage],
+          "tool-rule": ["policies", window.toolRulePage],
+          "prompt-rule": ["prompt-policies", window.promptRulePage],
         }[one[1]];
         return mayOpen(tab) ? page(id, one[2]) : null;
       }

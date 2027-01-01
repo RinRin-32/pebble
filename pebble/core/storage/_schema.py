@@ -678,6 +678,15 @@ tool_policies = sa.Table(
 sa.Index("idx_tool_policies_priority", tool_policies.c.priority.desc())
 sa.Index("idx_tool_policies_org", tool_policies.c.org_id)
 
+# The first rule that fits counts.  With the same number the stricter one is
+# first, then the older; rule_settings.js says it the same way.
+TOOL_POLICY_ORDER = (
+    tool_policies.c.priority.desc(),
+    sa.case({"deny": 0, "allow": 2}, value=tool_policies.c.action, else_=1),
+    tool_policies.c.created,
+    tool_policies.c.policy_id,
+)
+
 prompt_templates = sa.Table(
     "prompt_templates",
     metadata,

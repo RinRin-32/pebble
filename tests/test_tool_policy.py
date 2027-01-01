@@ -45,6 +45,18 @@ def test_priority_ordering(storage):
     assert evaluate_tool_policy(storage, "read_file") == "allow"  # p1 matches
 
 
+@pytest.mark.parametrize("first", ["deny", "allow"])
+def test_with_the_same_number_forbidding_wins(storage, first):
+    actions = [("deny", "bash"), ("allow", "*")]
+    for action, pattern in actions if first == "deny" else reversed(actions):
+        storage.create_tool_policy(action, action, pattern, action, 0)
+    assert evaluate_tool_policy(storage, "bash") == "deny"
+    assert evaluate_tool_policies_batch(storage, ["bash", "read_file"]) == {
+        "bash": "deny",
+        "read_file": "allow",
+    }
+
+
 def test_disabled_policy_skipped(storage):
     storage.create_tool_policy("p1", "block-bash", "bash*", "deny", 100, enabled=False)
     storage.create_tool_policy("p2", "allow-all", "*", "allow", 0)
