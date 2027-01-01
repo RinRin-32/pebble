@@ -21,8 +21,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **An approval card that waits shows all that will run.** Every argument is there in full,
   also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are
   spelled out. A long text can be scrolled to its end, and the card says so. After the
-  answer and in the history, credentials are masked as before. Discord and Slack show the
-  whole call or say that it is too long to show there.
+  answer and in the history, credentials are masked. Discord and Slack show the whole call,
+  or say that it is too long to show; then it can only be refused there, and approved in
+  pebble. The safety check gets the same arguments as the person.
 - **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
   full access".** Without it the answer is 403. **Check after the update:** schedules with
   "Auto-approve tool calls" stop running until the person who made them has the right (the
@@ -373,6 +374,17 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   own, the lists can be searched, and what takes a protection away asks first. The activity
   log has plain words for every action, can be narrowed to each of them, and shows all that
   is known about an entry.
+- **Tool rules and prompt rules are pages of the settings**, for the computer and the phone.
+  The list says in words what each rule does, each has a page with a switch, and a prompt
+  rule with a name that is taken is refused beside the field. What takes a protection away
+  asks first.
+- **Tool rules with the same number: the stricter one counts now**, forbid before ask before
+  allow. Before, it was the older one, and on PostgreSQL the order was not fixed.
+  To keep an exception, such as an allowed tool beside a forbidden `*`, give the allowing rule
+  a higher number.
+- **Schedules and watches are a page of the settings.** Each schedule has its own page with a
+  switch, its next time and its runs, and says why if it does not run. Times are chosen in
+  words as before; the next ones are shown in your own time.
 - **Nodes, server settings and certificates are pages of the settings**, for the computer and
   the phone. Server settings have names instead of keys, can be searched, and show what is
   wrong beside the field. "Voices for everyone" is under Models now.

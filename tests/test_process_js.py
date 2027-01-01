@@ -86,6 +86,7 @@ eq(P.turnLabel("stopped", 5), "Stopped");
 eq(P.turnLabel("failed", 5), "Failed");
 eq(P.detailFromHeader("\u2699 bash: uv run pytest -q", "bash"), "uv run pytest -q");
 eq(P.detailFromHeader("", "web_fetch"), "web_fetch");
+ok(!P.detailFromHeader("bash: MY_TOKEN=abcdefgh12345678 ./run", "bash").includes("abcdefgh"));
 eq(Array.from(P.normalizeDetail("x".repeat(400))).length, 160);
 """,
     )

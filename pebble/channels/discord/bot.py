@@ -26,6 +26,7 @@ from pebble.channels._formatter import chunk_message
 from pebble.channels._routing import ChannelRouter, pop_cycle_entry, pop_ws_entries
 from pebble.channels._sse import run_sse_stream
 from pebble.core.log import get_logger
+from pebble.core.output_guard import redact_credentials
 from pebble.sdk.events import (
     ApprovalResolvedEvent,
     ApproveRequestEvent,
@@ -69,6 +70,16 @@ log = get_logger(__name__)
 
 
 _THREAD_INVOKER_CAP: int = 4096
+
+
+def _add_verdict(embed: discord.Embed, name: str, value: str) -> None:
+    """Add a verdict, unless Discord would then refuse the card: 25 fields of 1024
+    characters, 6000 in all.  Leaves room for the title, the footer and "Why"."""
+    from pebble.channels._formatter import truncate
+
+    name, value = truncate(name, 256), truncate(value, 1024)
+    if len(embed.fields) < 24 and len(embed) + len(name) + len(value) < 5500:
+        embed.add_field(name=name, value=value, inline=False)
 
 
 def _thread_owner_id(
@@ -634,7 +645,7 @@ class TurnstoneBot:
         for it in event.items:
             raw_name = it.get("func_name") or it.get("approval_label") or "tool"
             display_name = discord.utils.escape_markdown(raw_name)
-            raw_preview = it.get("preview", "")
+            raw_preview = redact_credentials(it.get("preview", ""))
             # Escape backticks to prevent markdown breakout and strip @-mentions.
             raw_preview = raw_preview.replace("`", "\\`")
             raw_preview = discord.utils.escape_mentions(raw_preview)
@@ -814,7 +825,7 @@ class TurnstoneBot:
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await thread.send("*Tool auto-approved.*")
         elif not policy_handled:
-            text = format_approval_request(event.items)
+            text, whole = format_approval_request(event.items)
             embed = discord.Embed(
                 title="Tool Approval Required",
                 description=text,
@@ -827,11 +838,7 @@ class TurnstoneBot:
                 verdict = item.get("verdict")
                 if verdict:
                     name = item.get("func_name") or item.get("approval_label") or "tool"
-                    embed.add_field(
-                        name=f"Verdict: {name}",
-                        value=format_verdict(verdict),
-                        inline=False,
-                    )
+                    _add_verdict(embed, f"Verdict: {name}", format_verdict(verdict))
             # Footer format ws_id|cycle_id|owner — the persistent view
             # parses it back on click and routes the decision to exactly
             # this cycle.
@@ -849,7 +856,7 @@ class TurnstoneBot:
                 thread_type=type(thread).__name__,
             )
             embed.set_footer(text=f"{ws_id}|{cycle_id}|{owner_id}")
-            msg = await thread.send(embed=embed, view=ApprovalView(self)._view)
+            msg = await thread.send(embed=embed, view=ApprovalView(self, may_approve=whole)._view)
             call_ids = frozenset(
                 str(it.get("call_id", "")) for it in event.items if it.get("call_id")
             )
@@ -877,7 +884,7 @@ class TurnstoneBot:
         if not items:
             return
 
-        text = format_approval_request(items)
+        text, whole = format_approval_request(items)
         embed = discord.Embed(
             title="Child Tool Approval Required",
             description=text,
@@ -889,7 +896,7 @@ class TurnstoneBot:
         )
         # Store child_ws_id in footer so the button click routes to the child.
         embed.set_footer(text=f"{child_ws_id}|{cycle_id}|{owner_id}")
-        msg = await thread.send(embed=embed, view=ApprovalView(self)._view)
+        msg = await thread.send(embed=embed, view=ApprovalView(self, may_approve=whole)._view)
         call_ids = frozenset(str(it.get("call_id", "")) for it in items if it.get("call_id"))
         self._pending_approval_msgs[(child_ws_id, cycle_id)] = (msg, call_ids)
         log.info("discord.child_approval_request", child_ws_id=child_ws_id)
@@ -934,11 +941,7 @@ class TurnstoneBot:
                 "CRITICAL": discord.Color.dark_red(),
             }
             embed.color = color_map.get(risk, discord.Color.orange())
-            embed.add_field(
-                name=f"Judge Verdict: {name}",
-                value=format_verdict(verdict_data),
-                inline=False,
-            )
+            _add_verdict(embed, f"Judge Verdict: {name}", format_verdict(verdict_data))
             try:
                 await approval_msg.edit(embed=embed)
             except Exception:

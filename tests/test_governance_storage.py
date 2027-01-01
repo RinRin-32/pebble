@@ -380,6 +380,18 @@ class TestToolPolicyCRUD:
         assert policies[1]["priority"] == 50
         assert policies[2]["priority"] == 10
 
+    def test_equal_priority_the_stricter_then_the_older_first(self, db):
+        for pid, action in (("c", "allow"), ("b", "ask"), ("z", "deny"), ("a", "deny")):
+            db.create_tool_policy(pid, pid, "*", action, priority=0)
+        db.create_tool_policy("top", "top", "*", "allow", priority=1)
+        # Made in the same second, the id decides, so the order is fixed.
+        rows = db.list_tool_policies()
+        by_time = sorted((r["created"], r["policy_id"]) for r in rows if r["action"] == "deny")
+        wanted = ["top", *(pid for _, pid in by_time), "b", "c"]
+        assert [r["policy_id"] for r in rows] == wanted
+        db.update_tool_policy("z", name="changed")
+        assert [r["policy_id"] for r in db.list_tool_policies()] == wanted
+
     def test_update_tool_policy(self, db):
         db.create_tool_policy("p1", "deny-bash", "bash*", "deny", priority=100)
         ok = db.update_tool_policy("p1", action="allow", priority=50)

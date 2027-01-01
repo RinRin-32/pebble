@@ -8,6 +8,8 @@
 // packages/client/ui-chat/src/client/conversation-nodes/process-activity.ts,
 // chat/step-process.ts and chat/message-chrome.ts.  Tool names are Pebble's.
 
+import { redactCredentials } from "./redact_credentials.js";
+
 // Tool name -> activity category.  Unknown tools (MCP, kb, memory, …) fall
 // back to "tools".
 const CATEGORY_BY_NAME = {
@@ -146,7 +148,7 @@ export function detailFromHeader(header, name) {
     .replace(/\x1b\[[0-9;]*m/g, "")
     .trim();
   const cleaned = raw.replace(/^[^\s]+\s+\w+:\s*/, "");
-  return normalizeDetail(cleaned || raw || name || "");
+  return normalizeDetail(redactCredentials(cleaned || raw || name || ""));
 }
 
 // The live header: the most recently started running call wins.

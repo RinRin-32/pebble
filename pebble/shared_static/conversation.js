@@ -563,30 +563,40 @@ export function buildConvCmd(item, waiting) {
     // an omission is informational, not a command warning, and raw --warn
     // fails AA on the light panel background.
     // A waiting card has all of it in the box, and says so when it has to be
-    // scrolled.  Long lines wrap, so they count as several.
-    const rows = lines.reduce((n, l) => n + 1 + Math.floor(l.length / 80), 0);
-    const note =
-      omitted > 0
-        ? "… " + omitted + " more preview lines not shown"
-        : waiting && rows > VISIBLE_ROWS
-          ? "Scroll to read all of it (" +
-            total +
-            (total === 1 ? " line, " : " lines, ") +
-            item.preview.length +
-            " characters)"
-          : "";
-    if (note) {
+    // scrolled.
+    if (omitted > 0) {
       const more = document.createElement("div");
       more.className = "conv-diff-omit";
-      more.textContent = note;
+      more.textContent = "… " + omitted + " more preview lines not shown";
       frag.appendChild(more);
+    } else if (waiting) {
+      const size =
+        total +
+        (total === 1 ? " line, " : " lines, ") +
+        item.preview.length +
+        " characters";
+      frag.appendChild(scrollNote(diff, size));
     }
   }
   return frag;
 }
 
-// About what the 240px box of .conv-row-diff holds.
-const VISIBLE_ROWS = 12;
+// A line to put below *box* that says there is more in it to scroll to.  How much
+// fits depends on the screen and the font, so it is measured, also when the size
+// changes.  The line stays when that is not possible.
+export function scrollNote(box, size) {
+  const note = document.createElement("div");
+  note.className = "conv-diff-omit";
+  note.textContent = "Scroll to read all of it" + (size ? " (" + size + ")" : "");
+  if (typeof ResizeObserver === "function") {
+    const measure = () => {
+      if (box.clientHeight)
+        note.hidden = box.scrollHeight <= box.clientHeight + 1;
+    };
+    new ResizeObserver(measure).observe(box);
+  }
+  return note;
+}
 
 export function dropConvCmd(row) {
   Array.from(row.children).forEach((el) => {

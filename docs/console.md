@@ -396,16 +396,19 @@ The browser maintains a local `clusterState` object that mirrors the cluster sna
 ### 5. Admin Panel
 
 Reached through your icon → Settings → Administration, which lists what you
-have the rights for. Entries that are not pages of the settings yet open the
-older screen, with "‹ Settings" to go back: schedules, watches, tool rules
-and prompt rules. See also [Governance](governance.md) for roles, policies,
-skills, usage and the activity log, and [Settings](settings.md) for the database-backed
-configuration editor.
+have the rights for. See also [Governance](governance.md) for roles, tool and
+prompt rules, skills, usage and the activity log, and [Settings](settings.md)
+for the database-backed configuration editor.
 
 The **Nodes** tab edits per-node
 metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
+
+**Schedules and watches** are a page of the settings. Under Schedules, "New schedule" asks
+for a name, what the agent should do and when; a schedule's own page switches it on and
+off, changes or deletes it and lists its last 50 runs. Under Watches, "Stop" ends one.
+Each of the two parts needs its own right (`admin.schedules`, `admin.watches`).
 
 **Users and Roles** are pages of the settings (your icon → Administration):
 

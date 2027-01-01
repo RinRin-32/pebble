@@ -571,8 +571,8 @@ class TestWhatTheJudgeSees:
         big = c.judge.arg_budget_chars() + 1
         write = c.call(func_name="write_file", path="a.txt", content="x" * big)
         assert c.gate(write).asks()
-        assert c.gate(c.call(func_name="some_tool")).asks() is False  # no arguments at all
-        assert c.gate(c.call(func_name="some_tool", _call_args="{broken")).asks()
+        assert c.gate(c.call(func_name="some_tool", _call_args={})).asks() is False  # takes none
+        assert c.gate(c.call(func_name="some_tool")).asks()  # not known
 
     def test_every_tool_shows_its_arguments(self, chat: Any) -> None:
         c = chat()
