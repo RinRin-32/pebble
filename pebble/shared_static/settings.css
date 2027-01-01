@@ -255,6 +255,29 @@ label.set-row {
 .set-field {
   display: block;
 }
+.set-field[hidden] {
+  display: none;
+}
+.settings .set-field > select {
+  width: 100%;
+  max-width: none;
+}
+textarea.set-input {
+  resize: vertical;
+}
+.settings .set-days label {
+  padding: 6px 0;
+}
+.set-tell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.set-tell > .set-input {
+  flex: 1 1 160px;
+  width: auto;
+}
 .set-field > span {
   display: block;
   margin-bottom: 5px;
@@ -573,6 +596,27 @@ label.set-row {
   font-size: 13px;
   font-weight: 550;
   white-space: nowrap;
+}
+.set-tag--bad {
+  background: none;
+  box-shadow: inset 0 0 0 1px currentColor;
+  color: var(--err);
+}
+.set-row--bad b {
+  color: var(--err);
+}
+.set-code {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink-2);
+  font: 12.5px var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.set-card + .set-card {
+  margin-top: 14px;
+}
+.set-after {
+  margin-top: 12px;
 }
 .set-seg {
   display: flex;

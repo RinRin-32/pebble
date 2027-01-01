@@ -410,6 +410,11 @@ metadata, and the **TLS** tab manages CA and leaf certificates for the
 internal mTLS fabric.  The **Settings** tab edits ConfigStore values
 live; edits apply without restart.
 
+**Schedules and watches** are a page of the settings. Under Schedules, "New schedule" asks
+for a name, what the agent should do and when; a schedule's own page switches it on and
+off, changes or deletes it and lists its last 50 runs. Under Watches, "Stop" ends one.
+Each of the two parts needs its own right (`admin.schedules`, `admin.watches`).
+
 **Users and Roles** are pages of the settings (your icon → Administration):
 
 - Users lists everybody with their roles; "Add a person" asks for a name, a user
