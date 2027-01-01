@@ -327,7 +327,7 @@ fields you do not know, and do not fail on a new type.
 | `child_ws_rename` | `child_ws_id`, `parent_ws_id`, `name` | |
 | `child_ws_approve_request` | `child_ws_id`, `parent_ws_id`, `node_id`, `detail` | a child asks; `detail` has `cycle_id` and `items` |
 | `child_ws_intent_verdict` | `child_ws_id`, `parent_ws_id`, `node_id`, `verdict` | |
-| `child_ws_approval_resolved` | `child_ws_id`, `parent_ws_id`, `node_id`, `cycle_id`, `approved`, `always`, `feedback` | |
+| `child_ws_approval_resolved` | `child_ws_id`, `parent_ws_id`, `node_id`, `cycle_id`, `call_ids`, `approved`, `always`, `feedback` | |
 | `wait_started` | `call_id`, `ws_ids`, `mode`, `timeout` | it waits for children |
 | `wait_progress` | `call_id`, `elapsed`, `results`? | |
 | `wait_ended` | `call_id`, `complete`, `elapsed`?, `results`?, `resolved`?, `error`? | |
@@ -508,7 +508,9 @@ run. Show all of it, or say that it is cut.
   "pct": 1.0,
   "effort": "medium",
   "cache_creation_tokens": 800,
-  "cache_read_tokens": 200
+  "cache_read_tokens": 200,
+  "tool_calls_this_turn": 3,
+  "turn_count": 4
 }
 ```
 
@@ -522,6 +524,8 @@ run. Show all of it, or say that it is cut.
 | `effort`                 | string | Reasoning effort level (`low`/`medium`/`high`)       |
 | `cache_creation_tokens`  | int    | Tokens written to prompt cache (Anthropic + OpenAI)  |
 | `cache_read_tokens`      | int    | Tokens served from prompt cache (Anthropic + OpenAI) |
+| `tool_calls_this_turn`   | int    | Tool calls since the last message was sent           |
+| `turn_count`             | int    | Messages sent since the server loaded the chat       |
 
 **`info`** -- an informational message (e.g. command output).
 
@@ -592,9 +596,9 @@ after `/clear` or `/new` commands).
 **`cancelled`** -- a cancel request was acknowledged (via the Stop button or
 `POST /v1/api/workstreams/{ws_id}/cancel`). This signals that cancellation is in progress, not
 that it is complete. The worker thread may still be finishing — wait for
-`stream_end` before transitioning to a ready state. The client should clear
-any in-progress assistant rendering but not re-enable the send button until
-`stream_end` arrives.
+`state_change` with `idle` or `error` before transitioning to a ready state. The
+client should clear any in-progress assistant rendering but not re-enable the send
+button before that. `stream_end` does not say it: it can come several times in a turn.
 
 ```json
 {"type": "cancelled"}
@@ -2645,9 +2649,9 @@ reconnection:
 | Maximum delay      | 30 seconds                                |
 | Reset              | Delay resets to 1 second on first success |
 
-On reconnect, the server replays the full conversation history via the
-`history` event, so the client can rebuild its UI state without data loss. The
-same reconnection strategy applies to both the per-workstream SSE stream
+On reconnect, the server sends what was missed, or says that it was too much. No
+event carries the transcript: see [Opening a stream](#opening-a-stream) for what
+comes and when to read it again. The same delays apply to both the per-workstream SSE stream
 (`/v1/api/workstreams/{ws_id}/events`) and the global state stream (`/v1/api/events/global`).
 
 ---
