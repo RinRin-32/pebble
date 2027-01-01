@@ -178,6 +178,12 @@ def _is_idle_anyio_worker(thread: threading.Thread) -> bool:
     return pool is not None and thread in getattr(pool, "idle_workers", ())
 
 
+def _is_dummy(thread: threading.Thread) -> bool:
+    """Whether *thread* only stands for one that ``threading`` did not start, or has
+    already taken off its list.  Python cannot join it, nor say when it has ended."""
+    return isinstance(thread, threading._DummyThread)
+
+
 @pytest.fixture(autouse=True)
 def _no_leaked_threads(request: pytest.FixtureRequest) -> Iterator[None]:
     """Fail a test that leaves a background thread running past teardown.
@@ -210,6 +216,7 @@ def _no_leaked_threads(request: pytest.FixtureRequest) -> Iterator[None]:
             and t is not main
             and t is not current
             and not _is_idle_anyio_worker(t)
+            and not _is_dummy(t)
         ]
         remaining = deadline - time.monotonic()
         if not leaked or remaining <= 0:
