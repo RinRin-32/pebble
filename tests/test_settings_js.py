@@ -13,7 +13,6 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parent.parent / "pebble"
 _PAGES = _ROOT / "console/static/settings_pages.js"
-_ADMIN = _ROOT / "console/static/admin.js"
 _FRAME = _ROOT / "shared_static/settings_frame.js"
 _RAIL = _ROOT / "shared_static/rail.js"
 _AUTH = _ROOT / "shared_static/auth.js"
@@ -23,17 +22,18 @@ def _node(source: str) -> Any:
     if shutil.which("node") is None:
         pytest.skip("node is not installed")
     # Not as an argument: Linux takes no single one above 128 KB.
+    # Strict, as the pages' own files are: a name nobody declares is an error.
+    source = '"use strict";\n' + source
     run = subprocess.run(["node", "-"], input=source, capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     return json.loads(run.stdout)
 
 
-def _menu() -> str:
-    """The admin tabs and their rights, as admin.js has them."""
-    admin = _ADMIN.read_text("utf-8")
-    start = admin.index("const ADMIN_IA = [")
-    end = admin.index("// Seam for the shell and the settings page")
-    return admin[start:end]
+def _rights() -> dict[str, str]:
+    """The tabs of the administration and the right each needs, as the page has them."""
+    code = _PAGES.read_text("utf-8")
+    block = code[code.index("const RIGHTS = {") :]
+    return dict(re.findall(r'"?([\w-]+)"?: "([\w.]+)"', block[: block.index("};")]))
 
 
 def _pages(rights: str, steps: str, before: str = "") -> Any:
@@ -44,8 +44,6 @@ def _pages(rights: str, steps: str, before: str = "") -> Any:
         globalThis.sessionStorage = {{
           getItem: (k) => (k === "turnstone_permissions" ? {json.dumps(rights)} : null),
         }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         const T = window.TS_SETTINGS;
         const ids = T.groups().map((g) => [g.title, g.pages.map((p) => p.id)]);
@@ -60,7 +58,7 @@ _OWN = ["general", "voice", "approvals", "devices", "browser-logins", "github", 
 @pytest.mark.parametrize("rights", ["", "read", "read,write,approve"])
 def test_without_admin_rights_there_is_no_administration(rights: str) -> None:
     assert _pages(rights, "ids") == [["", _OWN]]
-    tabs = re.findall(r'tab: "([\w-]+)"', _menu())
+    tabs = list(_rights())
     assert len(tabs) > 20
     asked = [*tabs, "users", "server", "everyones-voices", "nonsense"]
     assert _pages(rights, f"{json.dumps(asked)}.filter((id) => T.find(id))") == []
@@ -68,16 +66,33 @@ def test_without_admin_rights_there_is_no_administration(rights: str) -> None:
 
 def test_every_admin_tab_is_reached_through_the_settings() -> None:
     """There is no other way to them, and the old names still lead there."""
-    menu = _menu()
-    tabs = re.findall(r'tab: "([\w-]+)"', menu)
-    rights = ",".join(re.findall(r'perm: "([\w.]+)"', menu))
-    found = _pages(rights, f"{json.dumps(tabs)}.map((id) => T.find(id)?.tabs?.[id] || id)")
+    rights = _rights()
+    tabs = list(rights)
+    found = _pages(
+        ",".join(rights.values()), f"{json.dumps(tabs)}.map((id) => T.find(id)?.tabs?.[id] || id)"
+    )
     assert len(tabs) > 20 and not set(tabs) & set(found)
-    index = (_ROOT / "console/static/index.html").read_text("utf-8")
-    pane = index[index.index('id="view-admin"') :]
-    assert "TS_SHELL.settings.open(TS_ADMIN.getActiveTab())" in pane[:400]
     shell = (_ROOT / "shared_static/shell.js").read_text("utf-8")
     assert 'manageSec = window.TS_SETTINGS ? null : section("Manage"' in shell
+
+
+def test_each_tab_opens_with_its_right_and_with_no_other() -> None:
+    rights = _rights()
+    # Personas also need an administration right or "approve", as on the server.
+    for right in sorted(set(rights.values())):
+        found = _pages(f"approve,{right}", f"{json.dumps(list(rights))}.filter((id) => T.find(id))")
+        assert found == [tab for tab, needs in rights.items() if needs == right], right
+
+
+def test_nothing_of_the_old_admin_screens_is_left() -> None:
+    static = _ROOT / "console/static"
+    index = (static / "index.html").read_text("utf-8")
+    assert not (static / "admin.js").exists() and not (static / "governance.js").exists()
+    for old in ("view-admin", "admin-btn", "admin.js", "governance.js"):
+        assert old not in index, old
+    for page in static.glob("*.js"):
+        code = page.read_text("utf-8")
+        assert "TS_ADMIN" not in code and "showAdmin" not in code, page.name
 
 
 def test_an_entry_needs_its_own_right() -> None:
@@ -89,13 +104,16 @@ def test_projects_alone_are_no_administration() -> None:
     assert _pages("read,project.read", "ids") == [["", _OWN], ["Agents", ["agents"]]]
 
 
-def test_every_page_of_the_admin_area_has_an_entry() -> None:
-    menu = _menu()
-    rights = ",".join(sorted(set(re.findall(r'perm: "([\w.]+)"', menu))))
-    tabs = re.findall(r'tab: "([\w-]+)"', menu)
-    assert "null" not in menu.split("function")[0], "every admin tab needs a right"
-    found = _pages(rights, f"{json.dumps(tabs)}.map((t) => [t, T.find(t)?.tabs?.[t]])")
-    assert [t for t, label in found if not label] == []
+def test_every_tab_of_an_entry_has_a_right() -> None:
+    code = _PAGES.read_text("utf-8")
+    entries = code[code.index("const ADMIN = [") :]
+    entries = entries[: entries.index("\n  ];")]
+    tabs = [
+        name
+        for block in re.findall(r"tabs: \{(.*?)\}", entries, flags=re.S)
+        for name in re.findall(r'"?([\w-]+)"?: "', block)
+    ]
+    assert sorted(tabs) == sorted(_rights())
 
 
 def _frame(steps: str, *, phone: bool = False, address: str = "") -> Any:
@@ -276,21 +294,6 @@ def test_the_app_keeps_its_own_steps_back() -> None:
     assert out == [False, False]
 
 
-def test_unknown_rights_open_no_admin_page() -> None:
-    def allowed(rights: str) -> Any:
-        return _node(
-            f"""
-            globalThis.sessionStorage = {{ getItem: () => {rights} }};
-            {_menu()}
-            const tabs = ADMIN_IA.flatMap((g) => g.tabs.map((t) => t.tab));
-            console.log(JSON.stringify([...tabs, "nonsense"].filter(adminTabAllowed)));
-            """
-        )
-
-    assert allowed("null") == []
-    assert allowed("'read,admin.judge'") == ["judge"]
-
-
 def test_only_an_admin_right_makes_an_administrator() -> None:
     shown = "(() => { let out; const r = { append: (c) => (out = c) };"
     shown += "T.find('account').render(r); return out.text(); })()"
@@ -352,8 +355,6 @@ def test_a_yes_to_a_far_reaching_token_is_for_that_token_only() -> None:
           sent.push([body.token, body.accept_wide_scopes]);
           return {{ ok: false, json: async () => ({{ wide_scopes: ["delete_repo"] }}) }};
         }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         const wait = () => new Promise((done) => setTimeout(done, 5));
         (async () => {{
@@ -387,8 +388,6 @@ def test_who_may_only_read_gets_no_form(linked: bool) -> None:
         globalThis.authFetch = async () => ({{ ok: true, json: async () => ({{
           linked: {json.dumps(linked)}, host: "github.com", login: "octo", hint: "1234",
           updated: "", storage_ready: true }}) }});
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         const root = new El("div");
         TS_SETTINGS.find("github").render(root);
@@ -436,7 +435,7 @@ def test_it_opens_again_after_signing_out_while_it_closed() -> None:
     assert out == [[True, 1]]
 
 
-def _menu_follows(steps: str, menu: bool = True) -> Any:
+def _menu_follows(steps: str) -> Any:
     rail = _RAIL.read_text("utf-8")
     start = rail.index("export function followRights(")
     follow = rail[start + len("export ") : rail.index("/**", start)]
@@ -447,16 +446,15 @@ def _menu_follows(steps: str, menu: bool = True) -> Any:
         let rights = null;
         globalThis.sessionStorage = {{ getItem: () => rights }};
         window.TS_ADMIN = {{ isTabAllowed: (t) => (rights || "").split(",").includes(t),
-          getActiveTab: () => "users", fill() {{}} }};
+          getActiveTab: () => "users" }};
         const mountManage = (root) => {{
           root.replaceChildren(...(rights || "").split(",").filter(Boolean).map(() => new El("g")));
         }};
         let pane = {{ id: "admin" }};
         const pm = {{ getPane: () => pane, close: () => (pane = null) }};
-        const label = new El("div"), made = Object.assign(new El("div"), {{ previousElementSibling: label }});
-        const root = {json.dumps(menu)} ? made : null;
+        const label = new El("div"), root = Object.assign(new El("div"), {{ previousElementSibling: label }});
         const out = [];
-        const seen = () => out.push([made.kids.length, label.hidden, Boolean(pane)]);
+        const seen = () => out.push([root.kids.length, label.hidden, Boolean(pane)]);
         {follow}
         followRights(root, pm);
         seen();
@@ -476,9 +474,6 @@ def test_the_menu_waits_for_rights_and_keeps_an_admins_page() -> None:
 def test_signing_out_takes_the_admin_page_and_the_menu_away() -> None:
     out = _menu_follows(_ANN + "fire('pebble:signed-out'); seen();")
     assert out[-1] == [0, True, False]
-    # The console has no menu, but the page goes all the same.
-    out = _menu_follows(_ANN + "fire('pebble:signed-out'); seen();", menu=False)
-    assert [seen[2] for seen in out] == [True, True, False] and out[1][0] == 0
     # The same person again gets the menu back.
     out = _menu_follows(_ANN + "fire('pebble:signed-out'); fire('pebble:rights'); seen();")
     assert out[-1] == [2, False, False]
@@ -515,8 +510,6 @@ def _logins(presses: list[str], rights: str = "read,write", failing: str = "") -
           return {{ ok: o.method !== {json.dumps(failing)},
             json: async () => ({{ on: true, sites: left }}) }};
         }};
-        {_menu()}
-        window.TS_ADMIN = {{ meta: _adminTabMeta }};
         {_PAGES.read_text("utf-8")}
         {logins}
         const wait = () => new Promise((done) => setTimeout(done, 5));

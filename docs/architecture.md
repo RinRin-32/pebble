@@ -1317,7 +1317,7 @@ Three hierarchical scopes control endpoint access:
 - **Console** is the auth management hub — it hosts the admin endpoints for
   creating users, issuing API tokens, and managing channel mappings. User
   records and token hashes live in the shared storage backend. The console
-  dashboard includes an **admin panel** (18 tabs) for managing
+  settings have an **administration** part for managing
   credentials, governance, MCP servers, models, node metadata, and runtime
   settings through the browser.
 - **Server** is a JWT validator only — it validates tokens on each request but
@@ -1650,10 +1650,8 @@ and workstreams record which skill and version spawned them. Token budget
 enforcement tracks consumption in `session.send()` with 80% warning and
 100% approval gate via the `__budget_override__` synthetic tool name.
 
-The console admin panel exposes these capabilities as 18 permission-gated
-tabs: Users, API Tokens, Channels, Schedules, Watches, Roles, Policies,
-Prompts, Judge, Skills, Usage, Audit, Memories, Models, Nodes,
-Settings, and TLS.
+The console shows these capabilities under Settings → Administration. Each page
+needs its own right and is not shown without it.
 Both Python and TypeScript SDKs expose governance methods on the console
 client.
 

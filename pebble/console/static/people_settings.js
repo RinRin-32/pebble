@@ -26,7 +26,6 @@
 
   async function people() {
     const { users } = await ask(USERS);
-    _adminUsers = users; // the choosers of a person in the other admin pages
     return users.sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   }
 

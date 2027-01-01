@@ -7,7 +7,7 @@
    time instead — importing them here would close an import cycle.
 
    The window bridge at the bottom keeps the still-classic consumers
-   (console app.js / admin.js / governance.js, ui app.js, inline onclick=)
+   (console app.js, ui app.js, inline onclick=)
    working; modules should import instead. */
 
 export function escapeHtml(text) {
@@ -223,7 +223,7 @@ export async function exportWorkstreamDownload(wsId, btn, base) {
 }
 
 // --- Legacy window bridge ---------------------------------------------------
-// Classic consumers (console app.js / admin.js / governance.js, ui app.js,
+// Classic consumers (console app.js, ui app.js,
 // inline onclick=) still reach these as globals; they only do so at event /
 // boot time, well after this deferred module has evaluated.  New module code
 // imports instead.  Drop entries as the classic bundles migrate.

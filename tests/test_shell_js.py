@@ -26,7 +26,6 @@ _PANE_JS = _SHARED / "pane.js"
 _SHELL_CSS = _SHARED / "shell.css"
 _CONSOLE_INDEX = _ROOT / "pebble/console/static/index.html"
 _CONSOLE_APP = _ROOT / "pebble/console/static/app.js"
-_CONSOLE_ADMIN = _ROOT / "pebble/console/static/admin.js"
 _UI_INDEX = _ROOT / "pebble/ui/static/index.html"
 
 _RAIL_JS = _SHARED / "rail.js"
@@ -196,8 +195,6 @@ def test_persona_picker_surfaces_wired() -> None:
         "the console must load the shared personas data layer"
     )
     assert "persona_settings.js" in console_index, "the page for personas must be loaded"
-    admin = _CONSOLE_ADMIN.read_text(encoding="utf-8")
-    assert 'tab: "personas"' in admin, "the Personas admin tab must be in the IA (perm-gated)"
 
 
 def test_console_app_exposes_boot_for_shell() -> None:
@@ -383,7 +380,8 @@ def test_step3_admin_pane_registered_and_manage_mounted() -> None:
     """Step 3: the shell registers the singleton Admin pane (which adopts
     #view-admin) and mounts the rail's Manage groups from the admin IA seam."""
     body = _SHELL_JS.read_text(encoding="utf-8")
-    assert 'registerType("admin"' in body, "shell must register the admin pane type"
+    admin = body[body.index("if (viewAdminEl) {") :][:200]
+    assert 'registerType("admin"' in admin, "only a page with #view-admin (the node's) has the pane"
     assert 'getElementById("view-admin")' in body, "the admin pane must adopt #view-admin"
     assert "followRights(shell.manageSec" in body, "shell must mount the rail Manage groups"
     assert "followRights" in body and 'from "./rail.js"' in body, (
@@ -460,37 +458,6 @@ def test_shell_bridges_setrowbadge_for_classic_subsystems() -> None:
     ts_shell = body[body.index("window.TS_SHELL = {") :][:200]
     assert "setRowBadge" in ts_shell, (
         "TS_SHELL must expose setRowBadge for classic subsystems (the consent-badge bridge)"
-    )
-
-
-def test_step3_admin_seam_and_thin_show_admin() -> None:
-    """admin.js exposes the TS_ADMIN seam (IA + shared perm gate + active-tab +
-    openTab) and showAdmin is now a thin delegator that opens the singleton
-    Admin pane — the legacy in-#main view toggle + history push are gone."""
-    body = _CONSOLE_ADMIN.read_text(encoding="utf-8")
-    assert "const ADMIN_IA = [" in body, "admin must define the IA data"
-    assert "window.TS_ADMIN.meta = _adminTabMeta" in body, "admin must expose the tab seam"
-    assert "window.TS_ADMIN.isTabAllowed" in body and "window.TS_ADMIN.openTab" in body
-    assert "function adminTabAllowed(tab)" in body, "the shared permission gate must exist"
-    assert 'pm.openPane("admin")' in body, "showAdmin must open the singleton Admin pane"
-    for gone in ('currentView = "admin"', 'history.pushState({ view: "admin" }'):
-        assert gone not in body, f"legacy admin view-model bit {gone!r} must be gone"
-    # 3b — the in-pane sidebar's mobile-drawer machinery + dead nav refs are deleted.
-    for gone in (
-        "_mobileSidebarOpen",
-        "_injectMobileToggle",
-        "_toggleMobileSidebar",
-        ".admin-nav",
-    ):
-        assert gone not in body, f"retired admin sidebar/mobile symbol {gone!r} must be gone"
-    index = _CONSOLE_INDEX.read_text(encoding="utf-8")
-    assert 'id="admin-sidebar"' not in index, (
-        "the in-pane admin sidebar markup must be deleted — the settings page navigates"
-    )
-    assert 'id="admin-content"' in index, "the admin content host must remain (the pane adopts it)"
-    assert 'aria-labelledby="tab-' not in index, (
-        "the adopted admin panels' dangling tab-* aria-labelledby (pointing at the deleted "
-        "sidebar buttons) must be stripped"
     )
 
 

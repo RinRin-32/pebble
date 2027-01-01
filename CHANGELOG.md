@@ -369,6 +369,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The old administration screens are gone.** Everything they could do is in the settings now;
+  old addresses lead to the new pages.
 - **The safety check, usage, the activity log and memories are pages of the settings**, for
   the computer and the phone. Every rule and pattern of the safety check has a page of its
   own, the lists can be searched, and what takes a protection away asks first. The activity

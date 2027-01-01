@@ -557,10 +557,6 @@ _KB_JS = Path(__file__).resolve().parent.parent / "pebble/shared_static/kb.js"
 _COORD_JS = (
     Path(__file__).resolve().parent.parent / "pebble/console/static/coordinator/coordinator.js"
 )
-_CONSOLE_ADMIN_JS = Path(__file__).resolve().parent.parent / "pebble/console/static/admin.js"
-_CONSOLE_GOVERNANCE_JS = (
-    Path(__file__).resolve().parent.parent / "pebble/console/static/governance.js"
-)
 
 
 _UNSAFE_CODE_SINK_LINT_TARGETS = [
@@ -569,9 +565,8 @@ _UNSAFE_CODE_SINK_LINT_TARGETS = [
     ("pebble/shared_static/auth.js", _AUTH_JS),
     ("pebble/shared_static/kb.js", _KB_JS),
     ("pebble/console/static/coordinator/coordinator.js", _COORD_JS),
-    ("pebble/console/static/admin.js", _CONSOLE_ADMIN_JS),
-    ("pebble/console/static/governance.js", _CONSOLE_GOVERNANCE_JS),
-    ("pebble/console/static/app.js", _CONSOLE_APP_JS),
+    # app.js and every page of the settings, also those that are still to come.
+    *((f"pebble/console/static/{p.name}", p) for p in sorted(_CONSOLE_APP_JS.parent.glob("*.js"))),
 ]
 
 
@@ -588,25 +583,10 @@ def test_no_unsafe_code_sinks_in_static_assets(label: str, path: Path) -> None:
     legacy doc-write, string-eval, dynamic-Function constructor, and
     string-first-arg timer scheduling.
 
-    Two distinct cleanup postures across the targets:
-
-    1. **Strict DOM-construction** (``ui/static/app.js``,
-       ``shared_static/utils.js``, ``shared_static/auth.js``,
-       ``shared_static/kb.js``, ``coordinator.js`` chat entry,
-       ``console/static/app.js``): renderer output routes through
-       ``setMarkdown`` (or ``setSafeHtml`` for pre-baked HTML strings);
-       every other site uses ``createElement`` + ``textContent`` +
-       ``append`` / ``replaceChildren``.  Missing escapes are
-       structurally impossible — no HTML string is ever interpolated.
-    2. **Sink-free string-concat** (``console/static/admin.js``,
-       ``console/static/governance.js``): operator-facing admin /
-       governance pages still build HTML via ``escapeHtml`` + string
-       concat, but the unsafe sink is off the call site (everything
-       routes through ``setSafeHtml``).  XSS defence still depends on
-       every interpolated value going through escapeHtml; the lint
-       catches the sink but cannot catch a missing escape.
-
-    All admin-side bundles are now covered.
+    Renderer output routes through ``setMarkdown`` (or ``setSafeHtml``
+    for pre-baked HTML strings); every other site uses ``createElement``
+    + ``textContent`` + ``append`` / ``replaceChildren``, so a missing
+    escape is structurally impossible.
 
     The regex covers inner/outer-HTML assignment (plain and
     concat-assignment), ``insertAdjacentHTML``, legacy doc-write, and
@@ -929,8 +909,6 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 # now — test_shell_js.py sweeps them with module semantics.
 _SWEPT_BUNDLES = [
     _REPO_ROOT / "pebble/ui/static/app.js",
-    _REPO_ROOT / "pebble/console/static/admin.js",
-    _REPO_ROOT / "pebble/console/static/governance.js",
     _REPO_ROOT / "pebble/console/static/app.js",
 ]
 

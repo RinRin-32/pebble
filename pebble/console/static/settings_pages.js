@@ -428,6 +428,33 @@
     );
   }
 
+  /** The right each tab of the administration needs. */
+  const RIGHTS = {
+    users: "admin.users",
+    tokens: "admin.users",
+    channels: "admin.users",
+    "coding-jobs": "admin.users",
+    knowledge: "admin.users",
+    "skills-graph": "admin.users",
+    schedules: "admin.schedules",
+    watches: "admin.watches",
+    projects: "project.read",
+    personas: "persona.read",
+    roles: "admin.roles",
+    policies: "admin.policies",
+    "prompt-policies": "admin.prompt_policies",
+    judge: "admin.judge",
+    skills: "admin.skills",
+    mcp: "admin.mcp",
+    usage: "admin.usage",
+    audit: "admin.audit",
+    memories: "admin.memories",
+    models: "admin.models",
+    "node-metadata": "admin.nodes",
+    settings: "admin.settings",
+    tls: "admin.settings",
+  };
+
   // ----- Administration: the pages of the admin area, by today's rights -----
   const ADMIN = [
     {
@@ -560,11 +587,10 @@
 
   // Unlike the old menu, unknown rights show nothing.
   function mayOpen(tab) {
-    const meta = window.TS_ADMIN.meta(tab);
     // The server keeps its admin addresses, personas among them, for people who
     // may approve or have an administration right.
     if (tab === "personas" && !holds("approve") && !isAdmin()) return false;
-    return Boolean(meta && meta.perm && holds(meta.perm));
+    return Object.hasOwn(RIGHTS, tab) && holds(RIGHTS[tab]);
   }
 
   function openTabs(entry) {
@@ -602,29 +628,16 @@
         queueMicrotask(() => {
           nav.scrollLeft = current.offsetLeft - nav.offsetLeft - 40;
         });
-        if (entry.loads[tab]) window[entry.loads[tab]](box);
-        else renderEntry({ ...entry, tabs: { [tab]: entry.tabs[tab] } }, box);
+        window[entry.loads[tab]](box);
       },
     };
-  }
-
-  // The admin pages themselves move in here next; until then each row opens
-  // the one there is.
-  function renderEntry(entry, root) {
-    if (entry.load) return window[entry.load](root);
-    const rows = openTabs(entry).map(([tab, label]) =>
-      row(label, "", [
-        button("Open", () => window.TS_SHELL.openAdmin(tab), { name: label }),
-      ]),
-    );
-    root.append(card(...rows));
   }
 
   function administration() {
     return ADMIN.filter((e) => openTabs(e).length).map((e) =>
       e.loads
         ? tabPage(e, openTabs(e)[0][0], e.id)
-        : { ...e, render: (root) => renderEntry(e, root) },
+        : { ...e, render: (root) => window[e.load](root) },
     );
   }
 

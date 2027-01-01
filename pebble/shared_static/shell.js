@@ -865,28 +865,26 @@ async function mountShell() {
     return pane;
   });
 
-  // Admin pane (step 3): a singleton that ADOPTS #view-admin (the 18 admin
-  // tabpanels).  Its navigation is the settings page (a standalone node: the
-  // rail's Manage groups).  Lazy-mounts on first openPane('admin'); by then the
-  // dashboard pane already hosts #main, so #view-admin moves out of it here.
-  pm.registerType("admin", () => {
-    const pane = new ShellPane({ type: "admin", title: "Admin", glyph: "⚙" });
-    pane.tabMenu = () => [
-      {
-        label: "Close pane",
-        accel: "close-pane",
-        key: paneAccelBadge("close-pane"),
-        action: () => pm.close(pane.id),
-      },
-    ];
-    pane.onMount = function () {
-      if (viewAdminEl) {
+  // Admin pane, on a standalone node only: a singleton that ADOPTS #view-admin.
+  // Its navigation is the rail's Manage groups.  The console has the settings.
+  if (viewAdminEl) {
+    pm.registerType("admin", () => {
+      const pane = new ShellPane({ type: "admin", title: "Admin", glyph: "⚙" });
+      pane.tabMenu = () => [
+        {
+          label: "Close pane",
+          accel: "close-pane",
+          key: paneAccelBadge("close-pane"),
+          action: () => pm.close(pane.id),
+        },
+      ];
+      pane.onMount = function () {
         viewAdminEl.style.display = ""; // clear the inline display:none guard
         this.bodyEl.append(viewAdminEl);
-      }
-    };
-    return pane;
-  });
+      };
+      return pane;
+    });
+  }
 
   // Interactive pane (step 5): a ws_id-keyed conversational pane whose session
   // lives on a cluster NODE, so its Tier-2 SSE is node-PROXIED (the LOCALITY
@@ -1299,11 +1297,6 @@ async function mountShell() {
     openBrowser: (ctx, auto, turn) => browserPanel.open(ctx, auto, turn),
     followBrowser: (ctx) => browserPanel.follow(ctx),
     settings,
-    openAdmin: (tab) =>
-      settings.leave(() => {
-        setDrawer(false);
-        window.TS_ADMIN.openTab(tab);
-      }),
     sideMenuOpen: () => !shell.app.classList.contains("rail-collapsed"),
     setSideMenu: (open) => setRailCollapsed(!open, true),
   };
@@ -1375,7 +1368,7 @@ async function mountShell() {
   // Manage section (a standalone node only) — the admin IA as groups; a row click
   // routes through the TS_ADMIN seam (opens/focuses the singleton Admin pane).
   // `pm` lets the rail seed its active marker when a restored Admin pane is open.
-  followRights(shell.manageSec, pm);
+  if (shell.manageSec) followRights(shell.manageSec, pm);
 
   // Live tab state-glyphs (step 7): repaint conversational tabs' state glyphs on
   // every Tier-1 render — the SAME source + builder the rail uses, so tab and

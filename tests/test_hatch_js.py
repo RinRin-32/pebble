@@ -73,7 +73,7 @@ def test_busy_lock_refuses_dismissal() -> None:
 
 
 def test_window_bridge_for_classic_scripts() -> None:
-    """admin.js/governance.js are classic scripts; they reach the ESM
+    """The pages' app.js are classic scripts; they reach the ESM
     controller via the transitional window bridge (the toast.js pattern)."""
     body = _HATCH_JS.read_text(encoding="utf-8")
     assert "window.TurnstoneHatch = { openShelf, closeShelf, openDialog, setBusy };" in body
@@ -148,10 +148,7 @@ def test_classic_scripts_use_the_bridge_only_at_handler_time() -> None:
     #644 const-initializer lesson).  Heuristic guard: no top-level
     ``TurnstoneHatch`` use — every reference must sit inside a function
     body (indented)."""
-    classic = [
-        _ROOT / "pebble/console/static" / name for name in ("admin.js", "governance.js", "app.js")
-    ]
-    classic.append(_ROOT / "pebble/ui/static/app.js")
+    classic = [_ROOT / "pebble/console/static/app.js", _ROOT / "pebble/ui/static/app.js"]
     for path in classic:
         if not path.exists():
             continue
@@ -171,8 +168,6 @@ def test_every_hatch_button_is_wired() -> None:
     (data-close and container-delegated id-less buttons are hatch-owned.)"""
     js_by_app = {
         "console": [
-            _ROOT / "pebble/console/static/admin.js",
-            _ROOT / "pebble/console/static/governance.js",
             _ROOT / "pebble/console/static/app.js",
             _ROOT / "pebble/shared_static/cards.js",
         ],

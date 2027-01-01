@@ -111,13 +111,7 @@ PAGE_STYLESHEETS: dict[str, list[str]] = {
 # is only reported when EVERY page that includes the JS has the conflict.
 JS_FILES: dict[str, list[str]] = {
     # Owned-per-page JS — definite stylesheet set.
-    "pebble/console/static/admin.js": [
-        "pebble/console/static/index.html",
-    ],
     "pebble/console/static/app.js": [
-        "pebble/console/static/index.html",
-    ],
-    "pebble/console/static/governance.js": [
         "pebble/console/static/index.html",
     ],
     "pebble/console/static/coordinator/coordinator.js": [
