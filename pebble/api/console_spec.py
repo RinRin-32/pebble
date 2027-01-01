@@ -1431,9 +1431,9 @@ CONSOLE_ENDPOINTS: list[EndpointSpec] = [
         "GET",
         "Subscribe to the coordinator's SSE event stream",
         description=(
-            "Server-Sent Events stream carrying ``status``, ``message``, "
-            "``tool_call``, ``tool_result``, ``approval``, ``error``, and "
-            "the phase-3 ``child_ws_*`` fan-out events.  Pings every 5s.  "
+            "Server-Sent Events stream with the events of a chat and those of its "
+            "children (``child_ws_*``, ``wait_*``, ``batch_*``).  Every event type is "
+            'listed in docs/api-reference.md, "All events".  Pings every 5s.  '
             "Body is text/event-stream — the response schema is omitted "
             "from the catalog because OpenAPI 3.1 has no first-class SSE "
             "type."

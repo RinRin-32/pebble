@@ -175,7 +175,9 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "GET",
         "Per-workstream SSE event stream",
         description="Opens a Server-Sent Events stream scoped to a single workstream. "
-        "Returns text/event-stream. See API reference for event types.",
+        "Returns text/event-stream. Every event type and its fields are listed in "
+        'docs/api-reference.md, "All events". The transcript is not sent here; read '
+        "GET /v1/api/workstreams/{ws_id}/history first.",
         error_codes=[404],
         tags=["Streaming"],
     ),

@@ -1365,6 +1365,16 @@ class TestConsoleWorkstreamCreation:
         body = mock_post.call_args[1]["json"]
         assert body["initial_message"] == "Do the thing"
 
+    def test_a_long_first_message_arrives_whole(self, client_and_mock, mock_collector):
+        client, mock_post = client_and_mock
+        text = "  a long text " * 2000 + "the end"
+        resp = client.post(
+            "/v1/api/cluster/workstreams/new",
+            json={"node_id": "node-a", "initial_message": text},
+        )
+        assert resp.status_code == 200
+        assert mock_post.call_args[1]["json"]["initial_message"] == text
+
     def test_create_with_initial_message_pool(self, client_and_mock, mock_collector):
         """Pool mode picks the best node and dispatches via HTTP."""
         client, mock_post = client_and_mock

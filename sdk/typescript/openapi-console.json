@@ -6056,7 +6056,7 @@
         "tags": [
           "Coordinator"
         ],
-        "description": "Server-Sent Events stream carrying ``status``, ``message``, ``tool_call``, ``tool_result``, ``approval``, ``error``, and the phase-3 ``child_ws_*`` fan-out events.  Pings every 5s.  Body is text/event-stream \u2014 the response schema is omitted from the catalog because OpenAPI 3.1 has no first-class SSE type.",
+        "description": "Server-Sent Events stream with the events of a chat and those of its children (``child_ws_*``, ``wait_*``, ``batch_*``).  Every event type is listed in docs/api-reference.md, \"All events\".  Pings every 5s.  Body is text/event-stream \u2014 the response schema is omitted from the catalog because OpenAPI 3.1 has no first-class SSE type.",
         "parameters": [
           {
             "name": "ws_id",
@@ -6149,6 +6149,108 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkstreamHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/api/workstreams/{ws_id}/spans": {
+      "get": {
+        "summary": "Read the workstream's timing spans (turns, LLM calls, tool runs)",
+        "operationId": "v1_api_workstreams_{ws_id}_spans_get",
+        "tags": [
+          "Coordinator"
+        ],
+        "description": "Timing for the Trajectory view: one row per turn, LLM call (with time-to-first-token and token usage) and timed tool execution, oldest first.  Timing only; join tool spans to ``/history`` rows on ``call_id``.",
+        "parameters": [
+          {
+            "name": "ws_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Only spans starting at or after this epoch-ms time (default 0)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 5000
+            },
+            "description": "Max spans (default 5000, max 20000)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstreamSpansResponse"
                 }
               }
             }
@@ -8858,6 +8960,12 @@
           "updated": {
             "default": "",
             "title": "Updated",
+            "type": "string"
+          },
+          "problem": {
+            "default": "",
+            "description": "In the list: why it would not run now",
+            "title": "Problem",
             "type": "string"
           }
         },
@@ -11805,6 +11913,11 @@
             "title": "Transport Type",
             "type": "string"
           },
+          "problem": {
+            "default": "",
+            "title": "Problem",
+            "type": "string"
+          },
           "environment_variables": {
             "items": {
               "additionalProperties": true,
@@ -11942,6 +12055,11 @@
         "properties": {
           "registry_name": {
             "title": "Registry Name",
+            "type": "string"
+          },
+          "version": {
+            "default": "",
+            "title": "Version",
             "type": "string"
           },
           "source": {
@@ -12430,7 +12548,7 @@
       "ParseSkillRequest": {
         "properties": {
           "raw": {
-            "description": "Raw SKILL.md text \u2014 YAML frontmatter delimited by ``---`` followed by the markdown body.  Capped at 32 KiB to match ``admin_create_skill``'s ``content`` ceiling and to bound the synchronous YAML parser's worst-case CPU cost.  The handler reuses the Python parser at ``turnstone.core.skill_parser`` so admin UIs and external import paths agree on field extraction.",
+            "description": "Raw SKILL.md text \u2014 YAML frontmatter delimited by ``---`` followed by the markdown body.  Capped at 32 KiB to match ``admin_create_skill``'s ``content`` ceiling and to bound the synchronous YAML parser's worst-case CPU cost.  The handler reuses the Python parser at ``pebble.core.skill_parser`` so admin UIs and external import paths agree on field extraction.",
             "maxLength": 32768,
             "minLength": 1,
             "title": "Raw",
@@ -13413,7 +13531,7 @@
         "type": "object"
       },
       "PendingApprovalItem": {
-        "description": "One pending tool-call inside a ``PendingApprovalDetail`` envelope.\n\nMirrors the dict ``SessionUIBase.serialize_pending_approval_details``\nemits per item inside each cycle entry. ``heuristic_verdict`` / ``judge_verdict`` are kept\nloosely-typed because the underlying verdict shape varies by tier;\nconsumers that want the full structure can decode against\n:class:`turnstone.sdk.events.IntentVerdictEvent`.",
+        "description": "One pending tool-call inside a ``PendingApprovalDetail`` envelope.\n\nMirrors the dict ``SessionUIBase.serialize_pending_approval_details``\nemits per item inside each cycle entry. ``heuristic_verdict`` / ``judge_verdict`` are kept\nloosely-typed because the underlying verdict shape varies by tier;\nconsumers that want the full structure can decode against\n:class:`pebble.sdk.events.IntentVerdictEvent`.",
         "properties": {
           "call_id": {
             "default": "",
@@ -13429,6 +13547,11 @@
             "default": "",
             "title": "Preview",
             "type": "string"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
           },
           "func_name": {
             "default": "",
@@ -13530,6 +13653,112 @@
           "ws_id"
         ],
         "title": "WorkstreamHistoryResponse",
+        "type": "object"
+      },
+      "WorkstreamSpansResponse": {
+        "description": "Response body for ``GET /v1/api/workstreams/{ws_id}/spans``.",
+        "properties": {
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamSpan"
+            },
+            "title": "Spans",
+            "type": "array"
+          }
+        },
+        "title": "WorkstreamSpansResponse",
+        "type": "object"
+      },
+      "WorkstreamSpan": {
+        "description": "One timed unit of work: a turn, an LLM call, or a tool execution.",
+        "properties": {
+          "turn_id": {
+            "default": "",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "step": {
+            "default": 0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "``turn``, ``llm`` or ``tool``.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "call_id": {
+            "default": "",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "parent_call_id": {
+            "default": "",
+            "description": "Set on a task agent's sub-tool calls.",
+            "title": "Parent Call Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "Tool name, or the model for an ``llm`` span.",
+            "title": "Name",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "Epoch milliseconds.",
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "Epoch milliseconds.",
+            "title": "Ended At",
+            "type": "integer"
+          },
+          "ttft_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Time to first token (``llm`` only).",
+            "title": "Ttft Ms"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "tok_in": {
+            "default": 0,
+            "title": "Tok In",
+            "type": "integer"
+          },
+          "tok_out": {
+            "default": 0,
+            "title": "Tok Out",
+            "type": "integer"
+          },
+          "tok_cache_read": {
+            "default": 0,
+            "title": "Tok Cache Read",
+            "type": "integer"
+          },
+          "tok_cache_write": {
+            "default": 0,
+            "title": "Tok Cache Write",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "started_at",
+          "ended_at"
+        ],
+        "title": "WorkstreamSpan",
         "type": "object"
       }
     }

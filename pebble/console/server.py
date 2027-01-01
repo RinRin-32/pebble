@@ -2181,7 +2181,7 @@ async def create_workstream(request: Request) -> JSONResponse:
     name = raw_name[:256]
     model = raw_model[:128]
     judge_model = raw_judge_model[:128]
-    initial_message = raw_initial_message[:4096]
+    initial_message = raw_initial_message
     skill = raw_skill[:256]
     persona = raw_persona[:64]
     resume_ws = raw_resume_ws[:64]
@@ -6539,7 +6539,7 @@ async def admin_create_schedule(request: Request) -> JSONResponse:
     at_time = str(body.get("at_time", "")).strip()[:64]
     target_mode = str(body.get("target_mode", "auto")).strip()[:256]
     model = str(body.get("model", "")).strip()[:128]
-    initial_message = str(body.get("initial_message", "")).strip()[:4096]
+    initial_message = str(body.get("initial_message", "")).strip()
     auto_approve = bool(body.get("auto_approve", False))
     raw_tools = body.get("auto_approve_tools", [])
     auto_approve_tools = raw_tools if isinstance(raw_tools, list) else []
@@ -6701,7 +6701,7 @@ async def admin_update_schedule(request: Request) -> JSONResponse:
     if "model" in body:
         updates["model"] = str(body["model"]).strip()[:128]
     if "initial_message" in body:
-        updates["initial_message"] = str(body["initial_message"]).strip()[:4096]
+        updates["initial_message"] = str(body["initial_message"]).strip()
     if "auto_approve" in body:
         updates["auto_approve"] = bool(body["auto_approve"])
     if (

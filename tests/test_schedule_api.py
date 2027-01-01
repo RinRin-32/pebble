@@ -144,6 +144,14 @@ class TestScheduleAPI:
         assert task["at_time"] == "2099-01-01T00:00:00+00:00"
         assert task["next_run"] == "2099-01-01T00:00:00+00:00"
 
+    def test_a_long_instruction_is_kept_whole(self, client):
+        text = "a long text " * 2000 + "the end"
+        made = client.post("/v1/api/admin/schedules", json=_cron_payload(initial_message=text))
+        assert made.json()["initial_message"] == text
+        url = f"/v1/api/admin/schedules/{made.json()['task_id']}"
+        changed = client.put(url, json={"initial_message": text + "!"})
+        assert changed.json()["initial_message"] == text + "!"
+
     def test_create_missing_name(self, client):
         payload = _cron_payload()
         del payload["name"]

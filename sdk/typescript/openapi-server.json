@@ -604,7 +604,7 @@
         "tags": [
           "Streaming"
         ],
-        "description": "Opens a Server-Sent Events stream scoped to a single workstream. Returns text/event-stream. See API reference for event types.",
+        "description": "Opens a Server-Sent Events stream scoped to a single workstream. Returns text/event-stream. Every event type and its fields are listed in docs/api-reference.md, \"All events\". The transcript is not sent here; read GET /v1/api/workstreams/{ws_id}/history first.",
         "parameters": [
           {
             "name": "ws_id",
@@ -940,6 +940,98 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkstreamHistoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Error 500",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Error 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/api/workstreams/{ws_id}/spans": {
+      "get": {
+        "summary": "Read the workstream's timing spans (turns, LLM calls, tool runs)",
+        "operationId": "v1_api_workstreams_{ws_id}_spans_get",
+        "tags": [
+          "Workstreams"
+        ],
+        "description": "Timing for the Trajectory view: one row per turn, LLM call (with time-to-first-token and token usage) and timed tool execution, oldest first.  Timing only; join tool spans to ``/history`` rows on ``call_id``.",
+        "parameters": [
+          {
+            "name": "ws_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0
+            },
+            "description": "Only spans starting at or after this epoch-ms time (default 0)."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 5000
+            },
+            "description": "Max spans (default 5000, max 20000)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkstreamSpansResponse"
                 }
               }
             }
@@ -2467,7 +2559,7 @@
           },
           "auto_approve": {
             "default": false,
-            "description": "Auto-approve all tool calls",
+            "description": "Auto-approve all tool calls. Needs the full_access capability, else 403",
             "title": "Auto Approve",
             "type": "boolean"
           },
@@ -2801,7 +2893,7 @@
         "type": "object"
       },
       "PendingApprovalItem": {
-        "description": "One pending tool-call inside a ``PendingApprovalDetail`` envelope.\n\nMirrors the dict ``SessionUIBase.serialize_pending_approval_details``\nemits per item inside each cycle entry. ``heuristic_verdict`` / ``judge_verdict`` are kept\nloosely-typed because the underlying verdict shape varies by tier;\nconsumers that want the full structure can decode against\n:class:`turnstone.sdk.events.IntentVerdictEvent`.",
+        "description": "One pending tool-call inside a ``PendingApprovalDetail`` envelope.\n\nMirrors the dict ``SessionUIBase.serialize_pending_approval_details``\nemits per item inside each cycle entry. ``heuristic_verdict`` / ``judge_verdict`` are kept\nloosely-typed because the underlying verdict shape varies by tier;\nconsumers that want the full structure can decode against\n:class:`pebble.sdk.events.IntentVerdictEvent`.",
         "properties": {
           "call_id": {
             "default": "",
@@ -2817,6 +2909,11 @@
             "default": "",
             "title": "Preview",
             "type": "string"
+          },
+          "exact": {
+            "default": false,
+            "title": "Exact",
+            "type": "boolean"
           },
           "func_name": {
             "default": "",
@@ -2909,6 +3006,112 @@
           "ws_id"
         ],
         "title": "WorkstreamHistoryResponse",
+        "type": "object"
+      },
+      "WorkstreamSpansResponse": {
+        "description": "Response body for ``GET /v1/api/workstreams/{ws_id}/spans``.",
+        "properties": {
+          "spans": {
+            "items": {
+              "$ref": "#/components/schemas/WorkstreamSpan"
+            },
+            "title": "Spans",
+            "type": "array"
+          }
+        },
+        "title": "WorkstreamSpansResponse",
+        "type": "object"
+      },
+      "WorkstreamSpan": {
+        "description": "One timed unit of work: a turn, an LLM call, or a tool execution.",
+        "properties": {
+          "turn_id": {
+            "default": "",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "step": {
+            "default": 0,
+            "title": "Step",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "``turn``, ``llm`` or ``tool``.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "call_id": {
+            "default": "",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "parent_call_id": {
+            "default": "",
+            "description": "Set on a task agent's sub-tool calls.",
+            "title": "Parent Call Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "Tool name, or the model for an ``llm`` span.",
+            "title": "Name",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "Epoch milliseconds.",
+            "title": "Started At",
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "Epoch milliseconds.",
+            "title": "Ended At",
+            "type": "integer"
+          },
+          "ttft_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Time to first token (``llm`` only).",
+            "title": "Ttft Ms"
+          },
+          "status": {
+            "default": "",
+            "title": "Status",
+            "type": "string"
+          },
+          "tok_in": {
+            "default": 0,
+            "title": "Tok In",
+            "type": "integer"
+          },
+          "tok_out": {
+            "default": 0,
+            "title": "Tok Out",
+            "type": "integer"
+          },
+          "tok_cache_read": {
+            "default": 0,
+            "title": "Tok Cache Read",
+            "type": "integer"
+          },
+          "tok_cache_write": {
+            "default": 0,
+            "title": "Tok Cache Write",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "started_at",
+          "ended_at"
+        ],
+        "title": "WorkstreamSpan",
         "type": "object"
       },
       "DashboardResponse": {
@@ -3105,7 +3308,7 @@
           },
           "auto_approve_reason": {
             "default": "",
-            "description": "Source that fired the bypass.  ``skill`` (skill template's ``allowed_tools``), ``always`` (user 'Approve + Always' click), ``policy`` (admin tool-policy ``allow`` rule), ``blanket`` (workstream-level ``auto_approve=True``), ``smart_approval`` (Smart Approvals: high-confidence LLM judge ``approve`` verdict), or ``auto_approve_tools`` (legacy / unknown writer).",
+            "description": "Source that fired the bypass.  ``skill`` (skill template's ``allowed_tools``), ``always`` (user 'Approve + Always' click), ``policy`` (admin tool-policy ``allow`` rule), ``blanket`` (workstream-level ``auto_approve=True``), ``smart_approval`` (Smart Approvals: high-confidence LLM judge ``approve`` verdict), ``full_access`` (an operator armed this workstream at runtime), ``auto_mode`` (the chat is on Auto and the judge cleared the call), or ``auto_approve_tools`` (legacy / unknown writer).",
             "title": "Auto Approve Reason",
             "type": "string"
           },
@@ -3288,12 +3491,13 @@
             "type": "integer"
           },
           "kind": {
-            "description": "'image', 'text', 'pdf', or 'audio'",
+            "description": "'image', 'text', 'pdf', 'audio' or 'video'",
             "examples": [
               "image",
               "text",
               "pdf",
-              "audio"
+              "audio",
+              "video"
             ],
             "title": "Kind",
             "type": "string"
@@ -3349,12 +3553,13 @@
             "type": "integer"
           },
           "kind": {
-            "description": "'image', 'text', 'pdf', or 'audio'",
+            "description": "'image', 'text', 'pdf', 'audio' or 'video'",
             "examples": [
               "image",
               "text",
               "pdf",
-              "audio"
+              "audio",
+              "video"
             ],
             "title": "Kind",
             "type": "string"
@@ -3952,6 +4157,14 @@
             "default": "",
             "title": "Judge Default Alias",
             "type": "string"
+          },
+          "voice_aliases": {
+            "description": "Models the caller can talk to in voice mode (they take audio themselves)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Voice Aliases",
+            "type": "array"
           },
           "stt_default_alias": {
             "default": "",
