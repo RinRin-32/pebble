@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import connect
 
 from pebble.console import devices as console
-from pebble.console.server import auth_logout
+from pebble.console.server import auth_login, auth_logout
 from pebble.core import devices as node
 from pebble.core.auth import (
     AUTH_COOKIE_CONSOLE,
@@ -156,6 +156,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Console]:
             Mount(
                 "/v1",
                 routes=[
+                    Route("/api/auth/login", auth_login, methods=["POST"]),
                     Route("/api/auth/logout", auth_logout, methods=["POST"]),
                     Route("/api/devices", console.list_mine),
                     WebSocketRoute("/api/devices/connect", console.connect),
@@ -304,6 +305,21 @@ def test_logging_out_with_two_logins_ends_both(server: _Console) -> None:
     mac, bobs = _Mac(server), _Mac(server, user="bob")
     _log_out(server, header=_token(), cookie=_token("bob"))
     _until(lambda: mac.closed == bobs.closed == console.CLOSE_LOGIN)
+
+
+@pytest.mark.parametrize("way", ["cookie", "header"])
+def test_an_api_token_logs_nobody_out(
+    server: _Console, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    row = {"user_id": "ann", "scopes": "read,write"}
+    monkeypatch.setattr(server.storage, "get_api_token_by_hash", lambda _hash: row, raising=False)
+    mac = _Mac(server)
+    _log_out(server, **{way: "ts_of-a-script"})
+    assert _observe() == {} and mac.closed is None
+    # The login page takes an API token too.  What it gives back is a login.
+    made = httpx.post(server.url + "/v1/api/auth/login", json={"token": "ts_of-a-script"})
+    _log_out(server, **{way: made.json()["jwt"]})
+    _until(lambda: mac.closed == console.CLOSE_LOGIN)
 
 
 @pytest.mark.parametrize("way", ["cookie", "header"])

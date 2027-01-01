@@ -459,6 +459,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Models in the settings:** a stored key is only used for its stored address. Trying or
   saving another address or provider asks for the key. A deleted model that is still on the nodes is called that, and deleting
   a model says what it is used for.
+- **A phone in the background no longer gets in the way of your other devices.** When a
+  device cannot tell the location now, pebble tries the next one that has your yes in this
+  chat, as it did for calendar and reminders. A device that has just gone is passed over for
+  all three. A no on any device ends the search.
 - **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
   when a skill is saved, which could also change its safety check. "Check again" keeps what
   you typed, and a text that is too long is refused instead of cut.
