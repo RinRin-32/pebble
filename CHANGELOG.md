@@ -459,11 +459,21 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **Models in the settings:** a stored key is only used for its stored address. Trying or
+  saving another address or provider asks for the key. A deleted model that is still on the nodes is called that, and deleting
+  a model says what it is used for.
 - **Skills in the settings:** a tool or a file pattern with a comma in it is no longer split
   when a skill is saved, which could also change its safety check. "Check again" keeps what
   you typed, and a text that is too long is refused instead of cut.
 - **MCP servers that run as a program** (npm, PyPI) were missing in the search of the public
   list, because pebble looked for them in the wrong place of its answer.
+- **Settings:** a repository with a name such as "constructor" no longer leaves the knowledge
+  page and the map of skills blank. "Change it" on an installed skill no longer drops what
+  you typed. The personas say that their choice of tools is no lock, and are not offered to
+  people whom the server refuses there.
+- **Dangerous server settings**, such as "Never ask before a tool runs", show what they mean
+  and ask before they are saved. The default model can go back to the usual one, and 1.5 is
+  refused where a whole number belongs instead of being cut to 1.
 - **Adding an MCP server from the public list takes the version shown.** Before, it took the
   first one of that name, often an old one. The API has a `version` for this; without it the
   latest is taken. Packages that need arguments or do not talk over stdio are not offered.

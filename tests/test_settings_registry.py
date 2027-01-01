@@ -83,6 +83,12 @@ class TestValidateValueCoercion:
         assert validate_value("tools.timeout", "60") == 60
         assert validate_value("tools.timeout", 60) == 60
         assert isinstance(validate_value("tools.timeout", "60"), int)
+        assert validate_value("tools.timeout", 60.0) == 60
+
+    @pytest.mark.parametrize("value", [1.5, "1.5", float("inf"), float("nan")])
+    def test_what_is_no_whole_number_is_refused_and_not_cut(self, value):
+        with pytest.raises(ValueError, match="Cannot convert"):
+            validate_value("tools.timeout", value)
 
     def test_float(self):
         assert validate_value("model.temperature", "0.7") == 0.7

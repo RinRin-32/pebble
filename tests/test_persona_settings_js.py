@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from pebble.core.auth import _permissions_to_scopes
 from tests.settings_page import open_page
 from tests.test_settings_js import _ROOT
 
@@ -14,7 +15,7 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs node
 
 _CODE = _ROOT / "console/static/persona_settings.js"
 _PERSONAS = "/v1/api/admin/personas"
-_ALL = "persona.read,persona.create,persona.write"
+_ALL = "read,write,approve,persona.read,persona.create,persona.write"
 _TOOLS = {"interactive": ["bash", "memory"], "coordinator": ["memory", "spawn"]}
 
 
@@ -58,6 +59,7 @@ def _saved(persona: dict[str, Any], steps: str) -> dict[str, Any]:
         ({"base_prompt_file": "w.md", "base_prompt": None}, "built in · Writes"),
         ({"base_prompt_file": "w.md"}, "built in, with your text"),
         ({"tool_allowlist": ["bash"]}, "1 tool · "),
+        ({"tool_allowlist": ["bash", "tool_search"]}, "2 tools, and can find more"),
         ({"tool_allowlist": []}, "no tools"),
         ({"mcp_enabled": False, "memory_enabled": False}, "no MCP servers · no memory"),
         ({"applies_to_kinds": ["interactive", "coordinator"]}, "Both"),
@@ -89,7 +91,7 @@ def test_a_new_one_needs_a_name_and_a_text() -> None:
             },
         ]
     ]
-    assert "Add a persona" not in _run("personas", "", rights="persona.read")["text"]
+    assert "Add a persona" not in _run("personas", "", rights="approve,persona.read")["text"]
 
 
 @pytest.mark.parametrize(
@@ -187,6 +189,29 @@ def test_who_may_only_look_can_read_but_not_change() -> None:
     steps = """out.off = ["Shown as", "What it is for", "For", "Text", "Tools", "Other tools"]
                  .every((l) => named(l).disabled);"""
     some = _persona(tool_allowlist=["bash"])
-    run = _run("persona-x1", steps, some, rights="persona.read")
+    run = _run("persona-x1", steps, some, rights="approve,persona.read")
     assert run["off"] is True
     assert not {"Save", "Use it", "Archive"} & set(run["text"].split("|"))
+
+
+def test_the_page_says_that_the_tools_are_no_lock() -> None:
+    assert "This guides the agent and is no lock" in _run("persona-x1", "", _persona())["text"]
+
+
+@pytest.mark.parametrize(
+    ("rights", "offered"),
+    [
+        ("read,persona.read", False),
+        ("read,write,persona.read", False),
+        ("approve,persona.read", True),
+        ("admin.users,persona.read", True),
+        ("approve", False),
+    ],
+)
+def test_personas_are_offered_only_to_whom_the_server_answers(rights: str, offered: bool) -> None:
+    """The server's own rule for its admin addresses says who that is."""
+    held = set(rights.split(","))
+    may = "approve" in _permissions_to_scopes(held) and "persona.read" in held
+    assert may is offered
+    for page in ("personas", "persona-x1"):
+        assert bool(_run(page, "", _persona(), rights=rights)["read"]) is offered

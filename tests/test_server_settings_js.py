@@ -116,6 +116,66 @@ def test_a_number_that_is_none_is_not_sent(typed: str) -> None:
     assert run["sent"] == [] and "Enter a number" in run["text"]
 
 
+def test_a_whole_number_is_not_cut() -> None:
+    steps = """await set("Seconds a tool may take", "%s");
+               await press("Save: Seconds a tool may take");"""
+    run = _run(_setting("tools.timeout"), steps=steps % "1.5")
+    assert run["sent"] == [] and "Enter a whole number" in run["text"]
+    assert len(_run(_setting("tools.timeout"), steps=steps % "2")["sent"]) == 1
+
+
+# The value that takes the protection away, and a word of the warning.
+_DANGER = [
+    ("tools.skip_permissions", "Never ask before a tool runs", True, "without anybody"),
+    (
+        "tools.auto_approve_requires_full_access",
+        "Full access needs an extra right",
+        False,
+        "never asks",
+    ),
+    (
+        "tools.allow_private_network",
+        "Reach addresses in the own network",
+        True,
+        "devices and pages",
+    ),
+    ("agents.dispatch_requires_grant", "Only with an extra right", False, "coding agents"),
+]
+
+
+@pytest.mark.parametrize(("key", "name", "bad", "word"), _DANGER)
+def test_a_dangerous_value_is_explained_openly_and_asked_about(
+    key: str, name: str, bad: bool, word: str
+) -> None:
+    flip = """const i = root.all().find((e) => e.tag === "input" && e.type === "checkbox");
+              i.checked = %s; i.on.change(); await press("Save: %s");"""
+    safe = _setting(key, not bad)
+    assert word in _run(safe)["text"]
+    steps = flip % (str(bad).lower(), name)
+    run = _run(safe, steps=steps, agree=False)
+    assert len(run["asked"]) == 1 and word in run["asked"][0] and run["sent"] == []
+    run = _run(safe, steps=steps, after={"value": bad})
+    assert run["sent"] == [["PUT", f"{_URL}/{key}", {"value": bad}]]
+    # The way back to safety asks nothing.
+    run = _run(_setting(key, bad), steps=flip % (str(not bad).lower(), name))
+    assert run["asked"] == [] and len(run["sent"]) == 1
+
+
+def test_a_usual_value_that_is_dangerous_is_named_as_that() -> None:
+    back = 'await press("Back to usual: %s");'
+    for key, name, bad, word in _DANGER:
+        run = _run(_setting(key, not bad), steps=back % name, agree=False)
+        assert (word in run["asked"][0]) is (SETTINGS[key].default == bad)
+
+
+def test_the_default_model_is_here_only_for_who_cannot_open_the_models() -> None:
+    default = _setting("model.default_alias", "big")
+    assert "Default model" not in _run(default)["text"]
+    steps = 'await set("Default model", "small"); await press("Save: Default model");'
+    run = _run(default, rights="admin.settings", steps=steps, after={"value": "small"})
+    assert run["sent"] == [["PUT", _URL + "/model.default_alias", {"value": "small"}]]
+
+
 def test_the_temperature_may_be_empty() -> None:
     steps = 'await set("Temperature", ""); await press("Save: Temperature");'
     run = _run(_setting("model.temperature", 0.5), steps=steps, after={"default": None})
@@ -209,7 +269,8 @@ def test_every_setting_has_a_name_and_a_place() -> None:
         for k, d in SETTINGS.items()
         if d.section not in ("judge", "interface") and f'"{k}"' not in roles
     }
-    assert names == mine
+    # The default model is only here for people without the right for models.
+    assert names - mine == {"model.default_alias"} and mine <= names
     groups = re.search(r"GROUPS = \[(.*?)\n  \];", code, re.S)
     assert groups
     assert {SETTINGS[k].section for k in mine} <= set(re.findall(r'\[\s*"(\w+)"', groups[1]))

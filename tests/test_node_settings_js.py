@@ -50,9 +50,9 @@ def test_an_only_node_is_open() -> None:
     [("attic", "attic"), ("5", 5), ("true", True), ('{\\"a\\":1}', {"a": 1}), ("", "")],
 )
 def test_an_entry_is_added_as_what_it_is(typed: str, sent: Any) -> None:
-    steps = f'await set("Name", " a/b "); await set("Value", "{typed}"); await press("Add");'
+    steps = f'await set("Name", " a b "); await set("Value", "{typed}"); await press("Add");'
     run = _nodes({"node.1": _ENTRIES}, steps)
-    assert run["sent"] == [["PUT", _ONE + "/a%2Fb", {"value": sent}]]
+    assert run["sent"] == [["PUT", _ONE + "/a%20b", {"value": sent}]]
     assert run["said"] == ["Saved"] and "fresh|1" in run["text"]
 
 
@@ -61,6 +61,8 @@ def test_what_cannot_be_added_is_said_before() -> None:
     assert "Enter a name" in _nodes({"node.1": _ENTRIES}, add)["text"]
     run = _nodes({"node.1": _ENTRIES}, 'await set("Name", "cpu");' + add)
     assert "The node fills this in itself" in run["text"] and run["sent"] == []
+    run = _nodes({"node.1": _ENTRIES}, 'await set("Name", "a/b");' + add)
+    assert "A name has no / in it" in run["text"] and run["sent"] == []
     run = _nodes({"node.1": _ENTRIES}, 'await set("Name", "x");' + add, refuse="PUT")
     assert "No, not this" in run["text"]
 

@@ -85,6 +85,15 @@ def test_the_same_notes_make_the_same_picture_with_all_nodes_in_it() -> None:
     assert all(52 <= float(x) <= 948 and 30 <= float(y) <= 600 - 34 for x, y in places)
 
 
+@pytest.mark.parametrize("name", ["constructor", "__proto__", "toString"])
+def test_a_repository_may_have_any_name(name: str) -> None:
+    run = _knowledge([_note("A", repo_id=name), _note("B")])
+    assert sorted(run["groups"]) == sorted([f"{name} · 1", "shop · 1"])
+    assert all(re.fullmatch("#[0-9a-f]{6}", n["fill"]) for n in run["nodes"])
+    run = _skills(_skill("s", repo=name))
+    assert len(run["nodes"]) == 1 and f"s|{name} · never ran" in run["text"]
+
+
 def test_only_a_plain_colour_is_used_and_most_notes_decide() -> None:
     bad = _knowledge([_note("A", color="url(//evil)"), _note("B", color="red")])["nodes"]
     assert all(re.fullmatch("#[0-9a-f]{6}", n["fill"]) for n in bad)

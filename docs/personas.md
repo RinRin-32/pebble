@@ -172,3 +172,5 @@ the default marker, and archive. Rules:
 RBAC: `persona.create` / `persona.read` / `persona.write` gate the admin
 CRUD (`/v1/api/admin/personas`); all three are granted to `builtin-admin`
 by migration `063`, and other roles opt in via role permission overrides.
+Like everything under `/v1/api/admin/`, these routes also need the scope
+`approve`, which the permission `approve` and every `admin.*` permission give.

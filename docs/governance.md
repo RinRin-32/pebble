@@ -28,7 +28,8 @@ Custom roles can be created with any subset of the valid permissions.
 The `persona.create` / `persona.read` / `persona.write` family gates
 persona administration; migration `063` seeds all three onto
 `builtin-admin`, and any role can be granted them through the standard
-role and permission-override editors.
+role and permission-override editors. It only works together with `approve`
+or an `admin.*` permission.
 
 **Limits for administrators:**
 - Nobody can give, take away or put into a role a permission they do not hold themselves.
