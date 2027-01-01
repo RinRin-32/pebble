@@ -102,7 +102,8 @@ Authorization: Bearer <token>
 One persistent SSE connection per browser tab / SDK caller — the
 console fans each event out to every listener queue (cap 500 events
 per queue, put_nowait drop on overflow).  Events come in flat JSON
-with a `type` field.  The recurring shapes a UI has to handle:
+with a `type` field.  All of them are listed in the
+[API reference](api-reference.md#all-events).  The recurring shapes a UI has to handle:
 
 | `type`              | Emitted when                                                                               | Payload highlights |
 |---------------------|--------------------------------------------------------------------------------------------|--------------------|

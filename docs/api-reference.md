@@ -254,57 +254,91 @@ remains open indefinitely; the server pushes events as they occur.
 **Error:** Returns `404` with `{"error": "Unknown workstream"}` if `ws_id` is
 not recognized.
 
-#### Connection lifecycle
+#### Opening a stream
 
-1. **`connected`** -- sent immediately on connect.
+Read the transcript first with `GET /v1/api/workstreams/{ws_id}/history`. No event
+carries it. If the answer has a `cursor`, open the stream with `?last_event_id=<cursor>`
+(`0` is a valid one); without it, open the stream plainly.
 
-```json
-{
-  "type": "connected",
-  "model": "kappa_20b_131k",
-  "model_alias": "default",
-  "skip_permissions": false
-}
-```
+- **Plain:** the server sends `connected`, `status` (once a turn has run), every open
+  `approve_request` with the `intent_verdict` events it has, `state_change`,
+  `in_progress_snapshot` if an answer is being written, and `error` if the chat stopped
+  with one. Live events follow.
+- **With `last_event_id`**, or the header `Last-Event-ID` that a browser sends when it
+  reconnects: only what was missed, then live events. If too much was missed,
+  `replay_truncated` comes first and then the same as for a plain one. Read the transcript
+  again in that case.
 
-`skip_permissions` reflects the workstream's current auto-approve state. It is
-`true` if the server was started with `--skip-permissions` or if the user chose
-"Always approve" via the approval prompt during the session.
+Live events have an SSE `id`. Keep the last one for reconnecting.
 
-2. **`history`** -- replays the full conversation history so the client can
-   rebuild its UI.
+Through the console, a node that refuses the stream still gives HTTP `200`, with one
+`event: error` whose data is plain text, not JSON. Read the chat again then.
 
-```json
-{
-  "type": "history",
-  "messages": [
-    {"role": "user", "content": "Hello"},
-    {"role": "assistant", "content": "Hi there!", "tool_calls": null},
-    {"role": "tool", "content": "..."}
-  ]
-}
-```
+#### All events
 
-Each message in the `messages` array has:
+Every event is a JSON object with a `type`. Live ones also have `ws_id`, `_ts` (epoch
+milliseconds) and, during a turn, `_turn_id` and `_step`. Events of a sub-agent's step have
+`parent_call_id`, the call that started the sub-agent, on the event or on each item. Ignore
+fields you do not know, and do not fail on a new type.
 
-| Field        | Type              | Description                                   |
-|--------------|-------------------|-----------------------------------------------|
-| `role`       | string            | `"user"`, `"assistant"`, or `"tool"`          |
-| `content`    | string or null    | Text content of the message                   |
-| `tool_calls` | array or null     | Present only on assistant messages with calls  |
-| `reasoning`  | string (optional) | Concatenated reasoning / chain-of-thought text on assistant turns whose `provider_data` carried reasoning-bearing blocks (Anthropic `thinking`, OpenAI Responses `reasoning`, or synthetic `reasoning_text` from local-model servers). Present only when the active model's `surface_persisted_reasoning` flag is True. |
+| Type | Fields | When |
+|---|---|---|
+| **Text** | | |
+| `thinking_start`, `thinking_stop` | | a model call waits for its first text, and no longer |
+| `reasoning`, `content` | `text` | a piece of the model's thinking, or of its answer |
+| `in_progress_snapshot` | `content`, `reasoning` | on connecting: the text so far |
+| `stream_end` | | one piece of the answer is complete; the turn may go on |
+| **Turn** | | |
+| `state_change` | `state`, `acting_user_id`? | the chat works, waits or is idle; this decides, not `stream_end` |
+| `turn_start` | `turn_id` | a message is being worked on |
+| `turn_end` | `turn_id`, `status`, `duration_ms`, `steps` | `status`: `completed`, `stopped` or `failed` |
+| `step_timing` | `started_at`, `first_token_ms`, `completed_ms`, `model`, `tokens` | one model call is done |
+| `status` | see below | tokens and context after a model call |
+| `cancelled` | | Stop was pressed; the turn ends soon |
+| `clear_ui` | | the transcript changed: read it again |
+| **Tools** | | |
+| `tool_pending` | `items` | the model has made these calls; not decided yet |
+| `tool_info` | `items` | they run without asking |
+| `tool_output_chunk` | `call_id`, `chunk` | output of a running command |
+| `tool_result` | `call_id`, `name`, `output`, `is_error`?, `preview`?, `started_at`?, `duration_ms`? | a call is done |
+| `output_warning` | `call_id`, `risk_level`, `flags`, `redacted`, `tier`, … | the output guard found something in a result |
+| `computer_view` | | a new picture of the owner's Mac |
+| **Approval** | | |
+| `approve_request` | `cycle_id`, `items`, `judge_pending` | a person has to answer |
+| `intent_verdict` | see below | the judge's opinion on one call |
+| `approval_resolved` | `cycle_id`, `call_ids`, `approved`, `always`, `feedback` | answered, here or anywhere else |
+| **Messages that wait** | | |
+| `message_queued` | `msg_id`, `message`, `priority` | a message was taken while the chat worked |
+| `message_dispatched` | `msg_id`, `folded`? | a deferred message was sent on |
+| `busy_error` | `message` | refused, because the chat works |
+| **Notes** | | |
+| `info`, `error` | `message` | a line for the person |
+| `system_turn` | `content`, `source`, `meta` | something pebble added for the model, such as the result of a watch |
+| `compaction` | see below | older messages are being summarized |
+| `rename` | `name` | a coordinator's name changed; for other chats see `ws_rename` in the global stream |
+| **Connection** | | |
+| `connected` | `model`, `model_alias`, `project_name`, `skip_permissions` | first event of a plain stream |
+| `replay_truncated` | `lost_count`, `earliest_available_id` | too much was missed: read the transcript again |
+| `stream_overflow` | | you read too slowly, the server closes: reconnect with the last `id` |
+| **Coordinators only** | | |
+| `child_ws_created` | `child_ws_id`, `parent_ws_id`, `node_id`, `name`, `title` | a child chat was made |
+| `child_ws_state` | `child_ws_id`, `parent_ws_id`, `node_id`, `state`, `tokens`, `activity_state` | |
+| `child_ws_closed` | `child_ws_id`, `parent_ws_id`, `reason` | |
+| `child_ws_rename` | `child_ws_id`, `parent_ws_id`, `name` | |
+| `child_ws_approve_request` | `child_ws_id`, `parent_ws_id`, `node_id`, `detail` | a child asks; `detail` has `cycle_id` and `items` |
+| `child_ws_intent_verdict` | `child_ws_id`, `parent_ws_id`, `node_id`, `verdict` | |
+| `child_ws_approval_resolved` | `child_ws_id`, `parent_ws_id`, `node_id`, `cycle_id`, `approved`, `always`, `feedback` | |
+| `wait_started` | `call_id`, `ws_ids`, `mode`, `timeout` | it waits for children |
+| `wait_progress` | `call_id`, `elapsed`, `results`? | |
+| `wait_ended` | `call_id`, `complete`, `elapsed`?, `results`?, `resolved`?, `error`? | |
+| `batch_started` | `call_id`, `op`, `total`? | it starts or closes several children |
+| `batch_ended` | `call_id`, `op`, counts or `error` | |
 
-Each entry in `tool_calls`:
+`?` marks a field that is left out when there is nothing to say.
 
-| Field       | Type   | Description                        |
-|-------------|--------|------------------------------------|
-| `name`      | string | Function name (e.g. `"bash"`)      |
-| `arguments` | string | JSON-encoded argument string       |
+#### Details
 
-#### Streaming events
-
-After the initial `connected` and `history` frames, the server streams
-real-time events as the model generates a response:
+`skip_permissions` in `connected` is `true` when the chat approves every step.
 
 **`thinking_start`** -- the model has begun generating (shown as a spinner).
 
@@ -330,8 +364,9 @@ real-time events as the model generates a response:
 {"type": "content", "text": "Here is the answer: "}
 ```
 
-**`stream_end`** -- the model has finished generating. The client should
-finalize any in-progress assistant message.
+**`stream_end`** -- one piece of the answer is complete. The client should
+finalize any in-progress assistant message. A turn with tools has several;
+`state_change` says when the chat is idle.
 
 ```json
 {"type": "stream_end"}
@@ -354,8 +389,8 @@ state without waiting for the next live transition).
 **`in_progress_snapshot`** -- one-shot replay of the in-progress turn's
 content + reasoning text-so-far when this client connects mid-stream.
 Lets a refreshing browser tab restore partial assistant text immediately
-instead of waiting for the response to complete. Yielded once after the
-kind-specific replay phase (history + pending), only when at least one
+instead of waiting for the response to complete. Sent once after the
+open approvals, only when at least one
 of `content` / `reasoning` is non-empty. Both halves render into the same
 assistant bubble the live `content` / `reasoning` events would target;
 clients should treat the snapshot as idempotent (skip overwrite if the
@@ -396,11 +431,15 @@ action required).
 ```
 
 **`approve_request`** -- one or more tool calls that require user approval. The
-client must respond via `POST /v1/api/workstreams/{ws_id}/approve`.
+client must respond via `POST /v1/api/workstreams/{ws_id}/approve`. Several can be open
+at once (sub-agents that work side by side); `cycle_id` tells them apart.
+`judge_pending` says that an `intent_verdict` is still to come.
 
 ```json
 {
   "type": "approve_request",
+  "cycle_id": "3f0c9a…",
+  "judge_pending": true,
   "items": [
     {
       "call_id": "call_def456",
@@ -415,7 +454,7 @@ client must respond via `POST /v1/api/workstreams/{ws_id}/approve`.
 }
 ```
 
-Each item in `items` (shared by `tool_info` and `approve_request`):
+Each item in `items` (shared by `tool_pending`, `tool_info` and `approve_request`):
 
 | Field            | Type        | Description                                      |
 |------------------|-------------|--------------------------------------------------|
@@ -426,6 +465,22 @@ Each item in `items` (shared by `tool_info` and `approve_request`):
 | `approval_label` | string      | Display label for the approval prompt            |
 | `needs_approval` | bool        | Whether this call requires explicit approval     |
 | `error`          | string/null | Error description if the call was malformed      |
+
+Only when they apply:
+
+| Field | Type | Description |
+|---|---|---|
+| `heuristic_verdict` | object | what the fixed rules say, as in `intent_verdict` with `tier: "heuristic"` |
+| `judge_verdict` | object | the judge's verdict, if it cleared the call |
+| `auto_approved`, `auto_approve_reason` | bool, string | it runs without asking, and why |
+| `approver` | string | only this user may approve; others may deny |
+| `every_time` | bool | do not offer "always" |
+| `exact` | bool | show the text as it is, also afterwards; do not hide what looks like a secret |
+| `grant` | string | for the device that carries the step out; nothing to show |
+| `parent_call_id` | string | the call that started the sub-agent |
+
+In an item that waits for a person, `header` and `preview` together hold everything that will
+run. Show all of it, or say that it is cut.
 
 **`tool_output_chunk`** -- incremental streaming output from a bash tool execution. Sent line-by-line as stdout is produced. The `call_id` identifies the specific tool invocation (multiple bash tools may run in parallel).
 
@@ -583,11 +638,8 @@ the item in the preceding `approve_request` event.
 | `judge_model`    | string     | Model that produced the verdict                        |
 | `latency_ms`     | int        | Evaluation time in milliseconds                        |
 
-When intent validation is active, the `approve_request` event is also extended:
-each item in `items` gains a `verdict` field containing the heuristic verdict
-(same schema as above but with `tier: "heuristic"`), and the event gains a
-top-level `judge_pending` boolean indicating whether an LLM verdict is in
-flight.
+When intent validation is active, each item in `items` also has a
+`heuristic_verdict` (same fields as above but with `tier: "heuristic"`).
 
 #### Keepalive
 
@@ -606,14 +658,8 @@ inactivity.
 Each SSE connection to a workstream receives its own delivery queue.  Events
 produced by the worker thread are fanned out to all registered listener queues,
 so multiple consumers (browser, console proxy, SDK) can connect
-simultaneously and each receives every event.  On reconnect the client receives
-the kind-specific replay (`connected` + `status` + `history` + pending
-approval / plan for interactive; `connected` + `status` + pending for coord)
-followed by a `state_change` carrying the current worker state and an
-optional `in_progress_snapshot` carrying any partial content / reasoning
-buffered for the in-progress turn — so a mid-stream refresh restores both
-the busy-mode UI and the partial assistant text without waiting for the
-response to complete.
+simultaneously and each receives every event.  What a client gets when it
+connects or reconnects is described in "Opening a stream" above.
 
 ---
 
@@ -847,11 +893,12 @@ an `approve_request` event for the given workstream.
 **Request body:**
 
 ```json
-{"approved": true, "feedback": null, "always": false}
+{"approved": true, "feedback": null, "always": false, "cycle_id": "3f0c9a…"}
 ```
 
 | Field      | Type        | Required | Description                                      |
 |------------|-------------|----------|--------------------------------------------------|
+| `cycle_id` | string      | no       | The `cycle_id` of the `approve_request` being answered. Always send it: several can be open. `409` if that one is no longer open |
 | `approved` | bool        | yes      | `true` to approve, `false` to deny               |
 | `feedback` | string/null | no       | Optional feedback text (sent as denial reason)    |
 | `always`   | bool        | no       | If `true` and `approved`, enables auto-approve    |

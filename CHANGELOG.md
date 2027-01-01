@@ -478,6 +478,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **A long first message arrives whole.** When a chat was started through the console, the
+  message was cut after 4,096 characters without a word, and so was what a schedule asks the
+  agent to do. Schedules saved before with a longer text keep the short one: save them again.
+- **The docs list every event of a chat** (`docs/api-reference.md`, "All events") and no
+  longer name `history`, which is not sent.
 - **Models in the settings:** a stored key is only used for its stored address. Trying or
   saving another address or provider asks for the key. A deleted model that is still on the nodes is called that, and deleting
   a model says what it is used for.
