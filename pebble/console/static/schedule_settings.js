@@ -24,6 +24,12 @@
     ["cron", "Own pattern (cron)"],
   ];
 
+  // A pattern starts anew each hour and each day: "every 90 minutes" would run
+  // every hour, "every 5 hours" also at midnight.
+  const EVEN = { minutes: 60, hours: 24 };
+  const isEven = (n, unit) =>
+    n > 0 && EVEN[unit] % n === 0 && !(unit === "minutes" && n === 60);
+
   /** The way to say it that fits a stored pattern; what fits none is "cron". */
   function readPattern(pattern) {
     let m = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(pattern);
@@ -38,9 +44,11 @@
     m = /^(\d{1,2}) (\d{1,2}) (\d{1,2}) \* \*$/.exec(pattern);
     if (m) return { how: "monthly", at: two(m[2]) + ":" + two(m[1]), day: m[3] };
     m = /^0 \*\/(\d+) \* \* \*$/.exec(pattern);
-    if (m) return { how: "interval", every: m[1], unit: "hours" };
+    if (m && isEven(+m[1], "hours"))
+      return { how: "interval", every: m[1], unit: "hours" };
     m = /^\*\/(\d+) \* \* \* \*$/.exec(pattern);
-    if (m) return { how: "interval", every: m[1], unit: "minutes" };
+    if (m && isEven(+m[1], "minutes"))
+      return { how: "interval", every: m[1], unit: "minutes" };
     return { how: "cron", pattern };
   }
 
@@ -57,9 +65,16 @@
     return "Pattern " + s.cron_expr;
   }
 
+  /** A time of its own that is over, not one that somebody switched off. */
+  const isDone = (s) =>
+    !s.enabled &&
+    s.schedule_type === "at" &&
+    Boolean(s.last_run) &&
+    time(s.at_time) <= new Date();
+
   const stateOf = (s) => {
     if (s.enabled) return s.next_run ? "next " + local(s.next_run) : "on";
-    return s.schedule_type === "at" && s.last_run ? "done" : "off";
+    return isDone(s) ? "done" : "off";
   };
 
   // ----- Parts of the form -----
@@ -182,8 +197,15 @@
       if (mode === "interval") {
         const n = Number(every.input.value);
         if (!(Number.isInteger(n) && n > 0)) throw new Error("Every how many?");
+        const of = unit.input.value;
+        if (!isEven(n, of))
+          throw new Error(
+            of === "hours"
+              ? "Hours can be 1, 2, 3, 4, 6, 8, 12 or 24, so that they fit into a day"
+              : "Minutes can be 1, 2, 3, 4, 5, 6, 10, 12, 15, 20 or 30, so that they fit into an hour",
+          );
         return cron(
-          unit.input.value === "hours" ? `0 */${n} * * *` : `*/${n} * * * *`,
+          of === "hours" ? `0 */${n} * * *` : `*/${n} * * * *`,
         );
       }
       if (!/^\d\d:\d\d/.test(at.input.value)) throw new Error("Choose a time");
@@ -387,10 +409,13 @@
       if (!body.initial_message) throw new Error("Say what the agent should do");
       Object.assign(body, when.value());
       if (!body.target_mode) throw new Error("The name of the node is missing");
+      // It switched itself off after its run; a new time is there to be used.
+      const again = s && isDone(s);
+      if (again) body.enabled = true;
       const saved = await (s
         ? ask(urlOf(s.task_id), "PUT", body)
         : ask(SCHEDULES, "POST", body));
-      showToast(s ? "Saved" : "Schedule made");
+      showToast(again ? "Saved and switched on" : s ? "Saved" : "Schedule made");
       done(saved);
     };
     next.show(when.value);
@@ -465,9 +490,27 @@
     return box;
   }
 
+  const RIGHTS = ". It runs with their rights.";
+  /** Who made it; without the right for users there is only an id. */
+  async function makerOf(s) {
+    if (!s.created_by) return "Nobody who is still here";
+    if (s.created_by === sessionStorage.getItem("ts.user_id"))
+      return "You. It runs with your rights.";
+    if (!holds("admin.users")) return s.created_by + RIGHTS;
+    try {
+      const { users } = await ask("/v1/api/admin/users");
+      const user = users.find((u) => u.user_id === s.created_by);
+      return user
+        ? (user.display_name || user.username) + RIGHTS
+        : "Somebody who was removed";
+    } catch {
+      return s.created_by + RIGHTS;
+    }
+  }
+
   async function renderSchedule(page, id, root) {
     const again = () => renderSchedule(page, id, root);
-    let s, runs;
+    let s, runs, maker;
     try {
       const all = await ask(SCHEDULES); // only the list says what is wrong
       s = all.schedules.find((one) => one.task_id === id);
@@ -475,10 +518,13 @@
         root.replaceChildren(note("This schedule is not there any more"));
         return;
       }
-      runs = await ask(urlOf(id) + "/runs?limit=50").then(
-        (data) => data.runs,
-        () => null,
-      );
+      [runs, maker] = await Promise.all([
+        ask(urlOf(id) + "/runs?limit=50").then(
+          (data) => data.runs,
+          () => null,
+        ),
+        makerOf(s),
+      ]);
     } catch {
       root.replaceChildren(note("Could not load this schedule"));
       return;
@@ -501,12 +547,16 @@
       root.replaceChildren(...(await form(s, again, again)));
     };
     const target = s.target_mode || "auto";
+    const unasked = s.auto_approve_tools || [];
     const how = [
       isNode(target) ? "On " + target : nameIn(SPREAD, target),
       s.model && "model " + s.model,
       s.persona && "persona " + s.persona,
       s.skill && "skill " + s.skill,
-      s.auto_approve ? "never asks" : "asks before a step that needs approval",
+      s.auto_approve
+        ? "never asks"
+        : "asks before a step that needs approval" +
+          (unasked.length ? ", except for " + unasked.join(", ") : ""),
     ];
     const places = s.notify_targets.map((t) => {
       const kind = "user_id" in t ? "user_id" : "channel_id";
@@ -523,6 +573,7 @@
       row("When", whenInWords(s)),
       row("What the agent is asked to do", s.initial_message),
       row("How", how.filter(Boolean).join(", ")),
+      row("Made by", maker),
     ];
     if (places.length) facts.push(row("Tells when it is done", places.join(", ")));
     facts.push(

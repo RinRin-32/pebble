@@ -104,6 +104,11 @@ def test_the_list_in_plain_words() -> None:
         ("0 7 31 * *", "Every month on day 31 at 07:00 UTC"),
         ("0 */1 * * *", "Every hour"),
         ("*/20 * * * *", "Every 20 minutes"),
+        ("0 */24 * * *", "Every 24 hours"),
+        # These run at other times than "every 90 minutes" or "every 5 hours" says.
+        ("*/90 * * * *", "Pattern */90 * * * *"),
+        ("*/60 * * * *", "Pattern */60 * * * *"),
+        ("0 */5 * * *", "Pattern 0 */5 * * *"),
         ("0 9 * * MON-FRI", "Pattern 0 9 * * MON-FRI"),
     ],
 )
@@ -234,6 +239,15 @@ def test_a_new_schedule(choice: str, sent: tuple[str, str]) -> None:
         ("choose('It runs', 'weekly');", "Choose at least one day"),
         ("choose('It runs', 'monthly'); fill('On day', '32');", "a number from 1 to 31"),
         ("choose('It runs', 'interval'); fill('Every', '0');", "Every how many?"),
+        ("choose('It runs', 'interval'); fill('Every', '5');", "fit into a day"),
+        (
+            "choose('It runs', 'interval'); choose('Of these', 'minutes'); fill('Every', '90');",
+            "fit into an hour",
+        ),
+        (
+            "choose('It runs', 'interval'); choose('Of these', 'minutes'); fill('Every', '60');",
+            "fit into an hour",
+        ),
         ("choose('It runs', 'once');", "Choose a day and a time"),
         ("choose('It runs', 'cron');", "The pattern is missing"),
     ],
@@ -321,3 +335,68 @@ def test_watches() -> None:
     assert out["sent"] == [["POST", f"{_WATCHES}/ab/cancel", {"node_id": "n1"}]]
     assert out["said"] == ["Watch stopped"]
     assert "No watches." in _page("automation")["text"]
+
+
+def test_tools_that_run_unasked_are_named() -> None:
+    assert "asks before a step that needs approval|" in _page()["text"]
+    text = _page(auto_approve_tools=["bash", "write_file"])["text"]
+    assert "needs approval, except for bash, write_file|" in text
+    text = _page(auto_approve=True, auto_approve_tools=["bash"])["text"]
+    assert "never asks|" in text and "except" not in text
+
+
+_ONCE: dict[str, Any] = {"schedule_type": "at", "cron_expr": "", "enabled": False}
+_RAN = _ONCE | {"at_time": "2026-01-01T06:00:00", "last_run": "2026-01-01T06:00:05"}
+
+
+@pytest.mark.parametrize(
+    ("plan", "on"),
+    [
+        (_RAN, True),
+        # Somebody switched these off; a change leaves them so.
+        (_ONCE | {"at_time": "2099-01-01T06:00:00"}, None),
+        (_RAN | {"at_time": "2099-01-01T06:00:00"}, None),
+        ({"enabled": False, "last_run": "2026-01-01T06:00:05"}, None),
+        (_RAN | {"last_run": None}, None),
+        (_RAN | {"enabled": True}, None),
+        (_RAN | {"schedule_type": "cron", "cron_expr": "0 7 * * *"}, None),
+    ],
+)
+def test_a_new_time_switches_on_what_had_run(plan: dict[str, Any], on: bool | None) -> None:
+    assert ("|done|" in _page(**plan)["text"]) is (on is True)
+    steps = """await press("Change"); choose("It runs", "once");
+        fill("On, in your own time", "2099-02-01T08:00"); await press("Save");"""
+    run = _page(steps=steps, **plan)
+    assert run["sent"][0][2].get("enabled") is on
+    assert run["said"] == ["Saved and switched on" if on else "Saved"]
+
+
+@pytest.mark.parametrize(
+    ("maker", "rights", "words"),
+    [
+        ("me", _RIGHTS, "You. It runs with your rights."),
+        ("u2", _RIGHTS + ",admin.users", "Lee. It runs with their rights."),
+        ("gone", _RIGHTS + ",admin.users", "Somebody who was removed|"),
+        ("u2", _RIGHTS, "u2. It runs with their rights."),
+        ("", _RIGHTS, "Nobody who is still here|"),
+    ],
+)
+def test_whose_schedule_it_is(maker: str, rights: str, words: str) -> None:
+    also = {"/v1/api/admin/users": {"users": [{"user_id": "u2", "username": "Lee"}]}}
+    steps = 'kept["ts.user_id"] = "me"; TS_SETTINGS.find("schedule-a1").render(root); await wait();'
+    assert (
+        "Made by|" + words in _page(steps=steps, rights=rights, also=also, created_by=maker)["text"]
+    )
+
+
+def test_a_stored_value_that_is_not_on_offer_stays_a_choice() -> None:
+    plan = {"model": "old", "persona": "old", "skill": "old", "project_id": "old"}
+    text = _page(steps='await press("Change");', **plan)["text"]
+    assert text.count("old (as now)") == 4
+    assert "(as now)" not in _page(steps='await press("Change");')["text"]
+
+
+def test_times_without_a_zone_are_utc() -> None:
+    steps = """process.env.TZ = "Asia/Tokyo";
+        said.push(SettingsUI.time("2027-01-04T06:30:00").toISOString());"""
+    assert _page(steps=steps)["said"] == ["2027-01-04T06:30:00.000Z"]

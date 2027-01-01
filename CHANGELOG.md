@@ -384,7 +384,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   a higher number.
 - **Schedules and watches are a page of the settings.** Each schedule has its own page with a
   switch, its next time and its runs, and says why if it does not run. Times are chosen in
-  words as before; the next ones are shown in your own time.
+  words as before; the next ones are shown in your own time. Its page says who made it and
+  which tools run without asking. A schedule for one time that has run is switched on again
+  when it gets a new time. "Every 90 minutes" and other steps that do not fit into an hour or
+  a day are refused, because they ran at other times than the words said.
 - **Nodes, server settings and certificates are pages of the settings**, for the computer and
   the phone. Server settings have names instead of keys, can be searched, and show what is
   wrong beside the field. "Voices for everyone" is under Models now.
