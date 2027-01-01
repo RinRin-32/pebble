@@ -217,7 +217,7 @@ function sessionRow(ws, childCount, isChild, TS, paneManager, active) {
   const li = document.createElement("li");
   const btn = document.createElement("button");
   btn.type = "button";
-  // `.open` (amber left-accent) marks the row whose pane is the active tab, so
+  // `.open` (moss left-accent) marks the row whose pane is the active tab, so
   // the rail map and the tab bar agree on what is focused.
   const isOpen = !!(active && active.rawId === ws.id);
   btn.className =
@@ -322,7 +322,7 @@ function projectGroup(pid, name, sessions, TS, paneManager, active) {
   chev.setAttribute("aria-hidden", "true");
   chev.textContent = collapsed ? "▸" : "▾";
   // The same ▣ mark the composer chip + dashboard use, so the eye connects the
-  // rail bucket to the badge.  In ink (not amber) — the rail's only amber is the
+  // rail bucket to the badge.  In ink (not moss) — the rail's only moss is the
   // `.row.open` active-tab accent, which this must not compete with.
   const mark = document.createElement("span");
   mark.className = "gmark";

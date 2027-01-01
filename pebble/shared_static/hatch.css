@@ -26,7 +26,7 @@
    and stacks above any shelf via the top layer.  Behaviour lives in
    shared_static/hatch.js.
 
-   Kinds (data-kind): create | edit (amber, default) · danger (err) ·
+   Kinds (data-kind): create | edit (moss, default) · danger (err) ·
    success (ok) · inspect (cyan).  Never color alone: the title text always
    names the action.
    ========================================================================== */

@@ -392,15 +392,15 @@
   cursor: not-allowed;
 }
 .ch-row .approval-actions .act.primary {
-  background: color-mix(in srgb, var(--ok) 28%, var(--panel));
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) 65%, var(--hair));
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--hair));
   font-weight: 600;
 }
 .ch-row .approval-actions .act.primary:hover {
-  background: color-mix(in srgb, var(--ok) 40%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 40%, var(--panel));
   color: var(--ink);
-  border-color: var(--ok);
+  border-color: var(--accent);
 }
 .ch-row .approval-actions .act.danger {
   color: var(--err);

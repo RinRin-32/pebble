@@ -1952,7 +1952,7 @@ class TestProxyRewriting:
     def test_proxy_style_uses_canonical_degraded_color(self):
         """Degraded health dot must use --warn (the canonical "needs
         attention" token used by the cluster-overview node table at
-        console/static/style.css:548) and not --yellow.  Yellow is reserved
+        console/static/style.css) and not --yellow.  Yellow is reserved
         for the dash-state attention dot, a stronger signal."""
         from pebble.console.server import _CONSOLE_PROXY_STYLE
 

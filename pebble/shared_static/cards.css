@@ -358,7 +358,7 @@
   font-weight: 400;
 }
 
-/* Skill chip — cool-slate lane, distinct from the amber accent + CTX
+/* Skill chip — cool-slate lane, distinct from the moss accent + CTX
    colours; glyph + >=0.15 tint keeps it legible at chip size. */
 .skill-chip {
   flex: none;

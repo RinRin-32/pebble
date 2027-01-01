@@ -29,7 +29,7 @@
   pointer-events: none;
 }
 #health-indicator.health-degraded {
-  background: var(--warn);
+  background: color-mix(in srgb, var(--warn) 78%, var(--ink-2));
   color: var(--bg);
   opacity: 1;
 }
@@ -104,7 +104,7 @@
 .msg.tool {
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  /* Tool cards use --cyan to read distinctly from user (amber) and
+  /* Tool cards use --cyan to read distinctly from user (moss) and
      assistant (neutral); the tool-name header carries the role
      signal redundantly. */
   border-left: 3px solid var(--cyan);

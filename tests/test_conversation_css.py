@@ -74,6 +74,11 @@ def test_approve_uses_accent_not_warn() -> None:
     assert "--accent" in approve, "Approve button must use --accent"
     assert "--warn" not in approve, "Approve button must NOT use --warn (DS rule)"
 
+    # A coordinator's list of child sessions has its own Approve button.
+    chrome = _ROOT / "pebble/console/static/coordinator/coord-chrome.css"
+    child = _rule_body(chrome.read_text(encoding="utf-8"), ".act.primary")
+    assert "--accent" in child and "--ok" not in child
+
     always = _rule_body(body, ".conv-btn--always")
     assert "dashed" in always, "Approve all must be a dashed ghost"
     assert "--accent" in always, "Approve all must use --accent (it is an approve action)"
