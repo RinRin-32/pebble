@@ -31,6 +31,7 @@ from pebble.core.storage._protocol import (
     OIDCUserCredential,
 )
 from pebble.core.storage._schema import (
+    TOOL_POLICY_ORDER,
     api_tokens,
     audit_events,
     channel_routes,
@@ -3750,7 +3751,7 @@ class PostgreSQLBackend:
 
     def list_tool_policies(self, org_id: str = "") -> list[dict[str, Any]]:
         with self._conn() as conn:
-            q = sa.select(tool_policies).order_by(tool_policies.c.priority.desc())
+            q = sa.select(tool_policies).order_by(*TOOL_POLICY_ORDER)
             if org_id:
                 q = q.where(tool_policies.c.org_id == org_id)
             rows = conn.execute(q).fetchall()

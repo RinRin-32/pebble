@@ -370,7 +370,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 - **Tool rules and prompt rules are pages of the settings**, for the computer and the phone.
   The list says in words what each rule does, each has a page with a switch, and a prompt
-  rule with a name that is taken is refused beside the field.
+  rule with a name that is taken is refused beside the field. What takes a protection away
+  asks first.
+- **Tool rules with the same number: the stricter one counts now**, forbid before ask before
+  allow. Before, it was the older one, and on PostgreSQL the order was not fixed.
 - **Schedules and watches are a page of the settings.** Each schedule has its own page with a
   switch, its next time and its runs, and says why if it does not run. Times are chosen in
   words as before; the next ones are shown in your own time.

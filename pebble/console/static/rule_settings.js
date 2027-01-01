@@ -31,6 +31,34 @@
     deny: "Forbids ",
   };
 
+  /** What to ask before `now` takes the place of `was` (either may be missing); "" if it loosens nothing. */
+  function loosens(was, now) {
+    const holds = (r, action) => r?.enabled && r.action === action;
+    const same = now?.tool_pattern === was?.tool_pattern;
+    const says = [];
+    if (holds(was, "deny")) {
+      if (!holds(now, "deny") || !same)
+        says.push("This rule then no longer forbids " + was.tool_pattern + ".");
+      else if (now.priority < was.priority)
+        says.push(
+          "This rule then counts later, and another one may allow " +
+            was.tool_pattern +
+            ".",
+        );
+    }
+    if (holds(now, "allow")) {
+      const everything = /^[*?]+$/.test(now.tool_pattern);
+      if (was ? !holds(was, "allow") || (everything && !same) : everything)
+        says.push(
+          (everything ? "Every tool" : now.tool_pattern) +
+            " then runs without asking, for everybody.",
+        );
+      else if (was && now.priority > was.priority)
+        says.push("This rule then counts before others that may forbid or ask.");
+    }
+    return says.join(" ");
+  }
+
   const TOOLS = {
     tab: "policies",
     prefix: "tool-rule-",
@@ -38,21 +66,23 @@
     about:
       "The first rule that fits a tool counts, from the top. A change counts within a minute, also in chats that are running.",
     says: (r) => (DOES[r.action] || r.action + " ") + r.tool_pattern,
-    orderAbout: "The rule with the highest number comes first.",
+    orderAbout:
+      "The rule with the highest number comes first. With the same number: forbid, then ask, then allow.",
     empty: { name: "", tool_pattern: "", action: "ask", priority: 0 },
-    fields(r) {
+    loosens,
+    fields(r, changed) {
       const pattern = input("text", r.tool_pattern, {
         autocomplete: "off",
         spellcheck: "false",
         maxlength: "256",
         placeholder: "bash*",
       });
-      const action = select("What it does", ACTIONS, r.action);
+      const action = select("What it does", ACTIONS, r.action, changed);
       return {
         rows: [
           line(
             "Which tools",
-            "The name of a tool. * stands for anything: bash* means all that begin with bash.",
+            "The name of a tool. * stands for anything: bash* means all that begin with bash. Forbidding write_file also covers overwrite_file and append_file; to allow those, name them too.",
             pattern,
           ),
           line(
@@ -62,6 +92,8 @@
           ),
         ],
         inputs: [pattern],
+        place: (number, others) =>
+          place({ ...r, priority: number, action: action.value }, others),
         read() {
           const tool_pattern = pattern.value.trim();
           if (!tool_pattern) throw wrong(pattern, "Say for which tools");
@@ -140,10 +172,21 @@
   };
 
   // ----- one rule -----
-  /** Between which others `number` puts a tool rule. */
-  function place(number, others) {
-    const before = others.filter((o) => o.priority > number).pop();
-    const after = others.find((o) => o.priority <= number);
+  /** Does `a` come before `b`?  As TOOL_POLICY_ORDER has it on the server; a new rule is the youngest. */
+  function isBefore(a, b) {
+    const strict = (r) => ({ deny: 0, allow: 2 })[r.action] ?? 1;
+    if (a.priority !== b.priority) return a.priority > b.priority;
+    if (strict(a) !== strict(b)) return strict(a) < strict(b);
+    if (!a.policy_id || !b.policy_id) return Boolean(a.policy_id);
+    return a.created === b.created
+      ? a.policy_id < b.policy_id
+      : a.created < b.created;
+  }
+
+  /** Between which others the tool rule `r` comes. */
+  function place(r, others) {
+    const before = others.filter((o) => isBefore(o, r)).pop();
+    const after = others.find((o) => isBefore(r, o));
     const named = (o) => o.name + " (" + o.priority + ")";
     if (!before && !after) return "";
     return (
@@ -154,6 +197,12 @@
     );
   }
 
+  /** Asks before a change takes a protection away. */
+  function agreed(rules, was, now) {
+    const says = rules.loosens?.(was, now);
+    return !says || window.confirm(says + " Save it?");
+  }
+
   function form(rules, r, others) {
     const id = r.policy_id;
     const back = () => settings().open(rules.tab);
@@ -161,14 +210,13 @@
       autocomplete: "off",
       maxlength: rules.unique ? "64" : "256",
     });
-    const own = rules.fields(r);
+    const own = rules.fields(r, () => sayPlace());
     const order = input("number", String(r.priority || 0), { step: "1" });
     const orderLine = line("Order", rules.orderAbout, order);
     const where = note("");
     where.setAttribute("role", "status");
     const sayPlace = () => {
-      where.textContent =
-        rules === TOOLS ? place(Number(order.value), others) : "";
+      where.textContent = own.place?.(Number(order.value), others) || "";
     };
     order.addEventListener("input", sayPlace);
     sayPlace();
@@ -194,6 +242,8 @@
         throw problem;
       }
       pointOut(null, inputs);
+      const was = id ? r : null;
+      if (!agreed(rules, was, { ...r, enabled: true, ...was, ...now })) return;
       await ask(id ? at(rules, id) : rules.url, id ? "PUT" : "POST", now);
       showToast(id ? "Rule saved" : "Rule added");
       back();
@@ -213,9 +263,16 @@
     );
     box.addEventListener("change", () => {
       const enabled = box.checked;
+      if (!agreed(rules, r, { ...r, enabled })) {
+        box.checked = !enabled;
+        return;
+      }
       box.disabled = true;
       ask(at(rules, r.policy_id), "PUT", { enabled })
-        .then(() => showToast(enabled ? "Rule is on" : "Rule is off"))
+        .then(() => {
+          r.enabled = enabled;
+          showToast(enabled ? "Rule is on" : "Rule is off");
+        })
         .catch((err) => {
           box.checked = !enabled;
           showToast(err.message, "error");
@@ -227,8 +284,12 @@
 
   function endCard(rules, r) {
     const remove = (b) => {
-      if (!window.confirm("Delete the rule " + r.name + "? This cannot be undone."))
-        return;
+      const question = [
+        "Delete the rule " + r.name + "?",
+        rules.loosens?.(r, null),
+        "This cannot be undone.",
+      ];
+      if (!window.confirm(question.filter(Boolean).join(" "))) return;
       b.disabled = true;
       ask(at(rules, r.policy_id), "DELETE")
         .then(() => {

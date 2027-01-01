@@ -80,7 +80,8 @@ Admin-defined rules that control tool execution:
 
 - **Pattern matching**: Glob syntax via `fnmatch` (e.g., `bash*`, `file_write`, `*`)
 - **Actions**: `allow` (auto-approve), `deny` (block), `ask` (normal approval flow)
-- **Priority**: Higher priority evaluated first, first match wins
+- **Priority**: Higher priority evaluated first, first match wins. With the same priority the
+  stricter rule comes first (`deny`, `ask`, `allow`), then the older one
 - **Enforcement**: `evaluate_tool_policies_batch()` called in `WebUI.approve_tools()`
   before the `auto_approve` check
 - **`deny` holds for every tool**, also for those that never ask, such as `read_file`, and
