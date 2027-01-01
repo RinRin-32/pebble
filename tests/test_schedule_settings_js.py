@@ -356,6 +356,8 @@ _RAN = _ONCE | {"at_time": "2026-01-01T06:00:00", "last_run": "2026-01-01T06:00:
         # Somebody switched these off; a change leaves them so.
         (_ONCE | {"at_time": "2099-01-01T06:00:00"}, None),
         (_RAN | {"at_time": "2099-01-01T06:00:00"}, None),
+        # It ran once, and the time it got then went by while it was off.
+        (_RAN | {"at_time": "2026-01-02T06:00:00"}, None),
         ({"enabled": False, "last_run": "2026-01-01T06:00:05"}, None),
         (_RAN | {"last_run": None}, None),
         (_RAN | {"enabled": True}, None),
