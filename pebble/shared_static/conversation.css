@@ -246,6 +246,10 @@
   font-family: var(--font-mono);
   color: var(--ink-3);
 }
+/* A call that waits for an answer is shown in full below this line. */
+.conv-row--waiting .conv-row-args {
+  display: none;
+}
 /* Inline auto-approve tag next to the tool name — surfaces tools that
    bypassed the operator gate (skill allowlist / blanket / "Approve all"). */
 .conv-row-auto {

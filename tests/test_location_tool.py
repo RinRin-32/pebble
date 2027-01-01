@@ -629,3 +629,102 @@ def test_every_tool_is_known_to_hand_on_chats_or_not() -> None:
     }
     names = {t["function"]["name"] for t in TOOLS}
     assert names == not_from_chats | places.TELL and not not_from_chats & places.TELL
+
+
+# -- several devices -----------------------------------------------------------
+
+IPAD = {**PHONE, "device_id": "ipad", "name": "My iPad"}
+WATCH = {**PHONE, "device_id": "third", "name": "Another"}
+
+
+class _Several(_Devices):
+    """Each device answers for itself: an error, or where it is."""
+
+    def __init__(self, ws_id: str, owner: str) -> None:
+        super().__init__(ws_id, owner)
+        self.here = [PHONE, IPAD, WATCH]
+        self.says: dict[str, DeviceError] = {}
+
+    def request(self, device_id: str, action: str, params: dict[str, Any], **kw: Any) -> Any:
+        answer = super().request(device_id, action, params, **kw)
+        if device_id in self.says:
+            raise self.says[device_id]
+        return answer
+
+    def asked(self) -> list[str]:
+        ids = [device_id for device_id, _, _ in self.sent]
+        self.sent.clear()
+        return ids
+
+
+@pytest.fixture
+def several(session: Any) -> Any:
+    session._device_client = _Several("ws-1", "ann")
+    return session
+
+
+@pytest.mark.parametrize(
+    "why",
+    [DeviceError("off"), DeviceError("locked"), DeviceError("disconnected", undone=True)],
+)
+def test_the_next_device_tells_when_the_first_cannot(several: Any, why: DeviceError) -> None:
+    client = several._device_client
+    client.says = {"phone": why, "ipad": DeviceError("locked")}
+    out = _run(several, **WHERE)
+    assert client.asked() == ["phone", "ipad", "third"]
+    assert out.startswith("My iPhone could not be read: ") and "From Another:" in out
+    assert several._known_positions()  # guarded like any other
+
+
+def test_a_no_on_a_device_is_final(several: Any) -> None:
+    client = several._device_client
+    # "disconnected" without *undone*: it had the request, so the person may have said no.
+    for code in ("denied", "stopped", "timeout", "failed", "disconnected"):
+        client.says = {"phone": DeviceError(code)}
+        assert _run(several, **WHERE).startswith("Error") and client.asked() == ["phone"]
+        client.says = {"phone": DeviceError("off"), "ipad": DeviceError(code)}
+        assert _run(several, **WHERE).startswith("Error") and client.asked() == ["phone", "ipad"]
+
+
+def test_a_device_without_a_yes_is_asked_about_first(several: Any) -> None:
+    client = several._device_client
+    client.here = [PHONE, IPAD]
+    client.says = {"phone": DeviceError("off"), "ipad": DeviceError("not_approved", undone=True)}
+    several._location_until["ipad"] = time.monotonic() + 60  # the console forgot it
+    out = _run(several, **WHERE)
+    assert out.startswith("Error: My iPhone gives") and "asked for My iPad" in out
+    item = _prepare(several, **WHERE)
+    assert item["needs_approval"] and item["preview"].startswith("    on My iPad\n")
+    assert item["grant"] == step_hash("ipad", "location_get", {})
+    client.says.pop("ipad")
+    assert "From My iPad:" in item["execute"](item)[1]
+    assert _prepare(several, **WHERE)["device"] == "My iPad"  # it answered, so the chat stays
+
+
+def test_a_declined_suggestion_leaves_the_chat_with_its_device(several: Any) -> None:
+    client = several._device_client
+    client.here = [PHONE, IPAD]
+    client.says = {"phone": DeviceError("off"), "ipad": DeviceError("not_approved", undone=True)}
+    _run(several, **WHERE)
+    assert _prepare(several, **WHERE)["device"] == "My iPad"  # and the person says no
+    client.says = {}
+    client.asked()
+    assert "From My iPhone:" in _run(several, **WHERE) and client.asked() == ["phone"]
+
+
+# What both apps send when the person switches access off during a look.
+REDUCED = DeviceError("off", "Stopped: access was changed in the pebble app. Look again.")
+
+
+def test_taking_access_away_during_a_look_is_final(several: Any) -> None:
+    client = several._device_client
+    client.says = {"phone": REDUCED}
+    assert _run(several, **WHERE).startswith("Error") and client.asked() == ["phone"]
+
+
+@pytest.mark.parametrize("no", [REDUCED, DeviceError("denied"), DeviceError("stopped")])
+def test_after_a_no_no_other_device_is_suggested(several: Any, no: DeviceError) -> None:
+    not_approved = DeviceError("not_approved", undone=True)
+    several._device_client.says = {"phone": DeviceError("off"), "ipad": not_approved, "third": no}
+    assert "call it again" not in _run(several, **WHERE)
+    assert _prepare(several, **WHERE)["device"] == "My iPhone"

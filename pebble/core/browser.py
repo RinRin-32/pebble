@@ -354,7 +354,8 @@ def _fit(elements: str) -> str:
 def describe_element(ref: str, element: dict[str, str]) -> str:
     """``link "Sign in" (e12)`` — what a person approves instead of a bare ref."""
     name = element.get("name") or "(no label)"
-    return f'{element.get("role") or "element"} "{name[:80]}" ({ref})'
+    short = name[:80] + ("…" if len(name) > 80 else "")
+    return f'{element.get("role") or "element"} "{short}" ({ref})'
 
 
 def format_page(page: dict[str, Any], action: str) -> str:

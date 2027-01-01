@@ -33,7 +33,9 @@ device out until you press *Allow again* or the console restarts.
 - For calendar and reminders a chat stays with the device it used before, and the
   agent is told of the others. When it looks on another one by name, the chat stays
   with that one from then on. An entry is only changed on the device it was listed
-  on. If that one is locked or may not be read, only a look goes to another one.
+  on. If that one cannot be read now (locked, switched off, not open in front, just gone),
+  only a look goes to the next one. A no of the person, Stop, or switching the access
+  off during the look is final.
 - If it is unclear whether a change was saved, adding something asks in Auto too: on
   another device for 10 minutes, on the same one until the agent has looked there. If
   the change was a new entry, the look has to show where it would be: that calendar or
@@ -49,6 +51,9 @@ device out until you press *Allow again* or the console restarts.
 - After a yes this chat may look again on that device for a day, or until pebble
   restarts, the device is disconnected with *Disconnect*, or the owner logs out. The
   console keeps that itself and does not take the node's word for it.
+- If that device cannot tell now, pebble tries the next one that shares its location and
+  already has a yes in this chat. For one without, the agent can call again, and then the
+  chat asks.
 - With full access it does not ask, like looking into the calendar: the owner has
   switched on in person that this chat may act without them, and the tool still works
   only in a turn they wrote. Such a look is not a yes for later.

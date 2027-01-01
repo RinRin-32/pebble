@@ -343,19 +343,6 @@
   padding: 0;
   color: var(--ink-3);
 }
-.ch-row .approval-preview {
-  margin: 0;
-  padding: 4px 6px;
-  background: var(--panel-2);
-  color: var(--ink-2);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  border-radius: var(--r-sm);
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-x: auto;
-  max-height: 6em;
-}
 .ch-row .approval-policy-block {
   color: var(--err);
   font-weight: 600;
