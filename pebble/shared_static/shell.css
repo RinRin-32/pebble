@@ -1057,7 +1057,7 @@
    A console-dashboard control; lives here because the L-shell loads shell.css.
 
    The active option wears its KIND, not a neutral highlight: orange for
-   chat, amber for coordinator, cyan for interactive, green for dispatcher — the same vocabulary as the pane-head
+   chat, moss for coordinator, cyan for interactive, green for dispatcher — the same vocabulary as the pane-head
    .ptag chips and the rail's session rows, so "which kind am I starting"
    reads at a glance.  Tints are 15% (sub-0.10 washes out at chip size) and
    colour is never alone: the kind LED + label weight carry the state too. */
@@ -1121,7 +1121,7 @@
   box-shadow: 0 0 6px var(--orange-glow);
 }
 .kind-btn--coord.active {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 .kind-btn--coord.active .kind-led {
@@ -1231,12 +1231,12 @@
   padding: 5px 9px;
 }
 /* the current admin tab — a subtle single marker (the rail mirrors which tab
-   the Admin pane is showing; distinct from the amber `.open` of live sessions) */
+   the Admin pane is showing; distinct from the moss `.open` of live sessions) */
 .grp-items .row.active {
   color: var(--ink);
   background: var(--panel-2);
   /* --ink-4 reads in BOTH themes (the --hair-2 marker nearly vanished on the
-     light --panel-2); still clearly not the amber `.open` of a live session. */
+     light --panel-2); still clearly not the moss `.open` of a live session. */
   box-shadow: inset 2px 0 0 var(--ink-4);
 }
 
@@ -1297,7 +1297,7 @@
 /* Lift the project header to its rows' brightness — the Manage `.grp-head` it
    borrows is tuned for equally-dim Manage rows, so over full-brightness session
    rows the default --ink-3 recedes behind its own content.  The ▣ mark stays in
-   ink (--ink-4), NOT amber: the rail's only amber is the `.row.open` active-tab
+   ink (--ink-4), NOT moss: the rail's only moss is the `.row.open` active-tab
    accent, which the grouping must not compete with. */
 .proj-grp .grp-head .gname {
   color: var(--ink-2);

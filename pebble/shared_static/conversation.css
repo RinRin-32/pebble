@@ -442,7 +442,7 @@
 /* Recommended-button glow — highlights the judge's recommended action while
    a verdict is present (interactive affordance; attaches to the actions). */
 .conv-verdict-glow--approve .conv-btn--approve {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 30%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .conv-verdict-glow--deny .conv-btn--deny {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--err) 30%, transparent);
@@ -619,26 +619,26 @@
   cursor: not-allowed;
 }
 .conv-btn--approve {
-  background: color-mix(in srgb, var(--ok) 28%, var(--panel));
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) 65%, var(--hair));
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--hair));
   font-weight: 600;
 }
 .conv-btn--approve:hover {
-  background: color-mix(in srgb, var(--ok) 40%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 40%, var(--panel));
   color: var(--ink);
-  border-color: var(--ok);
+  border-color: var(--accent);
 }
 .conv-btn--always {
   background: transparent;
   border-style: dashed;
-  border-color: color-mix(in srgb, var(--ok) 65%, var(--hair));
-  color: var(--ok-text);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--hair));
+  color: var(--ink);
 }
 .conv-btn--always:hover {
-  background: color-mix(in srgb, var(--ok) 15%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 15%, var(--panel));
   color: var(--ink);
-  border-color: var(--ok);
+  border-color: var(--accent);
 }
 .conv-btn--deny {
   color: var(--err);
@@ -659,8 +659,8 @@
   border-radius: 2px;
 }
 .conv-btn--approve .conv-kbd {
-  color: color-mix(in srgb, var(--ok) 70%, var(--ink-3));
-  border-color: color-mix(in srgb, var(--ok) 40%, var(--hair));
+  color: color-mix(in srgb, var(--accent) 70%, var(--ink-3));
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--hair));
 }
 /* Optional feedback input (interactive affordance — the operator can attach
    a note to an approve/deny; the coordinator gate doesn't collect one). */

@@ -371,6 +371,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Changed
 
+- **The accent is moss now, the same as in the iPhone and Mac apps**, in place of amber:
+  buttons, links, focus, what is chosen, and "Approve". Amber is left for what needs
+  attention, Chat stays orange.
 - **The old administration screens are gone.** Everything they could do is in the settings now;
   old addresses lead to the new pages.
 - **The safety check, usage, the activity log and memories are pages of the settings**, for

@@ -1019,7 +1019,7 @@
    viewer render the bubble identically (the visible kind label is
    interactive-only — see ``.msg-system-context-label`` below).  Yellow accent
    reads as "operator metadata"
-   against the amber user colour and the cyan tool cards; deliberately quieter
+   against the moss user colour and the cyan tool cards; deliberately quieter
    so it doesn't compete for attention.  The ``watch_triggered`` kind carries
    structured per-kind meta and branches into the richer ``.msg.watch-result``
    card below instead of this plain bubble. */
@@ -1094,7 +1094,7 @@
    Built by ``buildCompactionProgressCard`` / ``buildCompactionCard``
    (shared conversation.js) for the interactive pane AND the coord viewer.
    Blue accent: a system/infrastructure-info operation — distinct from the
-   cyan tool surface, the yellow operator bubbles, and the amber user turns.
+   cyan tool surface, the yellow operator bubbles, and the moss user turns.
    NOT magenta: that accent is reserved for the MCP surface (.scope-mcp and
    the admin scope chips); blue's other uses are admin-surface only (model
    status dots, provider chips) and never co-render with transcript cards. */
@@ -1250,10 +1250,10 @@
    doesn't read as a quiet metadata note.  ``notice`` interjections keep the
    default ``.system-context`` styling. */
 .msg.system-context.important {
-  border-left-color: var(--accent);
+  border-left-color: var(--warn);
 }
 .msg.system-context.important .msg-system-context-label {
-  color: var(--accent);
+  color: color-mix(in srgb, var(--warn) 78%, var(--ink-2));
 }
 
 /* System-nudge marker — visible-but-thin replacement for the wake's
@@ -1281,7 +1281,7 @@
 .msg.tool {
   background: var(--panel);
   /* Cyan for tool-role surfaces — shared with .ts-approval borders so
-     user (amber) / assistant (neutral) / tool (cyan) read distinctly. */
+     user (moss) / assistant (neutral) / tool (cyan) read distinctly. */
   border-left-color: var(--cyan);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -1444,7 +1444,7 @@
 .hljs-title,
 .hljs-title.class_,
 .hljs-title.function_ {
-  color: var(--accent);
+  color: var(--blue);
 }
 .hljs-comment,
 .hljs-quote {
@@ -1480,7 +1480,7 @@
   color: var(--yellow);
 }
 .hljs-section {
-  color: var(--accent);
+  color: var(--blue);
   font-weight: bold;
 }
 .hljs-tag {

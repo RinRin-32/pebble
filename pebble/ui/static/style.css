@@ -29,7 +29,7 @@
   pointer-events: none;
 }
 #health-indicator.health-degraded {
-  background: var(--accent);
+  background: color-mix(in srgb, var(--warn) 78%, var(--ink-2));
   color: var(--bg);
   opacity: 1;
 }
@@ -104,7 +104,7 @@
 .msg.tool {
   background: var(--bg-surface);
   border: 1px solid var(--border);
-  /* Tool cards use --cyan to read distinctly from user (amber) and
+  /* Tool cards use --cyan to read distinctly from user (moss) and
      assistant (neutral); the tool-name header carries the role
      signal redundantly. */
   border-left: 3px solid var(--cyan);
@@ -708,11 +708,10 @@ body {
    Selector MUST out-specify `.msg.ts-approval--inline` (0,2,0), which sets
    `border-left-color: var(--cyan)` to hold resolved inline cards cyan — at
    (0,1,0) the announced rail rendered as dashed *cyan* (indistinguishable
-   from a normal tool card).  Full `--accent`, not `--accent-dim`: a 15%-alpha
-   rail is invisible at 3px. */
+   from a normal tool card).  Full `--warn`: a faint rail is invisible at 3px. */
 .msg.ts-approval--inline.ts-approval--announced {
   border-left-style: dashed;
-  border-left-color: var(--accent);
+  border-left-color: var(--warn);
 }
 .ts-approval.error {
   border-left-color: var(--red);
@@ -892,14 +891,14 @@ body {
   transition: background 0.12s ease;
 }
 .media-play-btn:hover {
-  background: rgba(229, 160, 66, 0.1);
+  background: var(--accent-glow);
 }
 .media-play-btn:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .media-play-btn:active {
-  background: rgba(229, 160, 66, 0.2);
+  background: var(--accent-dim);
 }
 .media-play-btn:disabled {
   opacity: 0.5;
@@ -1556,7 +1555,7 @@ audio.media-player {
 .mcp-error-icon {
   font-size: 20px;
   line-height: 1;
-  color: var(--accent);
+  color: var(--warn);
 }
 .mcp-error-card.mcp-error-forbidden .mcp-error-icon,
 .mcp-error-card.mcp-error-operator .mcp-error-icon {

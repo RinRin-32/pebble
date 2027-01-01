@@ -429,11 +429,9 @@
      .btn           neutral (hair border, panel bg)
      .btn.primary   accent-tinted (used for key ok/continue actions)
      .btn.deny      err-tinted (destructive secondary)
-     .btn.approve   ok-tinted (approval actions — green per existing
-                    turnstone chat.css convention, deliberately breaking
-                    the Claude Design spec which preferred amber. Amber
-                    remains the "needs attention" surface for k-badges
-                    and .pill.attn / .risk.med).
+     .btn.approve   accent-tinted, stronger than .primary.  Amber (--warn)
+                    stays the "needs attention" surface for k-badges and
+                    .pill.attn / .risk.med.
    ========================================================================== */
 .btn {
   display: inline-flex;
@@ -491,21 +489,16 @@
 }
 
 .btn.approve {
-  /* Green-on-green-tinted — greens don't mud through cool panels the way
-     warm colours do, so runtime color-mix is safe here. 28% fill gives
-     the button visible body against the panel without washing out the
-     text contrast. --ok-text is theme-aware (dark forest in light,
-     bright mint in dark) for ≥7:1 against the tinted bg in both. */
-  background: color-mix(in srgb, var(--ok) 28%, var(--panel));
-  color: var(--ok-text);
-  border-color: color-mix(in srgb, var(--ok) 65%, var(--hair));
+  background: color-mix(in srgb, var(--accent) 28%, var(--panel));
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--accent) 65%, var(--hair));
   font-weight: 600;
 }
 
 .btn.approve:hover {
-  background: color-mix(in srgb, var(--ok) 40%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 40%, var(--panel));
   color: var(--ink);
-  border-color: var(--ok);
+  border-color: var(--accent);
 }
 
 .btn .kbd {

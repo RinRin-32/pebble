@@ -28,8 +28,8 @@
   --pb-fg-strong: var(--fg-bright);
 
   /* States */
-  --pb-running: var(--accent);
-  --pb-running-soft: var(--accent-dim);
+  --pb-running: var(--think);
+  --pb-selected: var(--accent-dim);
   --pb-ok: var(--ok);
   --pb-error: var(--err);
   --pb-error-soft: var(--err-soft);

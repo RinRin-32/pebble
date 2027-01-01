@@ -226,7 +226,7 @@
 }
 
 .media-play-btn:hover {
-  background: rgba(229, 160, 66, 0.1);
+  background: var(--accent-glow);
 }
 
 .media-play-btn:focus-visible {
@@ -235,7 +235,7 @@
 }
 
 .media-play-btn:active {
-  background: rgba(229, 160, 66, 0.2);
+  background: var(--accent-dim);
 }
 
 .media-play-btn:disabled {
@@ -369,7 +369,7 @@ audio.media-player {
 .mcp-error-icon {
   font-size: 20px;
   line-height: 1;
-  color: var(--accent);
+  color: var(--warn);
 }
 
 .mcp-error-card.mcp-error-forbidden .mcp-error-icon,
