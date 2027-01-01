@@ -1673,7 +1673,7 @@ class TestApprovalResolved:
         # below carries no cycle_id (pre-multi-cycle server) — the
         # legacy fallback clears the ws's single tracked entry.
         approval_msg = MagicMock()
-        approval_msg.embeds = [MagicMock()]
+        approval_msg.embeds = [discord.Embed(title="T", description="ls")]
         approval_msg.components = []
         approval_msg.edit = AsyncMock()
         bot._pending_approval_msgs[("ws-1", "cyc-1")] = (approval_msg, frozenset())
@@ -1692,7 +1692,7 @@ class TestApprovalResolved:
         thread = AsyncMock()
 
         approval_msg = MagicMock()
-        approval_msg.embeds = [MagicMock()]
+        approval_msg.embeds = [discord.Embed(title="T", description="ls")]
         approval_msg.components = []
         approval_msg.edit = AsyncMock()
         bot._pending_approval_msgs[("ws-1", "cyc-1")] = (approval_msg, frozenset())
@@ -1924,3 +1924,74 @@ class TestDiscordThreadOwnerCheck:
         _run(cog._on_message(msg))
 
         ts.router.send_message.assert_not_awaited()
+
+
+class TestApprovalCard:
+    def test_a_card_that_is_not_whole_can_only_be_refused(self):
+        from pebble.channels.discord.views import ApprovalView
+
+        async def buttons(may_approve):
+            view = ApprovalView(_make_view_bot(), may_approve=may_approve)._view
+            return [b.custom_id for b in view.children]
+
+        assert _run(buttons(False)) == ["ts:reject"]
+        assert _run(buttons(True)) == ["ts:approve", "ts:reject", "ts:always"]
+
+    def test_the_text_is_masked_after_the_answer(self):
+        from pebble.channels.discord.views import disable_message_buttons
+
+        secret = "ghp_" + "a1B2" * 9
+        embed = discord.Embed(title="T", description=f"TOKEN={secret} ./run")
+        embed.add_field(name="Verdict", value=f"uses {secret}")
+        message = MagicMock(embeds=[embed], components=[], edit=AsyncMock())
+        _run(disable_message_buttons(message, "Approved"))
+        sent = message.edit.await_args.kwargs["embed"]
+        assert secret not in str(sent.to_dict())
+        assert "./run" in sent.description and sent.title == "T - Approved"
+
+    def test_verdicts_never_make_discord_refuse_the_card(self):
+        from pebble.channels.discord.bot import _add_verdict
+
+        embed = discord.Embed(title="T", description="x" * 4000)
+        for i in range(40):
+            _add_verdict(embed, f"Verdict: {i}", "y" * 2000)
+        assert embed.fields and len(embed) < 6000
+        embed = discord.Embed(title="T")
+        for i in range(40):
+            _add_verdict(embed, f"Verdict: {i}", "y")
+        assert len(embed.fields) <= 25
+
+    @pytest.mark.parametrize("child", [False, True])
+    def test_both_cards_offer_what_they_may(self, child):
+        from types import SimpleNamespace
+
+        from pebble.channels.discord.bot import TurnstoneBot
+        from pebble.sdk.events import ApproveRequestEvent
+
+        async def card(header):
+            thread = AsyncMock()
+            thread.send.return_value = MagicMock()
+            items = [{"call_id": "c", "func_name": "bash", "header": header}]
+            bot = SimpleNamespace(
+                config=SimpleNamespace(auto_approve=False),
+                router=MagicMock(),
+                _should_auto_approve=lambda _event: False,
+                _session_owners={"ws-1": "42"},
+                _thread_invokers={},
+                _channel_sessions={},
+                _pending_approval_msgs={},
+            )
+            bot.router.evaluate_tool_policies = AsyncMock(return_value=MagicMock(kind="none"))
+            if child:
+                data = {"child_ws_id": "ws-2", "detail": {"cycle_id": "cy", "items": items}}
+                await TurnstoneBot._handle_child_approve_request(bot, "ws-1", thread, data)
+            else:
+                event = ApproveRequestEvent(ws_id="ws-1", cycle_id="cy", items=items)
+                await TurnstoneBot._handle_approve_request(bot, "ws-1", thread, event)
+            sent = thread.send.await_args.kwargs
+            return sent["embed"].description, [b.custom_id for b in sent["view"].children]
+
+        text, buttons = _run(card("ls"))
+        assert "ls" in text and "ts:approve" in buttons
+        text, buttons = _run(card("x" * 5000))
+        assert "Too long to show here" in text and buttons == ["ts:reject"]

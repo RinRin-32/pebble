@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from pebble.channels._formatter import (
     chunk_message,
     format_approval_request,
@@ -88,7 +90,7 @@ class TestChunkMessage:
 class TestFormatApprovalRequest:
     def test_single_tool(self) -> None:
         items = [{"function": {"name": "read_file", "arguments": "/etc/hosts"}}]
-        result = format_approval_request(items)
+        result, _ = format_approval_request(items)
         assert "Tool approval required" in result
         assert "`read_file`" in result
 
@@ -97,16 +99,32 @@ class TestFormatApprovalRequest:
             {"function": {"name": "tool_a", "arguments": "arg1"}},
             {"function": {"name": "tool_b", "arguments": "arg2"}},
         ]
-        result = format_approval_request(items)
+        result, _ = format_approval_request(items)
         assert "`tool_a`" in result
         assert "`tool_b`" in result
 
     def test_long_arguments_are_whole_or_named_as_too_long(self) -> None:
         for size, whole in ((500, True), (5000, False)):
             items = [{"function": {"name": "fn", "arguments": "x" * size}}]
-            result = format_approval_request(items)
+            result, may_approve = format_approval_request(items)
+            assert may_approve is whole
             assert ("x" * size in result) is whole
             assert ("Too long to show here" in result) is not whole
+
+    def test_many_calls_fit_and_none_is_left_unsaid(self) -> None:
+        for count, size, whole in ((3, 290, True), (20, 290, False), (400, 5, False)):
+            items = [{"func_name": f"t{i}", "header": "x" * size} for i in range(count)]
+            result, may_approve = format_approval_request(items)
+            assert len(result) <= 4096
+            assert may_approve is whole
+            more = re.search(r"and (\d+) more", result)
+            named = len(re.findall(r"`t\d+`", result))
+            assert named + (int(more[1]) if more else 0) == count
+
+    def test_a_long_call_leaves_room_to_name_the_others(self) -> None:
+        items = [{"func_name": f"t{i}", "header": "x" * n} for i, n in enumerate((3800, 5, 5, 5))]
+        result, _ = format_approval_request(items)
+        assert all(f"`t{i}`" in result for i in range(4))
 
     def test_server_sse_format(self) -> None:
         """Items from the server SSE use func_name/preview, not function.name."""
@@ -119,13 +137,13 @@ class TestFormatApprovalRequest:
                 "needs_approval": True,
             }
         ]
-        result = format_approval_request(items)
+        result, _ = format_approval_request(items)
         assert "`bash`" in result
         assert "Execute: ls -la" in result
 
     def test_server_sse_format_no_header(self) -> None:
         items = [{"func_name": "read_file", "preview": "/etc/hosts"}]
-        result = format_approval_request(items)
+        result, _ = format_approval_request(items)
         assert "`read_file`" in result
         assert "/etc/hosts" in result
 

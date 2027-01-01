@@ -235,10 +235,10 @@ def test_an_address_is_shown_in_full(calls: list[Any]) -> None:
 
 
 def test_chat_apps_show_the_text_or_say_that_they_do_not(calls: list[Any]) -> None:
-    short, long = _prepared(SECRETIVE), _prepared("y" * 3500)
-    assert short["preview"] in format_approval_request([short])
-    message = format_approval_request([short, long, long])
-    assert message.count(TOO_LONG_TO_SHOW) == 2 and len(message) < 4096
+    short, long = _prepared(SECRETIVE), _prepared("y" * 3900)
+    assert short["preview"] in format_approval_request([short])[0]
+    message, whole = format_approval_request([short, long, long])
+    assert not whole and message.count(TOO_LONG_TO_SHOW) == 2 and len(message) < 4096
     assert "yyy" not in message
 
 

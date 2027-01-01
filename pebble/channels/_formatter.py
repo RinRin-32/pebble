@@ -95,9 +95,10 @@ def chunk_message(text: str, max_length: int = 2000) -> list[str]:
     return chunks
 
 
-# Said in place of a text that does not fit, instead of showing only its start.
-TOO_LONG_TO_SHOW = "Too long to show here. Read it in pebble before you approve."
-_CARD_CHARS = 3000  # all of them together; a Discord embed holds 4096
+# Said in place of a text that does not fit, instead of showing only its start.  Such a
+# card offers no "Approve": nobody can say yes to what they cannot read.
+TOO_LONG_TO_SHOW = "Too long to show here. Here you can only refuse it; approve it in pebble."
+_CARD_CHARS = 3900  # a Discord embed holds 4096
 _COLOUR = re.compile("\x1b\\[[0-9;]*m")
 
 
@@ -107,38 +108,49 @@ def whole_call(item: dict[str, Any]) -> str:
     return str(_COLOUR.sub("", "\n".join(p for p in parts if p)))
 
 
-def format_approval_request(items: list[dict[str, Any]]) -> str:
-    """Format tool-approval *items* into a human-readable message.
+def format_approval_request(items: list[dict[str, Any]]) -> tuple[str, bool]:
+    """Format tool-approval *items* into a readable message, and say whether it is whole.
 
     Items use the server's SSE format: ``func_name``, ``preview``,
     ``approval_label``, ``header``.  Falls back to the nested
     ``function.name`` format for compatibility.
     """
     lines: list[str] = ["**Tool approval required:**"]
-    room = _CARD_CHARS
-    for item in items:
-        # Server SSE format: top-level func_name / preview
-        name = item.get("func_name") or item.get("approval_label", "")
-        if not name:
-            # Fallback: nested function.name (SDK / older format)
-            func = item.get("function", {})
-            name = func.get("name", "unknown")
-        full = whole_call(item)
-        if not full:
-            args = item.get("function", {}).get("arguments", "")
-            full = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
-        if not full:
-            lines.append(f"\u2022 `{name}`")
-            continue
-        # What is shown is what gets approved, so never a shortened version, and in
-        # a code block, where no mark-up can hide a part of it.
-        full = full.replace("```", "``\u200b`")
-        if len(full) > room:
-            full = TOO_LONG_TO_SHOW
-        else:
-            room -= len(full)
-        lines.append(f"\u2022 `{name}`:\n```\n{full}\n```")
-    return "\n".join(lines)
+    whole = True
+    # What the short form of the calls still to come needs, so that each is named.
+    short = [f"\u2022 `{_tool_name(item)}`: {TOO_LONG_TO_SHOW}" for item in items]
+    room = _CARD_CHARS - len(lines[0])
+    for i, item in enumerate(items):
+        line = _whole_line(item)
+        later = sum(len(text) + 1 for text in short[i + 1 :])
+        if len(line) + 1 + later > room:
+            line, whole = short[i], False
+        if len(line) + 1 > room - 80:
+            more = len(items) - i
+            lines.append(f"\u2026 and {more} more. {TOO_LONG_TO_SHOW}")
+            return "\n".join(lines), False
+        lines.append(line)
+        room -= len(line) + 1
+    return "\n".join(lines), whole
+
+
+def _tool_name(item: dict[str, Any]) -> str:
+    name = item.get("func_name") or item.get("approval_label")
+    # Fallback: nested function.name (SDK / older format)
+    name = name or item.get("function", {}).get("name", "unknown")
+    return truncate(str(name), 100)
+
+
+def _whole_line(item: dict[str, Any]) -> str:
+    """One call in full.  In a code block, where no mark-up can hide a part of it."""
+    full = whole_call(item)
+    if not full:
+        args = item.get("function", {}).get("arguments", "")
+        full = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
+    if not full:
+        return f"\u2022 `{_tool_name(item)}`"
+    full = full.replace("```", "``\u200b`")
+    return f"\u2022 `{_tool_name(item)}`:\n```\n{full}\n```"
 
 
 def format_verdict(verdict: dict[str, Any]) -> str:
