@@ -31,30 +31,75 @@
     deny: "Forbids ",
   };
 
+  const strict = (r) => ({ deny: 0, allow: 2 })[r.action] ?? 1;
+
+  /** Does `a` come before `b`?  As TOOL_POLICY_ORDER has it on the server; a new rule is the youngest. */
+  function isBefore(a, b) {
+    if (a.priority !== b.priority) return a.priority > b.priority;
+    if (strict(a) !== strict(b)) return strict(a) < strict(b);
+    if (!a.policy_id || !b.policy_id) return Boolean(a.policy_id);
+    return a.created === b.created
+      ? a.policy_id < b.policy_id
+      : a.created < b.created;
+  }
+
+  /** Can both fit the same tool?  In doubt yes: then it only asks once more. */
+  function mayMeet(a, b) {
+    const [p, q] = [a, b].map((r) => r.tool_pattern.split(/[*?[]/)[0]);
+    const exact = [p === a.tool_pattern, q === b.tool_pattern];
+    if (exact[0] && exact[1]) return p === q;
+    if (exact[0]) return p.startsWith(q);
+    if (exact[1]) return q.startsWith(p);
+    return p.startsWith(q) || q.startsWith(p);
+  }
+
   /** What to ask before `now` takes the place of `was` (either may be missing); "" if it loosens nothing. */
-  function loosens(was, now) {
-    const holds = (r, action) => r?.enabled && r.action === action;
-    const same = now?.tool_pattern === was?.tool_pattern;
+  function loosens(was, now, others) {
+    const before = was?.enabled ? was : null;
+    const after = now?.enabled ? now : null;
+    const same = before?.tool_pattern === after?.tool_pattern;
     const says = [];
-    if (holds(was, "deny")) {
-      if (!holds(now, "deny") || !same)
-        says.push("This rule then no longer forbids " + was.tool_pattern + ".");
-      else if (now.priority < was.priority)
+    if (before && !strict(before)) {
+      if (!after || strict(after) || !same)
+        says.push("This rule then no longer forbids " + before.tool_pattern + ".");
+      else if (after.priority < before.priority)
         says.push(
           "This rule then counts later, and another one may allow " +
-            was.tool_pattern +
+            before.tool_pattern +
             ".",
         );
     }
-    if (holds(now, "allow")) {
-      const everything = /^[*?]+$/.test(now.tool_pattern);
-      if (was ? !holds(was, "allow") || (everything && !same) : everything)
+    if (after?.action === "allow") {
+      const everything = /^[*?]+$/.test(after.tool_pattern);
+      if (was ? before?.action !== "allow" || !same : everything)
         says.push(
-          (everything ? "Every tool" : now.tool_pattern) +
+          (everything ? "Every tool" : after.tool_pattern) +
             " then runs without asking, for everybody.",
         );
-      else if (was && now.priority > was.priority)
-        says.push("This rule then counts before others that may forbid or ask.");
+    }
+    for (const o of others.filter((one) => one.enabled)) {
+      const wasFirst = before && same && isBefore(before, o);
+      const isFirst = after && isBefore(after, o);
+      // It comes before a stricter rule now.
+      if (
+        isFirst &&
+        strict(after) > strict(o) &&
+        mayMeet(after, o) &&
+        !(wasFirst && strict(before) >= strict(after))
+      )
+        says.push(
+          `It then counts before “${o.name}”, which ${strict(o) ? "asks as usual before" : "forbids"} ${o.tool_pattern}.`,
+        );
+      // It asked before a rule that allows, and does not any more.
+      if (
+        before &&
+        strict(before) === 1 &&
+        o.action === "allow" &&
+        isBefore(before, o) &&
+        mayMeet(before, o) &&
+        !(isFirst && same)
+      )
+        says.push(`“${o.name}”, which allows ${o.tool_pattern}, then counts instead.`);
     }
     return says.join(" ");
   }
@@ -172,17 +217,6 @@
   };
 
   // ----- one rule -----
-  /** Does `a` come before `b`?  As TOOL_POLICY_ORDER has it on the server; a new rule is the youngest. */
-  function isBefore(a, b) {
-    const strict = (r) => ({ deny: 0, allow: 2 })[r.action] ?? 1;
-    if (a.priority !== b.priority) return a.priority > b.priority;
-    if (strict(a) !== strict(b)) return strict(a) < strict(b);
-    if (!a.policy_id || !b.policy_id) return Boolean(a.policy_id);
-    return a.created === b.created
-      ? a.policy_id < b.policy_id
-      : a.created < b.created;
-  }
-
   /** Between which others the tool rule `r` comes. */
   function place(r, others) {
     const before = others.filter((o) => isBefore(o, r)).pop();
@@ -198,8 +232,8 @@
   }
 
   /** Asks before a change takes a protection away. */
-  function agreed(rules, was, now) {
-    const says = rules.loosens?.(was, now);
+  function agreed(rules, was, now, others) {
+    const says = rules.loosens?.(was, now, others);
     return !says || window.confirm(says + " Save it?");
   }
 
@@ -243,7 +277,8 @@
       }
       pointOut(null, inputs);
       const was = id ? r : null;
-      if (!agreed(rules, was, { ...r, enabled: true, ...was, ...now })) return;
+      if (!agreed(rules, was, { ...r, enabled: true, ...was, ...now }, others))
+        return;
       await ask(id ? at(rules, id) : rules.url, id ? "PUT" : "POST", now);
       showToast(id ? "Rule saved" : "Rule added");
       back();
@@ -255,7 +290,7 @@
     ];
   }
 
-  function onCard(rules, r) {
+  function onCard(rules, r, others) {
     const { row: on, input: box } = toggle(
       "Switched on",
       "Off, it stays here and does nothing.",
@@ -263,7 +298,7 @@
     );
     box.addEventListener("change", () => {
       const enabled = box.checked;
-      if (!agreed(rules, r, { ...r, enabled })) {
+      if (!agreed(rules, r, { ...r, enabled }, others)) {
         box.checked = !enabled;
         return;
       }
@@ -282,11 +317,11 @@
     return card(on);
   }
 
-  function endCard(rules, r) {
+  function endCard(rules, r, others) {
     const remove = (b) => {
       const question = [
         "Delete the rule " + r.name + "?",
-        rules.loosens?.(r, null),
+        rules.loosens?.(r, null, others),
         "This cannot be undone.",
       ];
       if (!window.confirm(question.filter(Boolean).join(" "))) return;
@@ -329,16 +364,13 @@
         root.replaceChildren(note("This rule is not there any more"));
         return;
       }
+      const others = all.filter((r) => r !== rule);
       settings().describe(page, { label: rule.name, lead: rules.says(rule) });
       root.replaceChildren(
-        onCard(rules, rule),
-        ...form(
-          rules,
-          rule,
-          all.filter((r) => r !== rule),
-        ),
+        onCard(rules, rule, others),
+        ...form(rules, rule, others),
         el("h3", "", "When it is no longer needed"),
-        endCard(rules, rule),
+        endCard(rules, rule, others),
       );
     },
   });
