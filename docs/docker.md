@@ -51,7 +51,8 @@ docker compose up postgres console caddy channel node-1 node-2 node-3
 
 ## Why HTTPS-only?
 
-The console's plain-HTTP port (8090) is **not** published to the host. A plain
+The console's plain-HTTP port (8090) is published on `127.0.0.1` only, for nodes
+outside of Docker (see below), and is not meant for the browser. A plain
 HTTP/1.1 origin caps the browser at 6 connections, which starves the
 dashboard's per-pane SSE streams. Caddy serves the browser over HTTP/2
 (multiplexed) and proxies to `console:8090` on the internal network, so the cap

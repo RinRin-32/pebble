@@ -8009,7 +8009,7 @@ async def admin_knowledge_note(request: Request) -> JSONResponse:
     from pebble.core.auth import require_permission
     from pebble.core.web_helpers import require_storage_or_503
 
-    _storage, err = require_storage_or_503(request)
+    storage, err = require_storage_or_503(request)
     if err:
         return err
     err = require_permission(request, "admin.users")
@@ -8026,6 +8026,8 @@ async def admin_knowledge_note(request: Request) -> JSONResponse:
         if note is None:
             return {"found": False, "title": title}
         near = neighbours(title)
+        # Written over MCP it carries the name already, see admin_knowledge.
+        repo = storage.get_repo(note.repo_id) if note.repo_id else None
         return {
             "found": True,
             "title": note.title,
@@ -8033,6 +8035,7 @@ async def admin_knowledge_note(request: Request) -> JSONResponse:
             "summary": note.summary,
             "tags": list(note.tags or []),
             "repo": note.repo_id,
+            "repo_name": repo["name"] if repo else "",
             "ws_id": note.ws_id,
             "body": note.body,
             "links": list(note.links or []),

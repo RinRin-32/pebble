@@ -499,6 +499,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   page and the map of skills blank. "Change it" on an installed skill no longer drops what
   you typed. The personas say that their choice of tools is no lock, and are not offered to
   people whom the server refuses there.
+- **Settings:** saving a built-in rule or pattern without a change no longer stores a copy,
+  which would miss later improvements. A project shows the state of its chats in words, and
+  "Another person" instead of a long id to people who may not see the users. A note's page
+  names its repository, and the texts of a persona stop where the server would cut them.
 - **Your own "Better not" wins over a built-in rule of the same order.** Built-in rules used to
   be looked at first, so a built-in "Look at it" could hide it. Now the strictest advice comes
   first within an order, also before a higher priority. The list shows the order that is used.

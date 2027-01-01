@@ -127,18 +127,26 @@ def test_people_are_added_and_removed() -> None:
     assert run["sent"] == [["DELETE", url + "/u2", None]] and "Member" not in run["text"].split("|")
 
 
-def test_without_the_right_for_users_there_are_only_ids() -> None:
+def test_without_the_right_for_users_people_have_no_name() -> None:
     rights = _ALL.replace(",admin.users", "")
-    run = _run("project-p1", "", members=("u2",), rights=rights)
-    assert "You|Owner" in run["text"] and "u2|Member" in run["text"]
+    run = _run("project-p1", "", members=("4f2a9c8b77aa",), rights=rights)
+    assert "You|Owner" in run["text"]
+    assert "Another person (4f2a9c)|Member" in run["text"]
+    assert "4f2a9c8b" not in run["text"]
     assert "you also need the right for users" in run["text"]
     assert "/v1/api/admin/users" not in run["read"]
 
 
 def test_what_is_in_it_is_listed_and_files_open_at_their_node() -> None:
     chats = [
-        {"ws_id": "w1", "title": "Sails", "kind": "interactive", "node_id": "n 1"},
-        {"ws_id": "w2", "name": "Crew", "kind": "coordinator", "node_id": None},
+        {
+            "ws_id": "w1",
+            "title": "Sails",
+            "kind": "interactive",
+            "node_id": "n 1",
+            "state": "attention",
+        },
+        {"ws_id": "w2", "name": "Crew", "kind": "coordinator", "node_id": None, "state": "odd"},
     ]
     files = [
         {"ws_id": "w1", "attachment_id": "a1", "filename": "map.png", "size_bytes": 2048},
@@ -147,7 +155,14 @@ def test_what_is_in_it_is_listed_and_files_open_at_their_node() -> None:
     has = {"workstreams": chats, "attachments": files, "memory_count": 1}
     steps = 'out.links = root.all().filter((e) => e.tag === "a").map((a) => a.href);'
     run = _run("project-p1", steps, has=has)
-    for words in ("2 chats", "Sails", "Crew|Coordinator", "2.0 KB", "<b>.txt|5 B", "1 memory"):
+    for words in (
+        "2 chats",
+        "Sails|Waiting for an answer",
+        "Crew|Coordinator · odd",
+        "2.0 KB",
+        "<b>.txt|5 B",
+        "1 memory",
+    ):
         assert words in run["text"], words
     assert run["links"] == [
         "/node/n%201/v1/api/workstreams/w1/attachments/a1/content",

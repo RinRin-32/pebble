@@ -72,6 +72,8 @@ def _pattern(name: str = "keys", **more: Any) -> dict[str, Any]:
     } | more
 
 
+_SAME = ("name", "risk_level", "confidence", "recommendation", "tool_pattern")
+_SAME += ("intent_template", "reasoning_template")
 _OWN = {"builtin": False, "source": "db"}
 
 
@@ -193,7 +195,8 @@ def test_a_rule_with_a_mistake_is_marked_until_its_text_is_saved() -> None:
     assert "mistake" not in _run("safety-steps-fine", rules=rules)["text"]
     steps = """out.before = visible(root).map((e) => e.own).join("|");
         await tick("Switched on"); root.all().find((e) => e.type === "checkbox").on.change(); await wait();
-        out.off = visible(root).map((e) => e.own).join("|"); await press("Save");"""
+        out.off = visible(root).map((e) => e.own).join("|");
+        await set("What the step does", "Runs"); await press("Save");"""
     run = _run("safety-steps-old", steps, rules, replies={_RULES + "/9": {"enabled": False}})
     assert "every step it fits fails. Only these" in run["before"]
     assert "would fail" in run["off"] and "mistake" not in run["text"]
@@ -233,7 +236,7 @@ def test_built_in_ones_all_have_an_address() -> None:
 
 def test_a_built_in_rule_gets_its_own_row_with_the_first_change_and_keeps_the_rest() -> None:
     row = _rule(rule_id="9", confidence=0.5, source="builtin-overridden")
-    steps = 'await set("How sure", "0.5"); await press("Save"); await press("Save");'
+    steps = 'await set("How sure", "0.5"); await press("Save"); await set("How sure", "0.6"); await press("Save");'
     run = _run("safety-steps-rm-root", steps, replies={_RULES: {"rules": [_rule()], **row}})
     (post, url, body), (put, again, _) = run["sent"]
     assert (post, url, put, again) == ("POST", _RULES, "PUT", _RULES + "/9")
@@ -351,16 +354,43 @@ def test_the_servers_no_stands_below_and_loses_nothing() -> None:
 
 def test_an_error_of_the_server_points_at_its_field() -> None:
     steps = """globalThis.authFetch = async () => ({ ok: false, json: async () => ({ error: "arg_patterns[0]: bad" }) });
-        await press("Save"); out.bad = named("Fits when one of these is found").attrs["aria-invalid"];"""
+        await set("Tool", "x"); await press("Save"); out.bad = named("Fits when one of these is found").attrs["aria-invalid"];"""
     run = _run("safety-steps-rm-root", steps)
     assert run["bad"] == "true" and "arg_patterns[0]: bad" in run["text"]
+
+
+def test_saving_without_a_change_stores_nothing() -> None:
+    """Else each built-in one that was only looked at would miss what a new pebble improves."""
+    rules = [
+        _rule(**{k: getattr(r, k) for k in _SAME} | {"arg_patterns": json.dumps(r.arg_patterns)})
+        for r in _HEURISTIC_RULES
+    ]
+    patterns = [
+        _pattern(
+            p.name,
+            pattern=p.compiled.pattern,
+            # As the server lists them, in another order than the page.
+            pattern_flags="DOTALL,IGNORECASE",
+            category=p.category,
+            flag_name=p.flag_name,
+            annotation=p.annotation,
+            is_credential=int(p.is_credential),
+            redact_label=p.redact_label or "x",
+        )
+        for p in _BUILTIN_OG_PATTERNS
+    ]
+    pages = [f"steps-{r['name']}" for r in rules] + [f"results-{p['name']}" for p in patterns]
+    steps = f"""for (const page of {json.dumps(pages)}) {{
+        TS_SETTINGS.find("safety-" + page).render(root); await wait(); await press("Save"); }}"""
+    run = _run("safety", steps, rules, patterns)
+    assert run["sent"] == [] and run["said"] == ["Nothing has changed"] * len(pages)
 
 
 # ----- one pattern -----
 
 
 def test_a_pattern_keeps_its_flags_and_the_name_of_its_warning() -> None:
-    steps = 'out.locked = named("Short name of the warning").disabled; await press("Save");'
+    steps = 'out.locked = named("Short name of the warning").disabled; await set("What the warning says", "B"); await press("Save");'
     run = _run("safety-results-keys", steps)
     body = run["sent"][0][2]
     assert run["locked"] is True

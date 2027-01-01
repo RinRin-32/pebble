@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 import re
 import shutil
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 
+from pebble.console import server
 from tests.settings_page import open_page
 from tests.test_settings_js import _ROOT
 
@@ -172,6 +176,30 @@ def test_a_note_shows_its_text_and_leads_on() -> None:
     assert "See |B| <b>and</b>\n| the sea |, |D|, `|[[Example]]|`." in run["text"]
     assert "Links to|" in run["text"] and "Linked from|" in run["text"]
     assert run["opened"] == [_page("B"), _page("C"), _page("D")]
+
+
+def test_a_note_names_its_repository() -> None:
+    text = _open("A", _full(repo="0a1b2c", repo_name="boat"))["text"]
+    assert "design · boat · web" in text and "0a1b2c" not in text
+
+
+@pytest.mark.parametrize(("repo", "name"), [("r-1", "shop"), ("typed", ""), ("", "")])
+def test_the_route_names_the_repository(
+    monkeypatch: pytest.MonkeyPatch, repo: str, name: str
+) -> None:
+    found = SimpleNamespace(
+        title="A", kind="note", summary="", tags=[], repo_id=repo, ws_id="", body="", links=[]
+    )
+    repos = {"r-1": {"name": "shop"}}
+    web = "pebble.core.web_helpers.require_storage_or_503"
+    storage = SimpleNamespace(get_repo=repos.get)
+    monkeypatch.setattr(web, lambda request: (storage, None))
+    monkeypatch.setattr("pebble.core.auth.require_permission", lambda request, right: None)
+    monkeypatch.setattr("pebble.core.knowledge.read_note", lambda title: found)
+    monkeypatch.setattr("pebble.core.knowledge.neighbours", lambda title: {})
+    request = SimpleNamespace(query_params={"title": "A"})
+    answer = json.loads(bytes(asyncio.run(server.admin_knowledge_note(request)).body))  # type: ignore[arg-type]
+    assert (answer["repo"], answer["repo_name"]) == (repo, name)
 
 
 def test_a_note_nobody_wrote_a_refusal_and_the_right() -> None:

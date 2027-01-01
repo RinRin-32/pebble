@@ -69,7 +69,7 @@ docker compose up -d
 ```
 
 That builds one image and brings up a local cluster — PostgreSQL, console,
-Caddy, channel gateway and 6 server nodes (10 with `--profile extra`) — with no
+Caddy, channel gateway and 10 server nodes ([fewer](docs/docker.md#fewer-nodes) on a laptop) — with no
 `.env` required; it ships insecure dev defaults. Open the dashboard at
 <https://localhost:8443> (Caddy serves TLS with its own local CA — trust it
 once). Nodes boot without an LLM; add model backends from the console.
@@ -162,7 +162,7 @@ with TurnstoneServer("http://localhost:8080", token="ts_xxx") as client:
 
 ## Tools
 
-37 built-in tools — shell, files, search, web, memory, notifications,
+42 built-in tools — shell, files, search, web, memory, notifications,
 sub-agents, plus the coding chain (`bind_repo`, `setup_env`, `dispatch_agent`,
 `publish_work`) and the knowledge base (`kb`) — and external tools via
 [MCP](https://modelcontextprotocol.io/). See [docs/tools.md](docs/tools.md).

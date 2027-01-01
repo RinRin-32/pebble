@@ -43,6 +43,16 @@ def _run(
     return open_page(_CODE, page, steps, replies=replies, rights=rights, **more)
 
 
+def test_the_texts_stop_where_the_server_cuts() -> None:
+    steps = """out.most = ["Shown as", "What it is for"].map((label) => visible(root)
+        .find((e) => e.tag === "label" && e.kids[0]?.own === label || e.attrs["aria-label"] === label));
+        out.most = out.most.map((e) => (e.kids[1] || e).attrs.maxlength);"""
+    assert _run("persona-new", steps)["most"] == ["128", "1024"]
+    code = (_ROOT / "console/server.py").read_text("utf-8")
+    assert '(body.get("display_name") or "").strip()[:128]' in code
+    assert '(body.get("description") or "").strip()[:1024]' in code
+
+
 def _saved(persona: dict[str, Any], steps: str) -> dict[str, Any]:
     run = _run("persona-x1", steps + 'await press("Save");', persona)
     ((method, url, body),) = run["sent"]

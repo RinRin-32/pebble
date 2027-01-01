@@ -187,8 +187,15 @@
       placeholder: "code-reviewer",
       maxlength: "64",
     });
-    const label = input("text", p.display_name || "", plain);
-    const purpose = input("text", p.description || "", plain);
+    // The server cuts what is longer.
+    const label = input("text", p.display_name || "", {
+      ...plain,
+      maxlength: "128",
+    });
+    const purpose = input("text", p.description || "", {
+      ...plain,
+      maxlength: "1024",
+    });
     const text = input("area", p.base_prompt || "", { rows: "10" });
     if (builtIn) text.placeholder = "Empty: the text pebble brings along";
     const kind = select(
