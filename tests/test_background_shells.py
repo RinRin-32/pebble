@@ -625,6 +625,8 @@ def test_thread_start_failure_leaves_no_orphan_record(registry, monkeypatch, tmp
     class FailingWaiterThread(real_thread):
         def start(self):
             if "bg-shell-wait" in (self.name or ""):
+                # Not before the process has said who it is, or it is stopped first.
+                assert _wait_until(lambda: pidfile.exists() and pidfile.read_text().strip())
                 raise RuntimeError("can't start new thread")
             super().start()
 
@@ -632,9 +634,8 @@ def test_thread_start_failure_leaves_no_orphan_record(registry, monkeypatch, tmp
     with pytest.raises(RuntimeError):
         registry.spawn(f"echo $$ > {pidfile}; sleep 60")
     assert registry.shells() == [], "failed spawn must not strand a record"
-    if pidfile.exists():
-        leader_pid = int(pidfile.read_text().strip())
-        assert _wait_until(lambda: not _pid_alive(leader_pid)), "fresh group leaked"
+    leader_pid = int(pidfile.read_text().strip())
+    assert _wait_until(lambda: not _pid_alive(leader_pid)), "fresh group leaked"
     monkeypatch.undo()
     registry.close()  # must not raise on the (empty) registry
 
