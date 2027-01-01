@@ -557,6 +557,9 @@
   // Unlike the old menu, unknown rights show nothing.
   function mayOpen(tab) {
     const meta = window.TS_ADMIN.meta(tab);
+    // The server keeps its admin addresses, personas among them, for people who
+    // may approve or have an administration right.
+    if (tab === "personas" && !holds("approve") && !isAdmin()) return false;
     return Boolean(meta && meta.perm && holds(meta.perm));
   }
 

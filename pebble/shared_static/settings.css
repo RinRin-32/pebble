@@ -377,6 +377,9 @@ label.set-row {
 .set-setting > .set-note:not([hidden], :empty) {
   margin-bottom: 12px;
 }
+.set-setting > .set-danger {
+  color: var(--err);
+}
 .settings .set-btn--quiet {
   min-height: 0;
   padding: 0;

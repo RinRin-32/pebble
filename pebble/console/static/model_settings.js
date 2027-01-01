@@ -272,7 +272,10 @@
   /** Store one server setting; true when that worked. */
   async function store(key, value) {
     try {
-      await ask(SETTINGS + "/" + encodeURIComponent(key), "PUT", { value });
+      const at = SETTINGS + "/" + encodeURIComponent(key);
+      // Without a choice the server takes the one it would take by itself.
+      if (key === "model.default_alias" && !value) await ask(at, "DELETE");
+      else await ask(at, "PUT", { value });
       showToast("Saved");
       return true;
     } catch (err) {
@@ -281,13 +284,17 @@
     }
   }
 
-  function defaultRow(models, chosen) {
+  /** `chosen` is the one in use, `picked` what somebody chose here, if anything. */
+  function defaultRow(models, chosen, picked) {
     const label = "Default model";
     if (!holds("admin.settings")) return row(label, chosen || "None");
     const s = select(
       label,
-      models.filter((m) => m.enabled).map((m) => [m.alias, full(m)]),
-      chosen,
+      [
+        ["", picked || !chosen ? "As usual" : "As usual: " + chosen],
+        ...models.filter((m) => m.enabled).map((m) => [m.alias, full(m)]),
+      ],
+      picked,
       async (alias) => {
         if (await store("model.default_alias", alias)) changed = true;
         window.modelsChanged();
@@ -358,9 +365,13 @@
 
   async function loadModels(root) {
     list = root;
-    let models, chosen;
+    let models, chosen, picked;
     try {
-      ({ models, default_alias: chosen } = await ask(MODELS));
+      ({
+        models,
+        default_alias: chosen,
+        chosen_default_alias: picked = "",
+      } = await ask(MODELS));
     } catch {
       root.replaceChildren(note("Could not load the models"));
       return;
@@ -398,7 +409,7 @@
       rows.length ? card(...rows) : note("There is no model yet"),
       el("h3", "", "In general"),
       card(
-        ...(models.length ? [defaultRow(models, chosen)] : []),
+        ...(models.length ? [defaultRow(models, chosen, picked)] : []),
         ...(changed ? [] : [nodesRow()]),
         link("Voices for everyone", "Used by people who choose none.", () =>
           settings().open("everyones-voices"),

@@ -45,12 +45,17 @@ def _run(
     stored: dict[str, str] | None = None,
     known: dict[str, Any] | None = None,
     refuse: str = "",
+    picked: str = "",
     **answers: Any,
 ) -> dict[str, Any]:
     """Opens *page*, does *steps*; what was sent, said, opened and is shown."""
     listed = [*models] or [_model("big")]
     replies: dict[str, Any] = {
-        _MODELS: {"models": listed, "default_alias": listed[0]["alias"]},
+        _MODELS: {
+            "models": listed,
+            "default_alias": listed[0]["alias"],
+            "chosen_default_alias": picked,
+        },
         _SETTINGS: {
             "settings": [
                 {"key": key, "value": (stored or {}).get(key, d.default)}
@@ -209,8 +214,19 @@ def test_another_default_model() -> None:
         _model("small"),
         _model("off", enabled=False),
     )
-    assert out["offered"] == ["big", "small"]
+    assert out["offered"] == ["", "big", "small"]
     assert out["sent"] == [["PUT", f"{_SETTINGS}/model.default_alias", {"value": "small"}]]
+    assert "The nodes do not have your changes yet" in out["text"]
+
+
+def test_the_default_model_can_go_back_to_the_usual_one() -> None:
+    look = 'const s = named("Default model"); out.now = [s.value, s.kids[0].own];'
+    out = _run("models", look, _model("big"))
+    assert out["now"] == ["", "As usual: big"]
+    steps = look + 'await set("Default model", "");'
+    out = _run("models", steps, _model("big"), _model("small"), picked="big")
+    assert out["now"] == ["big", "As usual"]
+    assert out["sent"] == [["DELETE", f"{_SETTINGS}/model.default_alias", None]]
     assert "The nodes do not have your changes yet" in out["text"]
 
 
@@ -479,7 +495,7 @@ def test_a_deleted_model_still_on_the_nodes_is_called_that() -> None:
     out = _run("models", 'out.default = options("Default model");', _model("big"), gone)
     assert "old|Deleted, but still on the nodes until you send" in out["text"]
     assert "The nodes do not have your changes yet" in out["text"]
-    assert out["default"] == ["big"]
+    assert out["default"] == ["", "big"]
 
 
 def test_an_empty_choice_names_the_default_model() -> None:

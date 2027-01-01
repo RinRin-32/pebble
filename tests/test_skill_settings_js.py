@@ -175,6 +175,19 @@ def test_making_it_your_own_asks_and_unlocks() -> None:
     assert "Change it" not in _run("skill-review1", "", _installed(readonly=False))["text"]
 
 
+def test_making_it_your_own_does_not_drop_what_was_typed() -> None:
+    change = 'await press("Change it");'
+    for typed in (
+        'await set("Longest answer", "99");',
+        'await set("Whom to tell when it is done", "[");',
+    ):
+        run = _run("skill-review1", typed + change, _installed())
+        assert run["sent"] == [] and run["asked"] == []
+        assert run["said"] == ["Save what you changed below first"]
+    undone = 'await set("Longest answer", "99"); await set("Longest answer", "");'
+    assert len(_run("skill-review1", undone + change, _installed())["sent"]) == 1
+
+
 def test_in_every_chat_is_one_choice_and_leaves_with_it() -> None:
     skill = _skill(activation="default", is_default=True)
     assert "In every new chat too" not in _run("skill-review1", "", skill)["text"]

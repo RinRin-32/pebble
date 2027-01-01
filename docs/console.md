@@ -432,12 +432,14 @@ live; edits apply without restart.
   safety check, voice, files, sorting), need the right `admin.settings` as well
 
 **Projects and personas** are in the settings under "Projects, personas, jobs"
-(rights `project.*` and `persona.*`, which need no administration right):
+(rights `project.*` and `persona.*`). Neither needs an administration right, but the
+personas also need the right `approve`, or any administration right; without it their
+tab is not shown:
 
 - A project's page has its name, who sees it, its people, and what is in it: chats,
   files and the number of memories. Only the owner changes who sees it, chooses
   members and deletes it; members with `project.write` rename and archive it
-- A persona's page has its text and what it may use (see [Personas](personas.md)).
+- A persona's page has its text and what it sees (see [Personas](personas.md)).
   What the server refuses for a built-in or the default one is not offered
 
 **Skills** are in the settings under "Skills and MCP servers" (right `admin.skills`):

@@ -56,7 +56,9 @@
         (p.base_prompt ? "built in, with your text" : "built in"),
       tools &&
         (tools.length
-          ? tools.length + (tools.length === 1 ? " tool" : " tools")
+          ? tools.length +
+            (tools.length === 1 ? " tool" : " tools") +
+            (tools.includes("tool_search") ? ", and can find more" : "")
           : "no tools"),
       !p.mcp_enabled && "no MCP servers",
       !p.memory_enabled && "no memory",
@@ -238,7 +240,10 @@
           text,
         ),
       ),
-      el("h3", "", "What it may use"),
+      el("h3", "", "What it sees"),
+      note(
+        "This guides the agent and is no lock. To forbid a tool, use Tool and prompt rules.",
+      ),
       card(
         line("Tools", "Which ones it sees.", tools.mode),
         mcp.row,
