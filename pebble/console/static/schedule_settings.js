@@ -65,12 +65,12 @@
     return "Pattern " + s.cron_expr;
   }
 
-  /** A time of its own that is over, not one that somebody switched off. */
+  /** It ran at its one time; not one that somebody switched off before that. */
   const isDone = (s) =>
     !s.enabled &&
     s.schedule_type === "at" &&
     Boolean(s.last_run) &&
-    time(s.at_time) <= new Date();
+    time(s.last_run) >= time(s.at_time);
 
   const stateOf = (s) => {
     if (s.enabled) return s.next_run ? "next " + local(s.next_run) : "on";

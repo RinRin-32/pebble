@@ -29,11 +29,32 @@ def _node(source: str) -> Any:
     return json.loads(run.stdout)
 
 
-def _rights() -> dict[str, str]:
-    """The tabs of the administration and the right each needs, as the page has them."""
-    code = _PAGES.read_text("utf-8")
-    block = code[code.index("const RIGHTS = {") :]
-    return dict(re.findall(r'"?([\w-]+)"?: "([\w.]+)"', block[: block.index("};")]))
+# Which right each page needs, written out: a change in the page has to be meant.
+_RIGHTS = {
+    "users": "admin.users",
+    "tokens": "admin.users",
+    "channels": "admin.users",
+    "coding-jobs": "admin.users",
+    "knowledge": "admin.users",
+    "skills-graph": "admin.users",
+    "schedules": "admin.schedules",
+    "watches": "admin.watches",
+    "projects": "project.read",
+    "personas": "persona.read",
+    "roles": "admin.roles",
+    "policies": "admin.policies",
+    "prompt-policies": "admin.prompt_policies",
+    "judge": "admin.judge",
+    "skills": "admin.skills",
+    "mcp": "admin.mcp",
+    "usage": "admin.usage",
+    "audit": "admin.audit",
+    "memories": "admin.memories",
+    "models": "admin.models",
+    "node-metadata": "admin.nodes",
+    "settings": "admin.settings",
+    "tls": "admin.settings",
+}
 
 
 def _pages(rights: str, steps: str, before: str = "") -> Any:
@@ -58,7 +79,7 @@ _OWN = ["general", "voice", "approvals", "devices", "browser-logins", "github", 
 @pytest.mark.parametrize("rights", ["", "read", "read,write,approve"])
 def test_without_admin_rights_there_is_no_administration(rights: str) -> None:
     assert _pages(rights, "ids") == [["", _OWN]]
-    tabs = list(_rights())
+    tabs = list(_RIGHTS)
     assert len(tabs) > 20
     asked = [*tabs, "users", "server", "everyones-voices", "nonsense"]
     assert _pages(rights, f"{json.dumps(asked)}.filter((id) => T.find(id))") == []
@@ -66,10 +87,9 @@ def test_without_admin_rights_there_is_no_administration(rights: str) -> None:
 
 def test_every_admin_tab_is_reached_through_the_settings() -> None:
     """There is no other way to them, and the old names still lead there."""
-    rights = _rights()
-    tabs = list(rights)
+    tabs = list(_RIGHTS)
     found = _pages(
-        ",".join(rights.values()), f"{json.dumps(tabs)}.map((id) => T.find(id)?.tabs?.[id] || id)"
+        ",".join(_RIGHTS.values()), f"{json.dumps(tabs)}.map((id) => T.find(id)?.tabs?.[id] || id)"
     )
     assert len(tabs) > 20 and not set(tabs) & set(found)
     shell = (_ROOT / "shared_static/shell.js").read_text("utf-8")
@@ -77,11 +97,12 @@ def test_every_admin_tab_is_reached_through_the_settings() -> None:
 
 
 def test_each_tab_opens_with_its_right_and_with_no_other() -> None:
-    rights = _rights()
     # Personas also need an administration right or "approve", as on the server.
-    for right in sorted(set(rights.values())):
-        found = _pages(f"approve,{right}", f"{json.dumps(list(rights))}.filter((id) => T.find(id))")
-        assert found == [tab for tab, needs in rights.items() if needs == right], right
+    for right in sorted(set(_RIGHTS.values())):
+        found = _pages(
+            f"approve,{right}", f"{json.dumps(list(_RIGHTS))}.filter((id) => T.find(id))"
+        )
+        assert found == [tab for tab, needs in _RIGHTS.items() if needs == right], right
 
 
 def test_nothing_of_the_old_admin_screens_is_left() -> None:
@@ -113,7 +134,7 @@ def test_every_tab_of_an_entry_has_a_right() -> None:
         for block in re.findall(r"tabs: \{(.*?)\}", entries, flags=re.S)
         for name in re.findall(r'"?([\w-]+)"?: "', block)
     ]
-    assert sorted(tabs) == sorted(_rights())
+    assert sorted(tabs) == sorted(_RIGHTS)
 
 
 def _frame(steps: str, *, phone: bool = False, address: str = "") -> Any:
