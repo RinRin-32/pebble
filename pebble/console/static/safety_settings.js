@@ -169,6 +169,27 @@
     }
   }
 
+  /** Whether saving `values` would change anything in `r`. */
+  function differs(r, values) {
+    const plain = (key, v) =>
+      key === "arg_patterns"
+        ? JSON.stringify(parsed(v))
+        : key === "pattern_flags"
+          ? String(v || "")
+              .split(",")
+              .map((f) => f.trim())
+              .sort()
+              .join()
+          : typeof v === "boolean"
+            ? String(v)
+            : String(v ?? "");
+    return Object.keys(values).some(
+      (key) =>
+        plain(key, values[key]) !==
+        plain(key, typeof values[key] === "boolean" ? Boolean(r[key]) : r[key]),
+    );
+  }
+
   /** The two texts of a rule may only name what the server fills in. */
   function noOtherBraces(i) {
     if (/[{}]/.test(i.value.replace(/\{(arg_snippet|func_name)\}/g, "")))
@@ -609,6 +630,10 @@
           if (all.some((x) => x.name === wanted))
             throw wrong(called, "There is one with this name already");
           values.name = wanted;
+        } else if (!differs(r, values)) {
+          // A copy of a built-in one would miss what a new pebble improves.
+          showToast("Nothing has changed");
+          return;
         }
         if (
           r.builtin &&

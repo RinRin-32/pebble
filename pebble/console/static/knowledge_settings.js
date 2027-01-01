@@ -415,7 +415,9 @@
     }
     settings().describe(page, { label: n.title, lead: n.summary });
     root.replaceChildren(
-      note([n.kind, n.repo, ...n.tags].filter(Boolean).join(" · ")),
+      note(
+        [n.kind, n.repo_name || n.repo, ...n.tags].filter(Boolean).join(" · "),
+      ),
       written(n.body, n.links),
       ...others("Links to", n.links),
       ...others("Linked from", n.backlinks),
@@ -529,7 +531,7 @@
         ].join(" · "),
       ),
       note(
-        "Only a skill that never ran and that no note names could go there.",
+        "Only a skill that never ran, that no note names and that is at least 30 days old could go there.",
       ),
       skillsPicture(skills, edges),
       card(

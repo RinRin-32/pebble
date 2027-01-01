@@ -18,6 +18,7 @@
     pointOut,
     ask,
     holds,
+    chatState,
   } = window.SettingsUI;
   const PROJECTS = "/v1/api/projects";
   const settings = () => window.TS_SHELL.settings;
@@ -127,7 +128,8 @@
   function peopleCard(p, { owner, mayWrite }, members, users) {
     const nameOf = (id) =>
       users.find((u) => u.user_id === id)?.username ||
-      (id === me() ? "You" : id);
+      // Enough of the id to tell two people apart.
+      (id === me() ? "You" : `Another person (${id.slice(0, 6)})`);
     const box = el("div");
     const url = at(p.project_id) + "/members";
     const may = owner && mayWrite;
@@ -235,7 +237,11 @@
       part(chats, "chat", (c) =>
         row(
           c.title || c.name || c.ws_id.slice(0, 12),
-          [c.kind === "coordinator" && "Coordinator", c.state, day(c.updated)]
+          [
+            c.kind === "coordinator" && "Coordinator",
+            chatState(c.state),
+            day(c.updated),
+          ]
             .filter(Boolean)
             .join(" · "),
         ),

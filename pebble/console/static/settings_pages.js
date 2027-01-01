@@ -210,6 +210,17 @@
     return data;
   }
 
+  /** What a chat does, in words. */
+  const CHAT_STATES = {
+    running: "Working",
+    thinking: "Working",
+    attention: "Waiting for an answer",
+    idle: "Done for now",
+    error: "Stopped with an error",
+    closed: "Closed",
+  };
+  const chatState = (state) => CHAT_STATES[state] || state;
+
   window.SettingsUI = {
     el,
     card,
@@ -232,6 +243,7 @@
     ask,
     holds,
     githubForm,
+    chatState,
   };
 
   // ----- General -----

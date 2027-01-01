@@ -1,16 +1,8 @@
 "use strict";
 /* Settings, Coding jobs: the chats that work in a repository. */
 (function () {
-  const { el, card, row, button, note, ask } = window.SettingsUI;
+  const { el, card, row, button, note, ask, chatState } = window.SettingsUI;
   const MOST = 100; // the server sends no more
-  const STATES = {
-    running: "Working",
-    thinking: "Working",
-    attention: "Waiting for an answer",
-    idle: "Done for now",
-    error: "Stopped with an error",
-    closed: "Closed",
-  };
   const many = (n, one, more = one + "s") => n + " " + (n === 1 ? one : more);
 
   async function loadCodingJobs(root) {
@@ -37,7 +29,7 @@
       const state = el(
         "span",
         j.state === "attention" ? "set-state set-state--wait" : "set-state",
-        STATES[j.state] || j.state,
+        chatState(j.state),
       );
       const r = row(
         j.name || j.ws_id,

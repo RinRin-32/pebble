@@ -1,9 +1,9 @@
-# Turnstone Architecture
+# Architecture
 
-Turnstone is an AI orchestration platform with tool use, parallel workstreams, and persistent
+Pebble is an AI orchestration platform with tool use, parallel workstreams, and persistent
 memory. It connects to any OpenAI-compatible API (local vLLM, OpenAI, etc.) or
 Anthropic's native Messages API via pluggable provider adapters, and gives the
-model 16 built-in tools plus external tools via MCP (Model Context Protocol) for
+model 42 built-in tools plus external tools via MCP (Model Context Protocol) for
 reading, writing, searching, and executing code.
 
 The core design principle is a **UI-agnostic engine with pluggable frontends**.
@@ -16,24 +16,25 @@ plugs in.
 
 | Command | Module | Frontend | Purpose |
 |---------|--------|----------|---------|
-| `turnstone` | `turnstone.cli` | `TerminalUI` | Interactive terminal REPL |
-| `pebble-server` | `turnstone.server` | `WebUI` | Browser-based chat (HTTP + SSE) |
-| `pebble-console` | `turnstone.console.server` | ClusterCollector | Cluster dashboard (aggregates all nodes) |
-| `pebble-eval` | `turnstone.eval.cli` | `NullUI` | Headless measurement (scores tool-use against expected actions) |
-| `pebble-optimizer` | `turnstone.optimizer` | `NullUI` | Prompt/tool optimization (UCB self-modify loop over the eval substrate) |
-| `pebble-channel` | `turnstone.channels.cli` | ChannelAdapter | Channel gateway (Discord, Slack, etc.) |
-| `pebble-admin` | `turnstone.admin` | — | Offline user and API token management |
-| `pebble-doctor` | `turnstone.doctor` | — | LLM-backed cluster diagnostics |
+| `pebble` | `pebble.cli` | `TerminalUI` | Interactive terminal REPL |
+| `pebble-server` | `pebble.server` | `WebUI` | Browser-based chat (HTTP + SSE) |
+| `pebble-console` | `pebble.console.server` | ClusterCollector | Cluster dashboard (aggregates all nodes) |
+| `pebble-eval` | `pebble.eval.cli` | `NullUI` | Headless measurement (scores tool-use against expected actions) |
+| `pebble-optimizer` | `pebble.optimizer` | `NullUI` | Prompt/tool optimization (UCB self-modify loop over the eval substrate) |
+| `pebble-channel` | `pebble.channels.cli` | ChannelAdapter | Channel gateway (Discord, Slack, etc.) |
+| `pebble-admin` | `pebble.admin` | — | Offline user and API token management |
+| `pebble-doctor` | `pebble.doctor` | — | LLM-backed cluster diagnostics |
 
 ---
 
 ## Module Map
 
 ```
-turnstone/
+pebble/
   cli.py              Terminal frontend (TerminalUI, WorkstreamTerminalUI, REPL)
   server.py           Web frontend (WebUI, HTTP handler, static-file serving)
-  eval.py             Evaluation harness (HeadlessSession, scoring, prompt optimization)
+  eval/               Evaluation harness (scoring of tool use)
+  optimizer.py        Prompt and tool optimization on top of it
   core/
     session.py        ChatSession engine, SessionUI protocol, tool dispatch
     providers/        LLM provider adapters (pluggable backend layer)
@@ -102,7 +103,7 @@ turnstone/
       renderer.js     Markdown + LaTeX renderer (tables, nested lists, blockquotes, KaTeX math)
       app.js          Split-pane UI (Pane class, binary layout tree, SSE, tool approval)
   tools/
-    *.json            16 tool schemas (OpenAI function-calling format + turnstone metadata)
+    *.json            42 tool schemas (OpenAI function-calling format + own metadata)
 ```
 
 Both UIs share a common design system extracted into `pebble/shared_static/`: design tokens, login overlay, toast notifications, theme toggle, keyboard shortcuts, and utility functions. Each UI imports `base.css` and the shared JS modules at `/shared/`, then adds only page-specific code at `/static/`.
@@ -230,7 +231,7 @@ The engine emits state changes via `_emit_state()` which calls
 
 > See also: [Core Engine Classes diagram](diagrams/png/03-core-engine-classes.png)
 
-Defined in `turnstone.core.session.SessionUI` as a `typing.Protocol` with 15
+Defined in `pebble.core.session.SessionUI` as a `typing.Protocol` with 15
 methods. Every frontend must implement all of them.
 
 ```python
@@ -266,13 +267,13 @@ the per-workstream events stream in
 
 | Class | Module | Notes |
 |-------|--------|-------|
-| `TerminalUI` | `turnstone.cli` | ANSI colors, `MarkdownRenderer`, `Spinner`, readline-based `input()` for approval |
-| `WebUI` | `turnstone.server` | SSE event queue per workstream + global broadcast, `threading.Event` for blocking on approval. `on_state_change` sends to both per-workstream and global SSE (the browser UI uses per-workstream `state_change` events to manage busy/idle transitions; `stream_end` only finalizes markdown rendering). |
-| `NullUI` | `turnstone.eval.core` | Discards all output; `approve_tools` always returns `(True, None)` |
+| `TerminalUI` | `pebble.cli` | ANSI colors, `MarkdownRenderer`, `Spinner`, readline-based `input()` for approval |
+| `WebUI` | `pebble.server` | SSE event queue per workstream + global broadcast, `threading.Event` for blocking on approval. `on_state_change` sends to both per-workstream and global SSE (the browser UI uses per-workstream `state_change` events to manage busy/idle transitions; `stream_end` only finalizes markdown rendering). |
+| `NullUI` | `pebble.eval.core` | Discards all output; `approve_tools` always returns `(True, None)` |
 
 ### WorkstreamTerminalUI
 
-`WorkstreamTerminalUI` (in `turnstone.cli`) extends `TerminalUI` with workstream
+`WorkstreamTerminalUI` (in `pebble.cli`) extends `TerminalUI` with workstream
 awareness:
 
 - **Output buffering**: When in background (`is_foreground` is False), tokens
@@ -298,7 +299,7 @@ Workstreams are parallel, independent chat sessions. Each has its own
 
 > See also: [Workstream States diagram](diagrams/png/09-workstream-states.png)
 
-Defined in `turnstone.core.workstream.WorkstreamState` (5 states):
+Defined in `pebble.core.workstream.WorkstreamState` (5 states):
 
 ```
 IDLE       waiting for user input
@@ -414,7 +415,7 @@ non-idle background workstreams above the input prompt.
 
 Each tool is a JSON file in `pebble/tools/`. The file contains an OpenAI
 function-calling schema (`name`, `description`, `parameters`) plus optional
-turnstone metadata keys:
+metadata keys of its own:
 
 | Metadata Key | Type | Meaning |
 |-------------|------|---------|
@@ -443,7 +444,7 @@ Example (`read_file.json`):
 }
 ```
 
-At import time, `turnstone.core.tools._load_tools()` strips the metadata keys
+At import time, `pebble.core.tools._load_tools()` strips the metadata keys
 from each schema and builds:
 
 - `TOOLS` -- list of `{"type": "function", "function": {...}}` dicts for the API
@@ -452,33 +453,13 @@ from each schema and builds:
 - `PRIMARY_KEY_MAP` -- `{name: primary_key}` for JSON fallback recovery
 - `merge_mcp_tools(builtin, mcp_tools)` -- merges built-in + MCP tools at session init
 
-### 16 Tools by Category
+### The Tools
 
-**Read-only (auto-approve)**:
-- `read_file` -- read file contents with optional offset/limit
-- `diff_file` -- show diff between two files / versions
-- `search` -- ripgrep-based codebase search
-- `recall` -- search conversation history
-- `read_resource` -- read an MCP resource by URI
+There are 42, 30 for chats and 16 for coordinators (some serve both). Reading,
+such as `read_file` and `search`, needs no approval; what changes something or
+reaches outside usually does. What each one does is in the [tools reference](tools.md).
 
-**Write (requires approval)**:
-- `bash` -- execute shell commands (with safety checks via `turnstone.core.safety`)
-- `write_file` -- create or overwrite a file
-- `edit_file` -- string replacement in an existing file (requires prior `read_file`)
-- `web_fetch` -- fetch a URL (with SSRF protection via `turnstone.core.web`)
-- `web_search` -- search the web (provider-native for Anthropic/OpenAI, self-hosted SearxNG fallback for local models)
-- `notify` -- send a user-facing notification (Discord/Slack, optional reply routing)
-- `watch` -- schedule a recurring poll with condition DSL
-
-**Agent (delegated sub-sessions)**:
-- `task_agent` -- delegate to a sub-agent with full tool access (`TASK_AGENT_TOOLS`)
-
-**Memory / skills / prompts**:
-- `memory` -- save, search, delete, or list memories (typed and scoped)
-- `skill` -- invoke a skill (governed, versioned procedure)
-- `use_prompt` -- fetch and apply a prompt template
-
-The tool name uses the `_agent` suffix — bare `task` collides with
+`task_agent` uses the `_agent` suffix — bare `task` collides with
 chat-template channels on some local models.
 
 ### Prepare / Execute Pattern
@@ -516,7 +497,7 @@ then returns the final content as the tool result.
 ### MCP Tool Integration
 
 `MCPClientManager` (`pebble/core/mcp_client.py`) connects to external MCP servers
-and exposes their tools alongside built-in tools. The MCP SDK is fully async; turnstone
+and exposes their tools alongside built-in tools. The MCP SDK is fully async; pebble
 bridges this with a background asyncio event loop in a daemon thread.
 
 **Configuration sources:** MCP servers can be defined in config files (TOML/JSON)
@@ -895,7 +876,7 @@ the same mapping functions the providers use at request time and
 shipped on `/v1/api/models` rows (every row carries `effort_ladder`,
 empty when the capabilities column fails to parse) and
 `POST /v1/api/admin/models/effort-ladder`. The ladder describes what
-Turnstone sends — a server-side template may alias further (DeepSeek-V4
+Pebble sends — a server-side template may alias further (DeepSeek-V4
 folds `low`/`medium` into its default `high` tier).
 
 The `anthropic-compatible` lane never sends Anthropic's native
@@ -913,7 +894,7 @@ Verified quirks of vLLM's Anthropic endpoint:
   `chat_template_kwargs` (above) to control reasoning.
 * `stop_sequences` cut the raw stream wherever the text appears —
   including inside thinking — and report `end_turn` with
-  `stop_sequence=None`. Turnstone does not send stop sequences from
+  `stop_sequence=None`. Pebble does not send stop sequences from
   this provider.
 * No cache telemetry: `usage` carries input/output token counts only
   (no `cache_creation_input_tokens` / `cache_read_input_tokens`).
@@ -973,7 +954,7 @@ This truncation message is visible to the model, so it knows output was cut.
 
 ### Storage Architecture
 
-Persistence is managed by the `turnstone.core.storage` package — a pluggable
+Persistence is managed by the `pebble.core.storage` package — a pluggable
 backend behind a `StorageBackend` protocol. The `memory.py` facade provides
 backward-compatible module-level functions that delegate to the active backend.
 
@@ -1128,7 +1109,7 @@ messages in the database for future resume. `/new` starts a fresh workstream
 (new `_ws_id`), leaving the old workstream resumable.
 
 **Resolution:** `resolve_workstream()` accepts aliases, exact workstream IDs,
-or ID prefixes, enabling `turnstone --resume refactor` or `/resume abc12`.
+or ID prefixes, enabling `pebble --resume refactor` or `/resume abc12`.
 
 **Workstream listing:** `list_workstreams_with_history()` only returns
 workstreams that have at least one saved message (`WHERE EXISTS` on
@@ -1274,7 +1255,7 @@ limits using a token-bucket algorithm. Each IP gets a `TokenBucket` with
 
 ## User Identity and Authentication
 
-Turnstone supports three authentication mechanisms, unified behind an
+Pebble supports three authentication mechanisms, unified behind an
 `AuthResult` dataclass that carries `user_id`, `scopes`, and `token_source`:
 
 1. **API tokens** — database-backed, prefixed `ts_`, stored as SHA-256 hashes
@@ -1563,7 +1544,7 @@ surface. Zero browser dependencies, SSE via `fetch` + `ReadableStream` parsing.
 
 ```python
 # Python quick start
-from turnstone.sdk import TurnstoneServer
+from pebble.sdk import TurnstoneServer
 
 with TurnstoneServer("http://localhost:8080", token="tok_xxx") as client:
     ws = client.create_workstream(name="demo")
@@ -1579,14 +1560,14 @@ with TurnstoneServer("http://localhost:8080", token="tok_xxx") as client:
 
 The `pebble-channel` gateway connects external messaging platforms
 (Discord and Slack today, with an adapter protocol for future platforms) to
-the turnstone cluster via HTTP. Each
+the pebble cluster via HTTP. Each
 platform adapter implements the `ChannelAdapter` protocol and translates
-between platform-native events and turnstone server API calls.
+between platform-native events and pebble server API calls.
 
 The `ChannelRouter` manages bidirectional routing: it maps platform
-channel/thread IDs to turnstone workstream IDs, handles workstream
+channel/thread IDs to pebble workstream IDs, handles workstream
 creation and stale-route recovery, and resolves platform users to
-turnstone identities via the `channel_users` table. When an evicted
+pebble identities via the `channel_users` table. When an evicted
 workstream is reactivated, the router uses atomic resume via the
 `resume_ws` field on the workstream creation request — the server resumes
 the old workstream's conversation during creation in a single HTTP
@@ -1628,7 +1609,7 @@ at 100 (FIFO eviction) and cleaned up on workstream close.
 
 > See also: [Governance documentation](governance.md) | [Governance Architecture diagram](diagrams/19-governance-architecture.puml)
 
-Turnstone governance extends the Phase 1 auth system with role-based access
+Pebble governance extends the Phase 1 auth system with role-based access
 control (RBAC), tool execution policies, skills, usage tracking,
 and audit logging. The permission model has two layers: legacy scopes
 (`read`, `write`, `approve`) checked by `AuthMiddleware`, and 15 granular
