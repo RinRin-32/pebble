@@ -11033,9 +11033,12 @@ class ChatSession:
         preview_parts.append(f"{DIM}{textwrap.indent(approval_text.shown(content), '    ')}{RESET}")
 
         verb = "append" if is_append else "write"
-        header = f"\u2699 write_file ({verb}): {path} ({len(content)} chars)"
+        size = f"{len(content)} chars"
+        if content and not content.endswith("\n"):
+            size += ", no line break at the end"
+        header = f"\u2699 write_file ({verb}): {path} ({size})"
         if is_symlink:
-            header = f"\u2699 write_file ({verb}): {path} \u2192 {resolved} ({len(content)} chars)"
+            header = f"\u2699 write_file ({verb}): {path} \u2192 {resolved} ({size})"
 
         return {
             "call_id": call_id,
@@ -11248,14 +11251,17 @@ class ChatSession:
                 preview_parts.append(f"    {YELLOW}--- edit {i + 1}/{len(edits)} ---{RESET}")
             if edit.get("near_line") is not None:
                 preview_parts.append(f"    {YELLOW}(near line {edit['near_line']}){RESET}")
-            for line in approval_text.shown(edit["old_string"]).splitlines():
+            old, new = edit["old_string"], edit["new_string"]
+            for line in approval_text.lines(old):
                 preview_parts.append(f"    {RED}- {line}{RESET}")
-            if edit["new_string"]:
-                for line in approval_text.shown(edit["new_string"]).splitlines():
+            if new:
+                for line in approval_text.lines(new):
                     preview_parts.append(f"    {GREEN}+ {line}{RESET}")
             else:
-                n = len(edit["old_string"])
-                preview_parts.append(f"    {YELLOW}(deletion — {n} chars removed){RESET}")
+                preview_parts.append(f"    {YELLOW}(deletion — {len(old)} chars removed){RESET}")
+            if old.endswith("\n") != new.endswith("\n"):
+                change = "removed" if old.endswith("\n") else "added"
+                preview_parts.append(f"    {YELLOW}(the line break at the end is {change}){RESET}")
 
         count = len(edits)
         if is_symlink:
@@ -19148,7 +19154,7 @@ class ChatSession:
             "task": task,
             "agent": agent,
             "model": (args.get("model") or "").strip(),
-            "continue_session": bool(args.get("continue_session")),
+            "continue_session": _is_truthy_flag(args.get("continue_session")),
             "timeout": args.get("timeout"),
         }
 

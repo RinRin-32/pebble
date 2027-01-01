@@ -48,6 +48,11 @@ def shown(text: str) -> str:
     return "\n".join("\t".join(map(visible, line.split("\t"))) for line in text.split("\n"))
 
 
+def lines(text: str) -> list[str]:
+    """The rows of *text*.  A line break at its end makes no row: say it in the card."""
+    return shown(text).removesuffix("\n").split("\n")
+
+
 def recoloured(text: str) -> str:
     """:func:`shown` for a card pebble has coloured.  What others wrote in it must have
     gone through :func:`shown` before, or the colours in it count as pebble's."""

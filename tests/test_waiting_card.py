@@ -100,8 +100,9 @@ NEEDS: dict[str, dict[str, Any]] = {
     "notify": {"channel_type": None, "channel_id": None, "message": "m" * 1900 + " the end"},
     "open_preview": {"target": "https://a.example/" + "b" * 500},
     "spawn_batch": {"children": [{"initial_message": _long("child"), "name": _long("kid")}]},
-    "spawn_workstream": {"persona": None, "skill": None, "name": "kid", "target_node": "n 1"},
-    "task_agent": {"persona": None, "skill": None, "model": None},
+    "skills": {"name": "a skill", "temperature": 1},
+    "spawn_workstream": {"persona": "poet", "skill": "rhyme", "name": "kid", "target_node": "n 1"},
+    "task_agent": {"persona": "poet", "skill": "rhyme", "model": "big one"},
     "tts": {"text": "t" * 4900 + " the end"},
     "watch": {"poll_every": "60s", "stop_on": "True"},
     "web_fetch": {"url": "https://a.example/" + "b" * 500},
@@ -137,7 +138,21 @@ def _lines(value: Any) -> list[str]:
 
 @pytest.fixture
 def able(chat: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
-    """A chat that has all tools, where every call asks."""
+    """A chat that has all tools and rights, where every call asks."""
+    skill = {"template_id": "s1", "name": "rhyme", "content": "c", "enabled": True}
+    persona = {"name": "poet", "base_prompt": "p"}
+    storage = MagicMock()
+    storage.get_prompt_template_by_name.return_value = skill
+    storage.list_watches_for_ws.return_value = []
+    for target in ("pebble.core.session", "pebble.core.storage._registry"):
+        monkeypatch.setattr(f"{target}.get_storage", lambda: storage)
+    monkeypatch.setattr("pebble.core.session.get_skill_by_name", lambda *_args: skill)
+    monkeypatch.setattr(
+        "pebble.core.session.resolve_persona_for_kind", lambda *_args: (persona, "")
+    )
+    monkeypatch.setattr("pebble.core.auth.user_has_permission", lambda *_args: True)
+    chat._registry = MagicMock()
+    chat.skill = skill
     path = tmp_path / "f"
     path.write_text(_long("old_string"))
     chat._current_read_files.add(str(path.resolve()))
@@ -155,16 +170,62 @@ def test_a_card_is_complete_only_if_nothing_was_left_out(able: Any, tool: Any) -
     marked = []
     for action in properties.get("action", {}).get("enum") or [None]:
         args = _arguments(name, properties, action)
+        able.skill["enabled"] = action != "enable"
         item = able._safe_prepare_tool(_call(name, json.dumps(args)))
         [card] = SessionUIBase._serialize_approval_items([item])
+        # Nothing is passed over, except where the card makes no promise anyway.
+        assert name in _OWN_CARD or not card["error"], (action, card["error"])
+        assert ("complete" in card) == (name not in _OWN_CARD and card["needs_approval"])
         if "complete" in card:
             marked.append(action)
-            assert card["complete"] is True and card["needs_approval"] and not card["error"]
+            assert card["complete"] is True
             text = _text(card)
             texts = {k: v for k, v in args.items() if not properties[k].get("enum")}
             for line in _lines(texts):
                 assert line in text, (action, line[:40])
     assert bool(marked) == (name not in _OWN_CARD)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("# check\n", "# check", "the line break at the end is removed"),
+        ("# check", "# check\n", "the line break at the end is added"),
+        ("# check\n", "", "the line break at the end is removed"),
+        ("# check\n", "# look\n", ""),
+        ("# check\n\n", "# check\n", "    - \n"),
+    ],
+)
+def test_a_line_break_at_the_end_of_an_edit_is_seen(
+    chat: Any, tmp_path: Any, old: str, new: str, said: str
+) -> None:
+    path = tmp_path / "f"
+    path.write_text("# check\n\nrun()\n")
+    chat._current_read_files.add(str(path.resolve()))
+    path.write_text(f"{old}run()\n")
+    from pebble.core.session import GREEN, RED, RESET, YELLOW
+
+    text = _card(chat, "edit_file", path=str(path), old_string=old, new_string=new)["preview"]
+    for colour in filter(None, (GREEN, RED, RESET, YELLOW)):
+        text = text.replace(colour, "")
+    assert said in text and ("line break" in text) == ("line break" in said)
+
+
+def test_a_file_without_a_line_break_at_the_end_says_so(chat: Any, tmp_path: Any) -> None:
+    for content, said in (("a\nb", True), ("a\nb\n", False), ("", False)):
+        card = _card(chat, "write_file", path=str(tmp_path / "f"), content=content)
+        assert ("no line break at the end" in card["header"]) == said
+
+
+@pytest.mark.parametrize(("sent", "runs"), [("false", False), ("true", True), (True, True)])
+def test_a_coding_agent_goes_on_only_if_the_card_says_so(
+    chat: Any, monkeypatch: pytest.MonkeyPatch, sent: Any, runs: bool
+) -> None:
+    monkeypatch.setattr(chat, "_code_dispatch_denied", lambda: "")
+    call = _call("dispatch_agent", json.dumps({"task": "t", "continue_session": sent}))
+    item = chat._safe_prepare_tool(call)
+    assert item["continue_session"] is runs
+    assert f"continue_session: {str(runs).lower()}" in item["preview"]
 
 
 @pytest.mark.parametrize("tool", sorted(_OWN_CARD))
