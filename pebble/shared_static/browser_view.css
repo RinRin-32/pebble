@@ -213,7 +213,7 @@ button.browser-host {
   height: 28px;
   margin: -14px 0 0 -14px;
   pointer-events: none;
-  border: 3px solid var(--accent);
+  border: 3px solid var(--warn);
   border-radius: 50%;
   box-shadow: 0 0 0 2px var(--panel);
   animation: browser-mark 1.6s ease-out forwards;

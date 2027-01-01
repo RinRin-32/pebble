@@ -1250,10 +1250,10 @@
    doesn't read as a quiet metadata note.  ``notice`` interjections keep the
    default ``.system-context`` styling. */
 .msg.system-context.important {
-  border-left-color: var(--accent);
+  border-left-color: var(--warn);
 }
 .msg.system-context.important .msg-system-context-label {
-  color: var(--accent);
+  color: var(--warn);
 }
 
 /* System-nudge marker — visible-but-thin replacement for the wake's

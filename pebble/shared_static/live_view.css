@@ -210,7 +210,7 @@
   height: 24px;
   margin: -12px 0 0 -12px;
   pointer-events: none;
-  border: 3px solid var(--accent);
+  border: 3px solid var(--warn);
   border-radius: 50%;
   /* Seen on any app, whatever the theme. */
   box-shadow:

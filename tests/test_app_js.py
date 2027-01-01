@@ -2025,17 +2025,17 @@ def test_announced_rail_outspecifies_inline_cyan_hold() -> None:
     silently renders the rail cyan — indistinguishable from a normal tool
     card, defeating the whole "spot the committed call and Stop it" signal.
     This is a render-only failure no JS string-guard catches, so pin the
-    high-specificity selector + the visible ``--accent`` (not the
-    near-invisible 15%-alpha ``--accent-dim``)."""
+    high-specificity selector + the visible ``--warn`` (not a
+    near-invisible faint one)."""
     css = (_APP_JS.resolve().parent / "style.css").read_text(encoding="utf-8")
     assert ".msg.ts-approval--inline.ts-approval--announced {" in css, (
         "announced rail selector must qualify with .msg.ts-approval--inline to "
         "beat the inline cyan-hold rule (0,2,0) — else it renders dashed cyan"
     )
-    # The rule body uses the full --accent amber + dashed style.
+    # The rule body uses the full --warn amber + dashed style.
     block_start = css.index(".msg.ts-approval--inline.ts-approval--announced {")
     block = css[block_start : block_start + 160]
-    assert "border-left-color: var(--accent)" in block
+    assert "border-left-color: var(--warn)" in block
     assert "border-left-style: dashed" in block
     assert "--accent-dim" not in block  # 15%-alpha is invisible at 3px
 

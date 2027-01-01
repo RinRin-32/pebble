@@ -1,6 +1,6 @@
 /* ==========================================================================
    turnstone — shared design system ("Instrument Panel" aesthetic)
-   Deep charcoal surfaces, warm amber indicators, precision typography
+   Deep charcoal surfaces, moss accent, precision typography
    ========================================================================== */
 
 *,
@@ -25,10 +25,11 @@
   --fg-dim: #8a93ad;
   --fg-bright: #e8ecf4;
 
-  /* Accent — warm amber (the signature color) */
-  --accent: #e5a042;
-  --accent-dim: rgba(229, 160, 66, 0.15);
-  --accent-glow: rgba(229, 160, 66, 0.08);
+  /* Accent — moss, the same values as in the iPhone and Mac apps.  It says
+     "pebble" or "chosen"; what needs attention is --warn. */
+  --accent: #8fb06b;
+  --accent-dim: rgba(143, 176, 107, 0.15);
+  --accent-glow: rgba(143, 176, 107, 0.08);
 
   /* Semantic indicators */
   --green: #34d399;
@@ -51,7 +52,7 @@
   --orange-glow: rgba(255, 125, 69, 0.3);
   --red-glow: rgba(248, 113, 113, 0.25);
   --yellow-glow: rgba(251, 191, 36, 0.25);
-  --accent-glow-strong: rgba(229, 160, 66, 0.3);
+  --accent-glow-strong: rgba(143, 176, 107, 0.3);
   --cyan-glow: rgba(103, 232, 249, 0.2);
   --magenta-glow: rgba(192, 132, 252, 0.25);
   --blue-glow: rgba(56, 189, 248, 0.25);
@@ -80,7 +81,7 @@
      the legacy "dark is default, light is conditional" convention.
 
      Hue map:
-       --accent   75   (amber/gold, brand)
+       --accent   moss (brand; not from this map)
        --ok       150  (green; approve / success / liveness)
        --warn     80   (gold; attention / k-tools / risk-med)
        --err      25   (red; deny / errors / risk-high / risk-crit)
@@ -90,10 +91,8 @@
        - color-mix always uses `in srgb`, never `oklch`/`oklab`
        - --warn stays ≤88; 90-130 is the yellow-green "puke" band
        - --ok hue stays ≥145; below tips toward teal in dark
-       - approve UI uses the --ok family (green), NOT --warn
+       - approve buttons use --accent, as in the apps, NOT --warn
      ======================================================================== */
-  --accent-h: 75;
-
   /* Neutrals — dark default. */
   --panel: #15181c;
   --panel-2: #1a1e23;
@@ -106,7 +105,7 @@
 
   /* Semantic palette — dark default.  Unified L+C so ok/warn/err/think
      feel like siblings; hue is the only discriminator. */
-  --accent-soft: oklch(0.29 0.07 var(--accent-h));
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--panel));
   --ok: oklch(0.68 0.15 150);
   --ok-live: oklch(0.78 0.2 150); /* brighter — running / liveness */
   --ok-soft: oklch(0.29 0.07 150);
@@ -136,9 +135,9 @@
   --fg: #1e293b;
   --fg-dim: #576275;
   --fg-bright: #0f172a;
-  --accent: #8c5e1b;
-  --accent-dim: rgba(140, 94, 27, 0.1);
-  --accent-glow: rgba(140, 94, 27, 0.05);
+  --accent: #4f6f37;
+  --accent-dim: rgba(79, 111, 55, 0.1);
+  --accent-glow: rgba(79, 111, 55, 0.05);
   --green: #047857;
   --red: #b91c1c;
   --yellow: #b45309;
@@ -153,7 +152,7 @@
   --orange-glow: rgba(168, 54, 6, 0.2);
   --red-glow: rgba(220, 38, 38, 0.25);
   --yellow-glow: rgba(180, 83, 9, 0.25);
-  --accent-glow-strong: rgba(140, 94, 27, 0.15);
+  --accent-glow-strong: rgba(79, 111, 55, 0.15);
   --cyan-glow: rgba(14, 116, 144, 0.2);
   --magenta-glow: rgba(124, 58, 237, 0.2);
   --blue-glow: rgba(3, 105, 161, 0.2);
@@ -173,7 +172,7 @@
   --ink-4: #7a7f87;
   --hair: #dcdbd4;
   --hair-2: #e7e5dc;
-  --accent-soft: oklch(0.94 0.05 var(--accent-h));
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--panel));
   --ok: oklch(0.5 0.15 150);
   --ok-live: oklch(0.58 0.19 150);
   --ok-soft: oklch(0.94 0.05 150);
@@ -218,20 +217,16 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* Subtle warm vignette — amber on top-left, faded amber on
-     bottom-right.  Original second gradient used cyan (#67e8f9) which
-     read as a blue tint over the formerly-blue bg; on the unified
-     neutral charcoal palette, amber on both ends keeps the brand
-     family without reintroducing blue. */
+  /* Subtle vignette in the accent, top-left and fainter bottom-right. */
   background-image:
     radial-gradient(
       ellipse at 20% 0%,
-      rgba(229, 160, 66, 0.03) 0%,
+      color-mix(in srgb, var(--accent) 3%, transparent) 0%,
       transparent 50%
     ),
     radial-gradient(
       ellipse at 80% 100%,
-      rgba(229, 160, 66, 0.015) 0%,
+      color-mix(in srgb, var(--accent) 1.5%, transparent) 0%,
       transparent 50%
     );
 }
@@ -518,7 +513,7 @@ body {
 }
 /* Project marker inside the name cell (the dash grid is fixed-width, so the
    project rides with the name rather than taking a 7th column).  A glyph-only
-   amber ▣ — compact for a dense row, name in title/aria-label; the rail group +
+   moss ▣ — compact for a dense row, name in title/aria-label; the rail group +
    composer chip carry the full name.  Colour + glyph (chip-contrast rule). */
 .dash-project-pill {
   color: var(--accent);
@@ -569,7 +564,7 @@ body {
 .project-creator-save {
   background: var(--accent);
   /* var(--bg) flips per theme like .sh-btn--primary: dark text on the bright
-     dark-theme amber, light text on the darker light-theme amber. */
+     dark-theme moss, light text on the darker light-theme moss. */
   color: var(--bg);
   border: 1px solid var(--accent);
   font-weight: 600;

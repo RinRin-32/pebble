@@ -1950,18 +1950,18 @@ class TestProxyRewriting:
         assert ".console-node-menu" in _CONSOLE_PROXY_STYLE
 
     def test_proxy_style_uses_canonical_degraded_color(self):
-        """Degraded health dot must use --accent (the canonical "needs
+        """Degraded health dot must use --warn (the canonical "needs
         attention" token used by the cluster-overview node table at
         console/static/style.css:548) and not --yellow.  Yellow is reserved
         for the dash-state attention dot, a stronger signal."""
         from pebble.console.server import _CONSOLE_PROXY_STYLE
 
         assert "console-node-menu-item-dot--degraded" in _CONSOLE_PROXY_STYLE
-        # The degraded rule sits on its own line; assert it uses --accent
-        # by checking the CSS substring has --accent and not --yellow.
+        # The degraded rule sits on its own line; assert it uses --warn
+        # by checking the CSS substring has --warn and not --yellow.
         idx = _CONSOLE_PROXY_STYLE.find("console-node-menu-item-dot--degraded")
         rule = _CONSOLE_PROXY_STYLE[idx : idx + 200]
-        assert "var(--accent)" in rule
+        assert "var(--warn)" in rule
         assert "var(--yellow)" not in rule
 
     def test_html_rewriting_changes_static_paths(self):

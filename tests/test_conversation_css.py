@@ -64,18 +64,19 @@ def test_pane_messages_pins_children_flex_shrink() -> None:
     assert "flex-shrink: 0" in block, f"{sel} must set flex-shrink: 0"
 
 
-def test_approve_uses_ok_not_warn() -> None:
-    """Load-bearing DS hard-rule (base.css:84): the Approve button is GREEN
-    (--ok), never amber (--warn).  Pin the whole button trio's semantics:
-    Approve = --ok fill, Approve all = dashed --ok ghost, Deny = --err."""
+def test_approve_uses_accent_not_warn() -> None:
+    """Load-bearing DS hard-rule (base.css): the Approve button is moss
+    (--accent, as in the iPhone and Mac apps), never amber (--warn).  Pin the
+    trio's semantics: Approve = --accent fill, Approve all = dashed --accent
+    ghost, Deny = --err."""
     body = _css()
     approve = _rule_body(body, ".conv-btn--approve")
-    assert "--ok" in approve, "Approve button must use --ok"
+    assert "--accent" in approve, "Approve button must use --accent"
     assert "--warn" not in approve, "Approve button must NOT use --warn (DS rule)"
 
     always = _rule_body(body, ".conv-btn--always")
     assert "dashed" in always, "Approve all must be a dashed ghost"
-    assert "--ok" in always, "Approve all must use --ok (it is an approve action)"
+    assert "--accent" in always, "Approve all must use --accent (it is an approve action)"
 
     deny = _rule_body(body, ".conv-btn--deny")
     assert "--err" in deny, "Deny button must use --err"

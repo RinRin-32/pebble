@@ -528,7 +528,7 @@ _JS_PROXY_SHIM = """\
 # which the proxied page already loads) for animation, shadow, theme
 # override, and item layout.  This sheet adds:
 #   - the trigger pill (no analogue exists in the server UI),
-#   - the inline health-dot in menu items (mirrors --green / --accent /
+#   - the inline health-dot in menu items (mirrors --green / --warn /
 #     --red from the cluster-overview node table \u2014 see
 #     console/static/style.css:535-549),
 #   - the "you are here" tint + cursor:default for the current node row,
@@ -587,14 +587,14 @@ _CONSOLE_PROXY_STYLE = (
     ".console-node-menu-arrow{font-family:var(--font-mono);font-size:13px}"
     # Health dots in menu items \u2014 match cluster-overview canonical colors:
     #   reachable + ok      \u2192 --green  (style.css:539)
-    #   reachable + !ok     \u2192 --accent (style.css:548  \u2014 was --yellow)
+    #   reachable + !ok     \u2192 --warn
     #   unreachable         \u2192 --red    (style.css:544)
     ".console-node-menu-item-dot{width:6px;height:6px;border-radius:50%;"
     "flex-shrink:0;background:var(--green);box-shadow:0 0 4px var(--green-glow)}"
     ".console-node-menu-item-dot--unreachable{background:var(--red);"
     "box-shadow:0 0 4px var(--red-glow)}"
-    ".console-node-menu-item-dot--degraded{background:var(--accent);"
-    "box-shadow:0 0 4px var(--accent-glow-strong)}"
+    ".console-node-menu-item-dot--degraded{background:var(--warn);"
+    "box-shadow:0 0 4px var(--yellow-glow)}"
     ".console-node-menu-item-id{flex:1}"
     ".console-node-menu-item-check{color:var(--accent);font-size:11px}"
     # --- Loading state: 3-row pulsing skeleton.  Reuses --border-strong

@@ -1,9 +1,9 @@
 /* The settings page (settings_frame.js) and what its pages are built from
-   (console/settings_pages.js).  Moss is set here, for this page only. */
+   (console/settings_pages.js).  */
 .settings {
-  --moss: #a3c181;
+  --moss: var(--accent);
   --moss-ink: #14190f;
-  --moss-soft: rgba(163, 193, 129, 0.13);
+  --moss-soft: color-mix(in srgb, var(--accent) 13%, transparent);
   --moss-on: #7d9c5e;
   --edge: #59606b;
   width: 100vw;
@@ -18,9 +18,8 @@
   font: 15px/1.45 var(--font-ui);
 }
 [data-theme="light"] .settings {
-  --moss: #4f6b36;
   --moss-ink: #fff;
-  --moss-soft: rgba(79, 107, 54, 0.1);
+  --moss-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --moss-on: #5f7f43;
   --edge: #8b8d85;
   color-scheme: light;
