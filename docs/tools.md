@@ -86,7 +86,8 @@ All prepared items are sent to the UI via `ui.approve_tools(items)`.
   characters that hide or reorder text spelled out (`\u202e`). A preparer names in `_shown`
   the arguments its preview has in full; any other argument is added to the preview. On the
   page a long text scrolls and says so, and credentials are masked again after the answer.
-  Discord and Slack name a text that does not fit as too long instead of showing its start.
+  Discord and Slack name a text that does not fit as too long instead of showing its start,
+  and such a card has no "Approve" there. The judge gets the same arguments as the person.
 - The user can provide feedback alongside their approval (e.g. "y, use full path").
 - Choosing "always" (key `a`) adds the pending tool names to `auto_approve_tools`,
   so that specific tool type is auto-approved going forward (other tool types still

@@ -31,6 +31,7 @@ import {
   buildConvRow,
   buildConvCmd,
   isWaiting,
+  scrollNote,
   showConvCmd,
   buildConvVerdict,
   buildConvWarning,
@@ -745,6 +746,7 @@ class Pane {
       this.resolveApproval(approved, always, "", false, id);
     card.append(
       calls,
+      scrollNote(calls),
       buildConvActions({
         approveBlocked,
         alwaysLabel: names.length ? "Always approve " + names.join(", ") : "",

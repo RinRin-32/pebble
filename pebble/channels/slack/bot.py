@@ -1245,6 +1245,7 @@ class TurnstoneSlackBot:
         tool_lines: list[str] = []
         body_len = 0
         truncated_items = 0
+        whole = True
         for item in items:
             raw_name = item.get("approval_label") or item.get("func_name") or "tool"
             name = raw_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -1253,22 +1254,27 @@ class TurnstoneSlackBot:
             full = whole_call(item)
             preview = _sanitize_slack_preview(full, max_length=len(full) * 6)
             if len(preview) > _APPROVAL_TEXT_BUDGET // 2:
-                preview = TOO_LONG_TO_SHOW
+                preview, whole = TOO_LONG_TO_SHOW, False
 
             line = f"• *{name}*\n```{preview}```" if preview else f"• *{name}*"
             # +1 for the join newline
             if body_len + len(line) + 1 > _APPROVAL_TEXT_BUDGET:
-                truncated_items = len(items) - len(tool_lines)
+                truncated_items, whole = len(items) - len(tool_lines), False
                 break
             tool_lines.append(line)
             body_len += len(line) + 1
 
         if truncated_items > 0:
-            tool_lines.append(
-                f"_…and {truncated_items} more. Read them in pebble before you approve._"
-            )
+            tool_lines.append(f"_…and {truncated_items} more. {TOO_LONG_TO_SHOW}_")
 
         why = [f"_{self.router.why_asks(ws_id)}_"] if self.config.auto_approve else []
+        approve = {
+            "type": "button",
+            "text": {"type": "plain_text", "text": "Approve"},
+            "style": "primary",
+            "action_id": "ts_approve",
+            "value": f"{ws_id}|{correlation_id}",
+        }
         blocks = [
             {
                 "type": "section",
@@ -1280,13 +1286,7 @@ class TurnstoneSlackBot:
             {
                 "type": "actions",
                 "elements": [
-                    {
-                        "type": "button",
-                        "text": {"type": "plain_text", "text": "Approve"},
-                        "style": "primary",
-                        "action_id": "ts_approve",
-                        "value": f"{ws_id}|{correlation_id}",
-                    },
+                    *([approve] if whole else []),
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "Deny"},
