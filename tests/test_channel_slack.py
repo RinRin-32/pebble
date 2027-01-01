@@ -822,6 +822,22 @@ class TestWsEventDispatch:
             expected = ["ts_approve", "ts_deny"] if whole else ["ts_deny"]
             assert [b["action_id"] for b in buttons] == expected
 
+    def test_calls_left_out_can_only_be_refused(self) -> None:
+        from pebble.channels.slack.routes import SlackRoute
+        from pebble.sdk.events import ApproveRequestEvent
+
+        route = SlackRoute(channel="C1", user_id="U12345", thread_ts="123.456")
+        bot, client = self._make_ws_bot()
+        items = [
+            {"call_id": f"c{i}", "func_name": "bash", "header": "x" * 600, "needs_approval": True}
+            for i in range(10)
+        ]
+        event = ApproveRequestEvent(ws_id="ws-1", cycle_id="cyc-1", items=items)
+        _run(bot._on_ws_event("ws-1", route, event))  # type: ignore[attr-defined]
+        blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+        assert "…and 6 more." in blocks[0]["text"]["text"]
+        assert [b["action_id"] for b in blocks[-1]["elements"]] == ["ts_deny"]
+
     def test_intent_verdict_updates_approval_message(self) -> None:
         from pebble.channels.slack.bot import PendingApproval
         from pebble.channels.slack.routes import SlackRoute

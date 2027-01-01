@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from pebble.channels._formatter import TOO_LONG, TOO_LONG_TO_SHOW
 from pebble.channels._routing import pop_cycle_entry
 from pebble.core.log import get_logger
 from pebble.core.output_guard import redact_credentials
@@ -202,6 +203,11 @@ class ApprovalView:
         if not is_owner and guild_link is None:
             verb = "always-approve" if always else ("approve" if approved else "reject")
             await _deny_non_owner(interaction, verb)
+            return
+
+        # A card from before an update can still have the button.
+        if approved and TOO_LONG in (interaction.message.embeds[0].description or ""):  # type: ignore[union-attr]
+            await interaction.response.send_message(TOO_LONG_TO_SHOW, ephemeral=True)
             return
 
         # Defer before doing async work so Discord doesn't time out.
