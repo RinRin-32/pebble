@@ -861,7 +861,8 @@ def _note_fields(item: dict[str, Any]) -> str:
     return "\n".join(rows)
 
 
-# They build their card from a checked plan, with every text in it.
+# They build their card from a checked plan, with every text in it.  Names of windows,
+# elements and calendars may be shortened, so these cards are not marked ``complete``.
 _OWN_CARD = frozenset({"browser", *CAPABILITIES})
 
 
@@ -871,9 +872,11 @@ def _complete_card(item: dict[str, Any]) -> None:
     A preparer names in ``_shown`` the arguments its card shows in full; any other
     one is added here, so a new tool cannot forget one.  ``_coloured`` says that the
     preview has pebble's colours and went through ``approval_text.shown`` already.
+    Only a card that went all the way through here is marked ``complete``.
     """
-    args = item.pop("_args", None) or {}
-    if not item.get("needs_approval") or item.get("error"):
+    item.pop("complete", None)
+    args = item.pop("_args", None)
+    if args is None or not item.get("needs_approval") or item.get("error"):
         return
     item["header"] = approval_text.shown(str(item.get("header") or ""))
     if item.get("func_name") in _OWN_CARD:
@@ -891,6 +894,7 @@ def _complete_card(item: dict[str, Any]) -> None:
         ):
             rows += approval_text.fields(name, value)
     item["preview"] = "\n".join(rows)
+    item["complete"] = True
 
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
@@ -15240,7 +15244,7 @@ class ChatSession:
             "call_id": call_id,
             "func_name": "tasks",
             "needs_approval": True,
-            "_shown": ("action", "task_id", "status", "child_ws_id"),
+            "_shown": ("action",),
             "execute": self._exec_tasks,
             "action": action,
         }
@@ -15259,6 +15263,7 @@ class ChatSession:
                 return self._coord_tool_error(call_id, "tasks", "add: title is required")
             status = self._coord_str_arg(args, "status", "pending").strip() or "pending"
             child_ws_id = self._coord_str_arg(args, "child_ws_id").strip()
+            item["_shown"] = ("action", "status", "child_ws_id")
             item["header"] = f"\u2699 tasks add: {title[:60]}"
             item["preview"] = f"status={status} child_ws_id={child_ws_id or '-'}"
             item["title"] = title
@@ -15295,6 +15300,7 @@ class ChatSession:
                     "tasks",
                     "update: at least one of title / status / child_ws_id is required",
                 )
+            item["_shown"] = ("action", "task_id", "status", "child_ws_id")
             item["header"] = f"\u2699 tasks update: {task_id}"
             bits: list[str] = []
             if upd_title is not None:
@@ -15312,6 +15318,7 @@ class ChatSession:
             task_id = self._coord_str_arg(args, "task_id").strip()
             if not task_id:
                 return self._coord_tool_error(call_id, "tasks", "remove: task_id is required")
+            item["_shown"] = ("action", "task_id")
             item["header"] = f"\u2699 tasks remove: {task_id}"
             item["preview"] = ""
             item["task_id"] = task_id

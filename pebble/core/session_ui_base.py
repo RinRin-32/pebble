@@ -2733,6 +2733,7 @@ class SessionUIBase:
                         "heuristic_verdict": item.get("heuristic_verdict"),
                         "judge_verdict": verdicts.get(cid),
                     }
+                    | ({"complete": True} if item.get("complete") else {})
                 )
             # Primary call_id = first non-empty in list order (matches the
             # 409 response shape from ``make_approve_handler`` so the UI
@@ -2812,6 +2813,9 @@ class SessionUIBase:
             if it.get("exact"):
                 # The person approves this very text: show all of it, unredacted.
                 entry["exact"] = True
+            if it.get("complete"):
+                # Nothing of the call was left out (``session._complete_card``).
+                entry["complete"] = True
             if "_heuristic_verdict" in it:
                 entry["heuristic_verdict"] = it["_heuristic_verdict"]
             if it.get("_llm_verdict"):

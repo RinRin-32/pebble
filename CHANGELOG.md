@@ -23,7 +23,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   spelled out. A long text can be scrolled to its end, and the card says so. After the
   answer and in the history, credentials are masked. Discord and Slack show the whole call,
   or say that it is too long to show; then it can only be refused there, and approved in
-  pebble. The safety check gets the same arguments as the person.
+  pebble. The safety check gets the same arguments as the person. Apps can tell such a card
+  by `complete: true` on its items.
 - **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
   full access".** Without it the answer is 403. **Check after the update:** schedules with
   "Auto-approve tool calls" stop running until the person who made them has the right (the
