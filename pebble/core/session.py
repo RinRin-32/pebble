@@ -846,16 +846,51 @@ def _forbidden(name: str, approval_name: str = "") -> bool:
         return False
 
 
+_NOTE_FIELDS = (
+    *("name", "title", "kind", "description", "summary", "tags", "links"),
+    *("hypothesis", "command", "content"),
+)
+
+
 def _note_fields(item: dict[str, Any]) -> str:
     """All that a memory or a note of the knowledge base will hold."""
     rows = []
-    for key in (
-        *("name", "title", "kind", "description", "summary", "tags", "links"),
-        *("hypothesis", "command", "content"),
-    ):
+    for key in _NOTE_FIELDS:
         if value := item.get(key):
             rows.append(f"{key}: {', '.join(value) if isinstance(value, list) else value}")
     return "\n".join(rows)
+
+
+# They build their card from a checked plan, with every text in it.
+_OWN_CARD = frozenset({"browser", *CAPABILITIES})
+
+
+def _complete_card(item: dict[str, Any]) -> None:
+    """A card that waits for a person leaves out nothing of the call.
+
+    A preparer names in ``_shown`` the arguments its card shows in full; any other
+    one is added here, so a new tool cannot forget one.  ``_coloured`` says that the
+    preview has pebble's colours and went through ``approval_text.shown`` already.
+    """
+    args = item.pop("_args", None) or {}
+    if not item.get("needs_approval") or item.get("error"):
+        return
+    item["header"] = approval_text.shown(str(item.get("header") or ""))
+    if item.get("func_name") in _OWN_CARD:
+        return
+    preview = str(item.get("preview") or "")
+    clean = approval_text.recoloured if item.get("_coloured") else approval_text.shown
+    rows = [clean(preview)] if preview else []
+    done = item.get("_shown", ())
+    for name, value in args.items():
+        if (
+            name not in done
+            and value is not None
+            and value is not False
+            and value not in ("", [], {})
+        ):
+            rows += approval_text.fields(name, value)
+    item["preview"] = "\n".join(rows)
 
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
@@ -1760,6 +1795,8 @@ class ChatSession:
         self._agenda_seen = agenda.Seen(user_id or "")
         # Until when a device may be asked where the owner is, after their yes.
         self._location_until: dict[str, float] = {}
+        # A device the next call asks for.  It is the chat's own only once it answered.
+        self._location_next = ""
         # Where the owner was, as this chat was told; None: not looked up yet.
         self._positions: list[places.Position] | None = None
         self._opened = Opened()  # in this turn
@@ -3890,6 +3927,7 @@ class ChatSession:
             self._sender_label_nonce = fence.mint_nonce()
             self.computer_view = None
             self._location_until.clear()
+            self._location_next = ""
         self.messages = turns
         self._positions = None
         # Shared-workstream state is per-workstream: this session object now
@@ -9182,6 +9220,8 @@ class ChatSession:
                             fa["auto_approve"] = bool(upd.get("auto_approve"))
                     fa["projected_risk"] = it.get("projected_risk", "")
                     fa["current_risk"] = it.get("current_risk", "")
+                elif action_val == "load":
+                    fa["arguments"] = honest_truncate(it.get("arguments") or "", arg_budget)
                 elif action_val in ("enable", "disable"):
                     # Re-enabling a model-planted high/critical skill is the
                     # attack this projection must expose: surface the existing
@@ -10356,6 +10396,7 @@ class ChatSession:
         approval_name = str(item.get("approval_label") or name)
         if not item.get("error") and _forbidden(name, approval_name):
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
+        _complete_card(item)
         return item
 
     def _safe_prepare_tool(self, tc: dict[str, Any]) -> dict[str, Any]:
@@ -10594,7 +10635,7 @@ class ChatSession:
             if self._mcp_client and self._mcp_client.is_mcp_tool(
                 func_name, user_id=self._mcp_effective_user_id
             ):
-                return self._prepare_mcp_tool(call_id, func_name, args)
+                return {**self._prepare_mcp_tool(call_id, func_name, args), "_args": args}
             self.ui.on_error(f"Model called unknown tool: {func_name!r}")
             available = list(preparers)
             if self._mcp_client:
@@ -10617,7 +10658,7 @@ class ChatSession:
                 ),
             }
         assert args is not None  # guaranteed by the early return on args is None above
-        return preparer(call_id, args)
+        return {**preparer(call_id, args), "_args": args}
 
     # -- Prepare methods (build preview, validate, no side effects) ------------
 
@@ -10642,7 +10683,8 @@ class ChatSession:
                 "needs_approval": False,
                 "error": blocked,
             }
-        display_cmd = command.split("\n")[0]
+        shown_cmd = approval_text.shown(command)
+        display_cmd = shown_cmd.split("\n")[0]
         is_multiline = "\n" in command
         if is_multiline:
             extra = command.count(chr(10))
@@ -10658,7 +10700,7 @@ class ChatSession:
         # Show full command in preview for multi-line scripts
         preview = ""
         if is_multiline:
-            preview = f"{DIM}{textwrap.indent(command, '    ')}{RESET}"
+            preview = f"{DIM}{textwrap.indent(shown_cmd, '    ')}{RESET}"
 
         # ``is_background`` accepted as an undocumented alias (Gemini's shell
         # tool trained that name); ``run_in_background`` is the documented one.
@@ -10679,6 +10721,8 @@ class ChatSession:
                 "preview": preview,
                 "needs_approval": True,
                 "approval_label": "bash",
+                "_shown": ("command", "run_in_background", "is_background"),
+                "_coloured": True,
                 "execute": self._exec_bash_background,
                 "command": command,
                 "run_in_background": True,
@@ -10696,6 +10740,8 @@ class ChatSession:
             "preview": preview,
             "needs_approval": True,
             "approval_label": "bash",
+            "_shown": ("command", "timeout"),
+            "_coloured": True,
             "execute": self._exec_bash,
             "command": command,
             "timeout": timeout,
@@ -10972,14 +11018,16 @@ class ChatSession:
         # Build preview
         preview_parts = []
         if is_symlink:
-            preview_parts.append(f"    {YELLOW}Warning: symlink — actual target: {resolved}{RESET}")
+            preview_parts.append(
+                f"    {YELLOW}Warning: symlink — actual target: {approval_text.shown(resolved)}{RESET}"
+            )
         if is_overwrite:
             preview_parts.append(
                 f"    {YELLOW}Warning: overwriting existing file not previously read{RESET}"
             )
         if is_append:
             preview_parts.append(f"    {YELLOW}(append mode){RESET}")
-        preview_parts.append(f"{DIM}{textwrap.indent(content, '    ')}{RESET}")
+        preview_parts.append(f"{DIM}{textwrap.indent(approval_text.shown(content), '    ')}{RESET}")
 
         verb = "append" if is_append else "write"
         header = f"\u2699 write_file ({verb}): {path} ({len(content)} chars)"
@@ -10995,6 +11043,8 @@ class ChatSession:
             "approval_label": "append_file"
             if is_append
             else ("overwrite_file" if is_overwrite else "write_file"),
+            "_shown": ("path", "content", "mode"),
+            "_coloured": True,
             "execute": self._exec_write_file,
             "path": path,
             "resolved": resolved,
@@ -11184,17 +11234,21 @@ class ChatSession:
         # Build diff preview
         preview_parts = []
         if is_symlink:
-            preview_parts.append(f"    {YELLOW}Warning: symlink — actual target: {resolved}{RESET}")
+            preview_parts.append(
+                f"    {YELLOW}Warning: symlink — actual target: {approval_text.shown(resolved)}{RESET}"
+            )
         if replace_all:
             occ = content.count(edits[0]["old_string"])
             preview_parts.append(f"    {YELLOW}(replace_all: {occ} occurrences){RESET}")
         for i, edit in enumerate(edits):
             if len(edits) > 1:
                 preview_parts.append(f"    {YELLOW}--- edit {i + 1}/{len(edits)} ---{RESET}")
-            for line in edit["old_string"].splitlines():
+            if edit.get("near_line") is not None:
+                preview_parts.append(f"    {YELLOW}(near line {edit['near_line']}){RESET}")
+            for line in approval_text.shown(edit["old_string"]).splitlines():
                 preview_parts.append(f"    {RED}- {line}{RESET}")
             if edit["new_string"]:
-                for line in edit["new_string"].splitlines():
+                for line in approval_text.shown(edit["new_string"]).splitlines():
                     preview_parts.append(f"    {GREEN}+ {line}{RESET}")
             else:
                 n = len(edit["old_string"])
@@ -11220,6 +11274,8 @@ class ChatSession:
             "preview": "\n".join(preview_parts),
             "needs_approval": True,
             "approval_label": "edit_file",
+            "_shown": ("path", "edits", "old_string", "new_string", "near_line", "replace_all"),
+            "_coloured": True,
             "execute": self._exec_edit_file,
             "path": path,
             "resolved": resolved,
@@ -11285,8 +11341,7 @@ class ChatSession:
                 "needs_approval": False,
                 "error": screen_err,
             }
-        q_preview = question[:200] + ("..." if len(question) > 200 else "")
-        preview = f"    {url}\n    Q: {q_preview}"
+        preview = f"    {url}\n    Q: {question}"
         private_tag = " (private network)" if private_origin else ""
         return {
             "call_id": call_id,
@@ -11295,6 +11350,7 @@ class ChatSession:
             "preview": preview,
             "needs_approval": True,
             "approval_label": "web_fetch",
+            "_shown": ("url", "question"),
             "execute": self._exec_web_fetch,
             "url": url,
             "often": self._opened.often(url),
@@ -11365,6 +11421,7 @@ class ChatSession:
                     "preview": f"    {target}",
                     "needs_approval": True,
                     "approval_label": "open_preview",
+                    "_shown": ("target",),
                     "target_kind": "url",
                     "url": target,
                     "allow_private_origin": private_origin,
@@ -11431,8 +11488,7 @@ class ChatSession:
         category = args.get("category", "general") or "general"
         if category not in ("general", "news", "it", "science"):
             category = "general"
-        q_preview = query[:200] + ("..." if len(query) > 200 else "")
-        preview = f"    {q_preview}"
+        preview = f"    {query}"
         return {
             "call_id": call_id,
             "func_name": "web_search",
@@ -11440,6 +11496,7 @@ class ChatSession:
             "preview": preview,
             "needs_approval": True,
             "approval_label": "web_search",
+            "_shown": ("query",),
             "execute": self._exec_web_search,
             "query": query,
             "max_results": max_results,
@@ -11448,6 +11505,8 @@ class ChatSession:
 
     def _prepare_browser(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         """Prepare a browser step; anything that acts on a page needs a person."""
+
+        from pebble.core.judge import honest_truncate
 
         def refuse(why: str) -> dict[str, Any]:
             return {
@@ -11549,7 +11608,7 @@ class ChatSession:
                 judge_args={
                     "action": action,
                     "element": target,
-                    "value": value[:2000],
+                    "value": honest_truncate(value, 2000),
                     "url": page_url,
                 },
             )
@@ -11775,6 +11834,8 @@ class ChatSession:
         Looking can be allowed once; a change needs the owner, every time.
         """
 
+        from pebble.core.judge import honest_truncate
+
         def refuse(why: str) -> dict[str, Any]:
             return {
                 "call_id": call_id,
@@ -11822,7 +11883,7 @@ class ChatSession:
             "device_id": device_id,
             "device": name,
             "any_device": any_device,
-            "judge_args": {"action": plan.action, "what": "\n".join(lines)[:2000]},
+            "judge_args": {"action": plan.action, "what": honest_truncate("\n".join(lines), 2000)},
         }
         if plan.changes:
             item.update(
@@ -11906,7 +11967,10 @@ class ChatSession:
             return refuse("only the owner of this chat can use their location")
         try:
             plan = places.plan(args)
-            device = self._agenda_device(devices, "location", "", None)
+            suggested, self._location_next = self._location_next, ""
+            device = (suggested and devices.find("location", suggested)) or (
+                self._agenda_device(devices, "location", "", None)
+            )
         except ValueError as e:
             return refuse(str(e))
         device_id, name = str(device.get("device_id")), computer.line(device.get("name"))
@@ -11935,6 +11999,7 @@ class ChatSession:
             "params": plan.params,
             "device_id": device_id,
             "device": name,
+            "any_device": True,
             "asks": asks,
             "judge_args": {"action": plan.action, "what": "\n".join(lines)},
         }
@@ -11975,6 +12040,8 @@ class ChatSession:
                 approval_text.typed(_note_fields(item))
             )
         if places.carries(tool, arguments, self._known_positions()):
+            if tool in ("memory", "kb"):
+                item["_shown"] = ("action", "scope", *_NOTE_FIELDS)
             item.update(
                 carries_position=True,
                 needs_approval=True,
@@ -12227,7 +12294,6 @@ class ChatSession:
             persona_tools = snap.tools
             persona_mcp = snap.mcp
             persona_memory = snap.memory
-        preview_text = prompt[:300] + ("..." if len(prompt) > 300 else "")
         header = "\u2699 task_agent (autonomous agent"
         if skill_data:
             # High/critical skills were denied above (principal-load-only), so a
@@ -12240,9 +12306,10 @@ class ChatSession:
             "call_id": call_id,
             "func_name": "task_agent",
             "header": header,
-            "preview": f"    {preview_text}",
+            "preview": f"    {prompt}",
             "needs_approval": True,
             "approval_label": "task_agent",
+            "_shown": ("prompt", "skill", "persona"),
             "execute": self._exec_task,
             "prompt": prompt,
             "model_override": model_override,
@@ -13095,7 +13162,9 @@ class ChatSession:
             first_line = initial_message.splitlines()[0]
             preview_line = first_line[:120] + ("..." if len(first_line) > 120 else "")
             header_bits = [f"\u2699 spawn_workstream: {preview_line}"]
-            preview_body = f"{DIM}{textwrap.indent(initial_message, '    ')}{RESET}"
+            preview_body = (
+                f"{DIM}{textwrap.indent(approval_text.shown(initial_message), '    ')}{RESET}"
+            )
         else:
             header_bits = ["\u2699 spawn idle workstream"]
             preview_body = ""
@@ -13113,6 +13182,8 @@ class ChatSession:
             "preview": preview_body,
             "needs_approval": True,
             "approval_label": "spawn_workstream",
+            "_shown": ("initial_message", "skill", "persona", "target_node"),
+            "_coloured": True,
             "execute": self._exec_spawn_workstream,
             "initial_message": initial_message,
             "skill": skill,
@@ -13321,7 +13392,7 @@ class ChatSession:
             return self._coord_tool_error(call_id, "spawn_batch", first_err or "batch rejected")
 
         header = f"\u2699 spawn_batch: {len(normalised)} children"
-        preview_body = f"{DIM}{chr(10).join(preview_rows)}{RESET}"
+        preview_body = f"{DIM}{approval_text.shown(chr(10).join(preview_rows))}{RESET}"
         return {
             "call_id": call_id,
             "func_name": "spawn_batch",
@@ -13329,6 +13400,7 @@ class ChatSession:
             "preview": preview_body,
             "needs_approval": True,
             "approval_label": "spawn_batch",
+            "_coloured": True,
             "execute": self._exec_spawn_batch,
             "children": normalised,
         }
@@ -13509,7 +13581,7 @@ class ChatSession:
         first_line = message.splitlines()[0]
         preview_line = first_line[:120] + ("..." if len(first_line) > 120 else "")
         header = f"\u2699 send_to_workstream {ws_id}: {preview_line}"
-        preview_body = f"{DIM}{textwrap.indent(message, '    ')}{RESET}"
+        preview_body = f"{DIM}{textwrap.indent(approval_text.shown(message), '    ')}{RESET}"
         # Trust only relaxes own-subtree sends; foreign ws_ids always
         # prompt for approval even under trust.
         needs_approval = True
@@ -13524,6 +13596,8 @@ class ChatSession:
             "preview": preview_body,
             "needs_approval": needs_approval,
             "approval_label": "send_to_workstream",
+            "_shown": ("ws_id", "message"),
+            "_coloured": True,
             "execute": self._exec_send_to_workstream,
             "ws_id": ws_id,
             "message": message,
@@ -13584,6 +13658,7 @@ class ChatSession:
             "preview": "",
             "needs_approval": True,
             "approval_label": "close_workstream",
+            "_shown": ("ws_id",),
             "execute": self._exec_close_workstream,
             "ws_id": ws_id,
             "reason": reason,
@@ -13713,6 +13788,7 @@ class ChatSession:
             "preview": "",
             "needs_approval": True,
             "approval_label": "cancel_workstream",
+            "_shown": ("ws_id",),
             "execute": self._exec_cancel_workstream,
             "ws_id": ws_id,
         }
@@ -13773,6 +13849,7 @@ class ChatSession:
             "preview": "",
             "needs_approval": True,
             "approval_label": "delete_workstream",
+            "_shown": ("ws_id",),
             "execute": self._exec_delete_workstream,
             "ws_id": ws_id,
         }
@@ -14439,6 +14516,7 @@ class ChatSession:
             "preview": preview,
             "needs_approval": True,
             "approval_label": f"skills__load__{name}__{approval_args_digest}",
+            "_shown": ("action", "name", "arguments"),
             "execute": self._exec_skills,
             "action": "load",
             "name": name,
@@ -14557,6 +14635,7 @@ class ChatSession:
             "preview": "\n".join(preview_lines),
             "needs_approval": True,
             "approval_label": f"skills__create__{name}",
+            "_shown": ("action", "name"),
             "execute": self._exec_skills,
             "action": "create",
             "name": name,
@@ -14821,6 +14900,7 @@ class ChatSession:
             "preview": "\n".join(preview_lines),
             "needs_approval": True,
             "approval_label": f"skills__update__{name}",
+            "_shown": ("action", "name"),
             "execute": self._exec_skills,
             "action": "update",
             "name": name,
@@ -14993,6 +15073,7 @@ class ChatSession:
             "preview": "\n".join(preview_lines),
             "needs_approval": True,
             "approval_label": f"skills__{verb}__{name}",
+            "_shown": ("action", "name"),
             "execute": self._exec_skills,
             "action": verb,
             "name": name,
@@ -15160,6 +15241,7 @@ class ChatSession:
             "call_id": call_id,
             "func_name": "tasks",
             "needs_approval": True,
+            "_shown": ("action", "task_id", "status", "child_ws_id"),
             "execute": self._exec_tasks,
             "action": action,
         }
@@ -15828,12 +15910,9 @@ class ChatSession:
         parts = func_name.split("__", 2)
         display = f"{parts[1]}/{parts[2]}" if len(parts) == 3 else func_name
 
-        preview_lines = []
-        for key, val in args.items():
-            val_str = str(val)
-            if len(val_str) > 200:
-                val_str = val_str[:200] + "..."
-            preview_lines.append(f"    {key}: {val_str}")
+        preview_lines = [
+            row for key, val in args.items() for row in approval_text.fields(str(key), val)
+        ]
         preview = "\n".join(preview_lines) if preview_lines else "    (no arguments)"
 
         return {
@@ -15843,6 +15922,7 @@ class ChatSession:
             "preview": preview,
             "needs_approval": True,
             "approval_label": func_name,
+            "_shown": tuple(args),
             "execute": self._exec_mcp_tool,
             "mcp_func_name": func_name,
             "mcp_args": args,
@@ -15938,6 +16018,7 @@ class ChatSession:
             "preview": f"    uri: {uri}",
             "needs_approval": True,
             "approval_label": f"mcp_resource__{self._normalize_resource_uri(uri)}",
+            "_shown": ("uri",),
             "execute": self._exec_read_resource,
             "resource_uri": uri,
             # Pinned at prepare time — see _prepare_mcp_tool.
@@ -16023,10 +16104,9 @@ class ChatSession:
                 "error": "arguments must be a JSON object with string values",
             }
         arguments = {str(k): str(v) for k, v in raw_arguments.items()}
-        preview_parts = [f"    {DIM}name: {name}"]
+        preview_parts = [f"    name: {name}"]
         if arguments:
-            preview_parts.append(f"    arguments: {arguments}")
-        preview_parts.append(RESET)
+            preview_parts += approval_text.fields("arguments", arguments)
         return {
             "call_id": call_id,
             "func_name": "use_prompt",
@@ -16034,6 +16114,7 @@ class ChatSession:
             "preview": "\n".join(preview_parts),
             "needs_approval": True,
             "approval_label": name,
+            "_shown": ("name", "arguments"),
             "execute": self._exec_use_prompt,
             "prompt_name": name,
             "prompt_arguments": arguments,
@@ -18287,6 +18368,7 @@ class ChatSession:
             # different: it RUNS a command, which is exactly what the approval
             # gate is for.
             "needs_approval": action == "experiment",
+            "_shown": ("action",),
             "execute": self._exec_kb,
             "action": action,
             "title": title,
@@ -18491,6 +18573,7 @@ class ChatSession:
             # Checking out a repo writes to the shared workspace volume, so it
             # rides the same approval gate as any other side effect.
             "needs_approval": bool(repo or url),
+            "_shown": ("repo",),
             "execute": self._exec_bind_repo,
             "repo": repo,
             "url": url,
@@ -18650,6 +18733,7 @@ class ChatSession:
             # 'use' and 'add' download toolchains and mutate the shared env
             # registry; detect/list/status are read-only.
             "needs_approval": action in {"use", "add"},
+            "_shown": ("action", "name"),
             "execute": self._exec_setup_env,
             "action": action,
             "name": name,
@@ -18864,10 +18948,11 @@ class ChatSession:
             "repo_id": repo_id,
             "repo_url": repo_url,
             "header": header,
-            "preview": f"    {DIM}{(args.get('message') or '')[:120]}{RESET}",
+            "preview": "",
             # Pushing is outward-facing and hard to take back: it puts code on
             # a remote under someone's name. status only reads.
             "needs_approval": action != "status",
+            "_shown": ("action",),
             "execute": self._exec_publish_work,
             "action": action,
             "message": (args.get("message") or "").strip(),
@@ -19042,16 +19127,17 @@ class ChatSession:
             # approve a call that will be rejected anyway wastes their attention.
             return {"call_id": call_id, "func_name": "dispatch_agent", "error": denial}
         agent = (args.get("agent") or "").strip().lower()
-        preview = task if len(task) <= 200 else task[:200] + "..."
         return {
             "call_id": call_id,
             "func_name": "dispatch_agent",
             "header": f"\U0001f916 dispatch_agent{f' ({agent})' if agent else ''}",
-            "preview": f"    {DIM}{preview}{RESET}",
+            "preview": f"    {DIM}{approval_text.shown(task)}{RESET}",
             # A dispatched agent writes code and runs commands; that is exactly
             # the class of effect the approval gate exists for.  Auto-approve
             # policy is applied centrally by the executor, not here.
             "needs_approval": True,
+            "_shown": ("task", "agent"),
+            "_coloured": True,
             "execute": self._exec_dispatch_agent,
             "task": task,
             "agent": agent,
@@ -19444,15 +19530,15 @@ class ChatSession:
         except (ValueError, TypeError):
             max_polls = 100
 
-        display_cmd = command.split("\n")[0]
         condition_display = f", stop_on={stop_on}" if stop_on else ", on change"
         return {
             "call_id": call_id,
             "func_name": "watch",
             "header": f'\u23f1 watch: "{name}" every {poll_every_str}',
-            "preview": f"    {display_cmd}{condition_display}",
+            "preview": f"{textwrap.indent(command, '    ')}{condition_display}",
             "needs_approval": True,
             "approval_label": "watch",
+            "_shown": ("action", "command", "name", "poll_every", "stop_on"),
             "execute": self._exec_watch,
             "action": "create",
             "command": command,
@@ -20198,31 +20284,45 @@ class ChatSession:
             ]
         return call_id, output
 
-    def _ask_agenda(self, item: dict[str, Any]) -> dict[str, Any] | str:
-        """The device's answer, or the error text, already reported.
+    def _look_or_next(self, item: dict[str, Any]) -> dict[str, Any]:
+        """The device's answer.  *item* then names the device it came from.
 
-        A look goes to another device when this one cannot be read now.  A change
-        never does.
+        A look goes to the next device while one cannot be read now.  A change never
+        does (``any_device``), and any other refusal, such as the person's, is final.
         """
+        action = item["plan"].action
+        try:
+            return self._send_to_device(item, action, 30)
+        except DeviceError as e:
+            if not item["any_device"] or not e.not_now:
+                raise
+            first = e
+        moved = f"{item['device']} could not be read: {computer.line(str(first), 300)}"
+        for other in self._other_devices(item["func_name"], item["device_id"]):
+            there = {
+                "device_id": str(other.get("device_id")),
+                "device": computer.line(other.get("name")),
+            }
+            try:
+                data = self._send_to_device({**item, **there}, action, 30)
+            except DeviceError as e:
+                if e.code == "not_approved":  # the location, which each device needs a yes for
+                    item.setdefault("needs_yes", there)
+                elif not e.not_now:
+                    item.update(there)
+                    raise
+                continue
+            item.update(there, moved=moved)
+            return data
+        raise first
+
+    def _ask_agenda(self, item: dict[str, Any]) -> dict[str, Any] | str:
+        """The device's answer, or the error text, already reported."""
         plan = item["plan"]
         try:
-            return self._send_to_device(item, plan.action, 30)
+            return self._look_or_next(item)
         except DeviceError as e:
             error = e
-        if item["any_device"] and error.code in ("locked", "off", "permission"):
-            for other in self._other_devices(item["func_name"], item["device_id"]):
-                there = {
-                    **item,
-                    "device_id": str(other.get("device_id")),
-                    "device": computer.line(other.get("name")),
-                    "moved": f"{item['device']} could not be read: {computer.line(str(error), 300)}",
-                }
-                try:
-                    data = self._send_to_device(there, plan.action, 30)
-                except DeviceError:
-                    continue
-                item.update(there)
-                return data
         if plan.changes and error.maybe_saved:
             self._agenda_seen.unclear(plan, item["device_id"], item["device"])
         return self._device_failed(item, error, acting=plan.changes, refusal_is_no=True)
@@ -20291,7 +20391,7 @@ class ChatSession:
         call_id, device_id, plan = item["call_id"], item["device_id"], item["plan"]
         try:
             try:
-                data = self._send_to_device(item, plan.action, 30)
+                data = self._look_or_next(item)
             except DeviceError as e:
                 if e.code == "not_approved":
                     self._location_until.pop(device_id, None)
@@ -20304,10 +20404,17 @@ class ChatSession:
             output = places.answer(plan, data, item["device"])
         except (DeviceError, ValueError) as e:
             why = places.why_not(e, item["device"]) if isinstance(e, DeviceError) else str(e)
+            if other := item.get("needs_yes"):
+                self._location_until.pop(other["device_id"], None)
+                if isinstance(e, DeviceError) and e.not_now:
+                    self._location_next = other["device_id"]
+                    why += f". Or call it again: then the user is asked for {other['device']}"
             self._report_tool_result(call_id, "location", f"Error: {why}", is_error=True)
             self._check_cancelled()
             return call_id, f"Error: {why}"
-        self._agenda_seen.device["location"] = device_id
+        if moved := item.get("moved"):
+            output = f"{moved}\n{output}"
+        self._agenda_seen.device["location"] = item["device_id"]
         self._report_tool_result(call_id, "location", output)
         return call_id, output
 

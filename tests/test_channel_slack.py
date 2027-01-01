@@ -804,6 +804,21 @@ class TestWsEventDispatch:
         assert entry.cycle_id == "cyc-1"
         assert entry.call_ids == frozenset({"c-1"})
 
+    def test_approval_shows_the_whole_call(self) -> None:
+        from pebble.channels.slack.routes import SlackRoute
+        from pebble.sdk.events import ApproveRequestEvent
+
+        route = SlackRoute(channel="C1", user_id="U12345", thread_ts="123.456")
+        command = "echo " + "a" * 700 + "; MY_TOKEN=$(touch /tmp/x)"
+        for text, whole in ((command, True), (command * 5, False)):
+            bot, client = self._make_ws_bot()
+            item = {"call_id": "c", "func_name": "bash", "header": text, "needs_approval": True}
+            event = ApproveRequestEvent(ws_id="ws-1", cycle_id="cyc-1", items=[item])
+            _run(bot._on_ws_event("ws-1", route, event))  # type: ignore[attr-defined]
+            shown = client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+            assert (text in shown) is whole
+            assert ("Too long to show here" in shown) is not whole
+
     def test_intent_verdict_updates_approval_message(self) -> None:
         from pebble.channels.slack.bot import PendingApproval
         from pebble.channels.slack.routes import SlackRoute

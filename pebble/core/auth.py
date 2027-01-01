@@ -1564,7 +1564,8 @@ def authenticate_websocket(websocket: Any, *, audience: str, cookie_name: str) -
 def login_user_ids(request: Request, *, audience: str, cookie_name: str) -> set[str]:
     """Who the request's logins belong to: the ``Authorization`` header's and the cookie's.
 
-    For the public auth paths, where the middleware looks at no login.
+    For the public auth paths, where the middleware looks at no login.  An API token is
+    none, so it is not looked up; a login that was made with one is.
     """
     tokens = (
         _extract_bearer(request.headers.get("authorization")),
@@ -1575,7 +1576,6 @@ def login_user_ids(request: Request, *, audience: str, cookie_name: str) -> set[
             token,
             jwt_secret=getattr(request.app.state, "jwt_secret", ""),
             jwt_audience=audience,
-            storage=getattr(request.app.state, "auth_storage", None),
         )
         for token in tokens
         if token

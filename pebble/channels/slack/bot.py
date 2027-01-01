@@ -35,7 +35,7 @@ from slack_bolt.async_app import AsyncApp
 from slack_sdk.web.async_client import AsyncWebClient
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
-from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message
+from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message, whole_call
 from pebble.channels._routing import (
     ChannelRouter,
     get_cycle_entry,
@@ -74,7 +74,6 @@ _GREETING = "Hey! Let me know what I can help with."
 # and the "+N more" suffix; cap each preview individually so a single huge
 # tool can't crowd out the rest of a multi-tool batch.
 _APPROVAL_TEXT_BUDGET: int = 2700
-_APPROVAL_PER_ITEM_PREVIEW: int = 600
 
 # Inbound-message limits — one user can't exhaust the LLM budget on
 # their own.
@@ -1250,17 +1249,11 @@ class TurnstoneSlackBot:
             raw_name = item.get("approval_label") or item.get("func_name") or "tool"
             name = raw_name.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-            raw_preview = item.get("preview", "")
-            preview = (
-                _sanitize_slack_preview(raw_preview, max_length=_APPROVAL_PER_ITEM_PREVIEW)
-                if raw_preview
-                else ""
-            )
-            if item.get("exact"):
-                # What is typed is what gets approved, so never a shortened version.
-                preview = _sanitize_slack_preview(raw_preview, max_length=len(raw_preview) * 6)
-                if len(preview) > _APPROVAL_TEXT_BUDGET // 2:
-                    preview = TOO_LONG_TO_SHOW
+            # What is shown is what gets approved, so never a shortened version.
+            full = whole_call(item)
+            preview = _sanitize_slack_preview(full, max_length=len(full) * 6)
+            if len(preview) > _APPROVAL_TEXT_BUDGET // 2:
+                preview = TOO_LONG_TO_SHOW
 
             line = f"• *{name}*\n```{preview}```" if preview else f"• *{name}*"
             # +1 for the join newline
@@ -1271,7 +1264,9 @@ class TurnstoneSlackBot:
             body_len += len(line) + 1
 
         if truncated_items > 0:
-            tool_lines.append(f"_…and {truncated_items} more (preview truncated)_")
+            tool_lines.append(
+                f"_…and {truncated_items} more. Read them in pebble before you approve._"
+            )
 
         why = [f"_{self.router.why_asks(ws_id)}_"] if self.config.auto_approve else []
         blocks = [

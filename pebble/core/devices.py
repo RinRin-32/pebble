@@ -91,6 +91,16 @@ class DeviceError(Exception):
         return self.unclear and (self.code == "stopped" or not self.answered)
 
     @property
+    def not_now(self) -> bool:
+        """The device cannot be read at the moment, and nobody said no: another one may."""
+        if self.detail.startswith("Stopped"):
+            # The apps say "off" too when the person takes access away during a look.
+            return False
+        return self.code in ("locked", "off", "permission") or (
+            self.code == "disconnected" and self.undone
+        )
+
+    @property
     def answered(self) -> bool:
         """The device itself said that it did not work out."""
         return self.code in (

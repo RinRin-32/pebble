@@ -496,12 +496,17 @@ export function buildConvRow(item, opts) {
 // Bash `$ cmd` line + optional unified-diff preview (interactive tool rows).
 // Returns a fragment to append into a .conv-row after the call line.  Lifts
 // buildToolDiv's header-clean + diff-parse; textContent only.
-export function buildConvCmd(item) {
+// `waiting`: a person is asked about this call right now, so nothing of it is
+// masked or left out.  The server has already spelled out hidden characters.
+export function buildConvCmd(item, waiting) {
   item = item || {};
   const frag = document.createDocumentFragment();
-  // `exact`: a person approves this very text (typing, an address), so nothing
-  // in it may be masked.  The server has already spelled out hidden characters.
-  const clean = item.exact ? (s) => s : (s) => redactCredentials(stripAnsi(s));
+  // `exact` texts (typing, an address) are never masked, also not afterwards.
+  const clean = item.exact
+    ? (s) => s
+    : waiting
+      ? stripAnsi
+      : (s) => redactCredentials(stripAnsi(s));
   const headerText = stripAnsi(item.header || "");
   const cleaned = headerText.replace(/^[^\s]+\s+\w+:\s*/, "");
   const cmdText = cleaned || headerText;
@@ -522,17 +527,16 @@ export function buildConvCmd(item) {
     const diff = document.createElement("div");
     diff.className = "conv-row-diff";
     // The preview is uncapped upstream (a whole multiline command / one line
-    // per edited line) — cap what we RENDER: past ~400 lines the preview
-    // carries no decision value, the DOM cost is ~2 nodes/line in every
-    // transcript row, and an argument-spread append of an unbounded node
-    // list can throw RangeError mid-paint (engines cap spread arity around
-    // 65k args), killing the tool card — and the approval gate — for the
-    // batch.  Appended incrementally for the same reason.
+    // per edited line).  Once nobody has to decide on it any more, cap what we
+    // RENDER: the DOM cost is ~2 nodes/line in every transcript row.  Appended
+    // one by one: spreading an unbounded node list into append() can throw
+    // RangeError mid-paint and kill the card, and with it the approval gate.
     // Redact credentials ONCE on the full text before splitting, rather than
     // running 7 regex sweeps per line (~2800 passes at 400 lines).
     const MAX_PREVIEW_LINES = 400;
     let lines = clean(item.preview).split("\n");
-    const omitted = lines.length - MAX_PREVIEW_LINES;
+    const total = lines.length;
+    const omitted = waiting ? 0 : total - MAX_PREVIEW_LINES;
     if (omitted > 0) lines = lines.slice(0, MAX_PREVIEW_LINES);
     lines.forEach((line, i) => {
       if (i > 0) diff.appendChild(document.createTextNode("\n"));
@@ -558,14 +562,50 @@ export function buildConvCmd(item) {
     // preview is partial.  Its own neutral class (not .conv-diff-warn):
     // an omission is informational, not a command warning, and raw --warn
     // fails AA on the light panel background.
-    if (omitted > 0) {
+    // A waiting card has all of it in the box, and says so when it has to be
+    // scrolled.  Long lines wrap, so they count as several.
+    const rows = lines.reduce((n, l) => n + 1 + Math.floor(l.length / 80), 0);
+    const note =
+      omitted > 0
+        ? "… " + omitted + " more preview lines not shown"
+        : waiting && rows > VISIBLE_ROWS
+          ? "Scroll to read all of it (" +
+            total +
+            (total === 1 ? " line, " : " lines, ") +
+            item.preview.length +
+            " characters)"
+          : "";
+    if (note) {
       const more = document.createElement("div");
       more.className = "conv-diff-omit";
-      more.textContent = "… " + omitted + " more preview lines not shown";
+      more.textContent = note;
       frag.appendChild(more);
     }
   }
   return frag;
+}
+
+// About what the 240px box of .conv-row-diff holds.
+const VISIBLE_ROWS = 12;
+
+export function dropConvCmd(row) {
+  Array.from(row.children).forEach((el) => {
+    if (/^conv-(row-cmd|row-diff|diff-omit)$/.test(el.className)) el.remove();
+  });
+}
+
+// Draw the command of a row again: in full when a person is asked about it,
+// masked once it is decided.
+export function showConvCmd(row, item, waiting) {
+  dropConvCmd(row);
+  row
+    .querySelector(".conv-row-call")
+    .after(buildConvCmd(item, waiting && isWaiting(item)));
+}
+
+// Whether a person has to answer for this call of an approval request.
+export function isWaiting(item) {
+  return !!(item && item.needs_approval && !item.error);
 }
 
 // Verdict badge (.conv-verdict) + expandable detail.  verdict: the judge /
