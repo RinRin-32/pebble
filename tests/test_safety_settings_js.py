@@ -359,6 +359,44 @@ def test_an_error_of_the_server_points_at_its_field() -> None:
     assert run["bad"] == "true" and "arg_patterns[0]: bad" in run["text"]
 
 
+_RULE_FIELDS = [
+    ("Tool", '"x"', {"tool_pattern": "x"}),
+    ("Fits when one of these is found", '"rm /"', {"arg_patterns": ["rm /"]}),
+    ("Advice", '"review"', {"recommendation": "review"}),
+    ("Risk", '"high"', {"risk_level": "high"}),
+    ("Order", '"high"', {"tier": "high"}),
+    ("How sure", '"0.5"', {"confidence": 0.5}),
+    ("What the step does", '"Runs"', {"intent_template": "Runs"}),
+    ("Why it is risky", '"Worse"', {"reasoning_template": "Worse"}),
+]
+_PATTERN_FIELDS = [
+    ("Looks for", '"encoded_payloads"', {"category": "encoded_payloads"}),
+    ("Risk", '"low"', {"risk_level": "low"}),
+    ("Pattern", '"pk-"', {"pattern": "pk-"}),
+    ("What the warning says", '"B"', {"annotation": "B"}),
+    ("Shown in its place", '"token"', {"redact_label": "token"}),
+    ("Capital letters do not matter", None, {"pattern_flags": "DOTALL"}),
+    ("^ and $ fit at every line", None, {"pattern_flags": "IGNORECASE,MULTILINE,DOTALL"}),
+    ("A dot also fits a line break", None, {"pattern_flags": "IGNORECASE"}),
+    ("Black it out", None, {"is_credential": False}),
+]
+
+
+@pytest.mark.parametrize(
+    ("page", "field", "value", "changed"),
+    [("steps-rm-root", *f) for f in _RULE_FIELDS] + [("results-keys", *f) for f in _PATTERN_FIELDS],
+)
+def test_each_change_alone_is_saved(
+    page: str, field: str, value: str | None, changed: dict[str, Any]
+) -> None:
+    """None: a switch is turned over."""
+    change = f"await set({field!r}, {value});" if value else f"await tick({field!r});"
+    run = _run("safety-" + page, change + 'await press("Save");')
+    ((_, _, body),) = run["sent"]
+    before = _rule() | {"arg_patterns": ["rm /", " x{2}"]} if "steps" in page else _pattern()
+    assert {k: v for k, v in body.items() if v != before[k]} == changed
+
+
 def test_saving_without_a_change_stores_nothing() -> None:
     """Else each built-in one that was only looked at would miss what a new pebble improves."""
     rules = [
