@@ -120,7 +120,7 @@ Both `TurnstoneConsole` (sync) and `AsyncTurnstoneConsole` (async) expose:
 
 SSE events are deserialized into typed dataclasses. Use `event.type` to discriminate.
 
-The server sends more types than there are classes; those arrive as a plain `ServerEvent`.
+The server sends more types than there are classes; those arrive as a plain `ServerEvent` with only `type` and `ws_id`.
 All of them are in the [API reference](api-reference.md#all-events).
 
 **Per-workstream events** (from `stream_events(ws_id)`):
