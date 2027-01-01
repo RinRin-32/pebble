@@ -475,6 +475,7 @@ Only when they apply:
 | `auto_approved`, `auto_approve_reason` | bool, string | it runs without asking, and why |
 | `approver` | string | only this user may approve; others may deny |
 | `every_time` | bool | do not offer "always" |
+| `complete` | bool | `true`: nothing of the call was left out of `header` and `preview`. Without it, a name may be shortened (browser, Mac, calendar, reminders, location), or pebble is older |
 | `exact` | bool | show the text as it is, also afterwards; do not hide what looks like a secret |
 | `grant` | string | for the device that carries the step out; nothing to show |
 | `parent_call_id` | string | the call that started the sub-agent |

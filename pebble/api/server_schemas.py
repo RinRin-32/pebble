@@ -333,6 +333,8 @@ class PendingApprovalItem(BaseModel):
     preview: str = ""
     # The preview is the very text being approved: show it in full, unmasked.
     exact: bool = False
+    # Header and preview leave out nothing of the call. Not promised when false.
+    complete: bool = False
     func_name: str = ""
     approval_label: str = ""
     needs_approval: bool = False

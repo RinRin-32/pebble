@@ -23,7 +23,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   spelled out. A long text can be scrolled to its end, and the card says so. After the
   answer and in the history, credentials are masked. Discord and Slack show the whole call,
   or say that it is too long to show; then it can only be refused there, and approved in
-  pebble. The safety check gets the same arguments as the person.
+  pebble. The safety check gets the same arguments as the person. Apps can tell such a card
+  by `complete: true` on its items. The card of a file change also says when the
+  line break at the end is added, removed or missing.
 - **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
   full access".** Without it the answer is 403. **Check after the update:** schedules with
   "Auto-approve tool calls" stop running until the person who made them has the right (the
@@ -483,6 +485,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Fixed
 
+- **A coding agent told not to continue its last session** did so anyway when the model sent
+  the "false" as text, while the card said false.
 - **A long first message arrives whole.** When a chat was started through the console, the
   message was cut after 4,096 characters without a word, and so was what a schedule asks the
   agent to do. Schedules saved before with a longer text keep the short one: save them again.

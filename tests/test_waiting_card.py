@@ -11,7 +11,8 @@ import pytest
 
 from pebble.channels._formatter import TOO_LONG_TO_SHOW, format_approval_request
 from pebble.core import approval_text
-from pebble.core.session_ui_base import SessionUIBase
+from pebble.core.session import _OWN_CARD
+from pebble.core.session_ui_base import ApprovalCycle, SessionUIBase
 from pebble.core.tools import TOOLS
 from tests._session_helpers import make_session
 from tests.test_judge import _make_judge
@@ -81,9 +82,171 @@ def test_an_mcp_call_is_shown_whole(chat: Any) -> None:
     client.is_mcp_tool.return_value = True
     chat._mcp_client = client
     nested = {"rows": [{"sql": f"select 1;\n{LONG}"}], "dry_run": False, "n": 0}
-    text = _text(_card(chat, "mcp__db__run", **nested))
-    assert LONG in text and "rows 1 sql:" in text
+    card = _card(chat, "mcp__db__run", **nested)
+    text = _text(card)
+    assert card["complete"] is True and LONG in text and "rows 1 sql:" in text
     assert "dry_run: false" in text and "n: 0" in text
+
+
+def _long(name: str) -> str:
+    return f"{name} {'x' * 5000} end of {name}\nsecond line of {name}"
+
+
+# What a tool needs to get as far as a card; every other argument is a long text.
+NEEDS: dict[str, dict[str, Any]] = {
+    "diff_file": {"path_b": None},
+    "edit_file": {"edits": None, "near_line": None},
+    "memory": {"name": "a_name"},
+    "notify": {"channel_type": None, "channel_id": None, "message": "m" * 1900 + " the end"},
+    "open_preview": {"target": "https://a.example/" + "b" * 500},
+    "spawn_batch": {"children": [{"initial_message": _long("child"), "name": _long("kid")}]},
+    "skills": {"name": "a skill", "temperature": 1},
+    "spawn_workstream": {"persona": "poet", "skill": "rhyme", "name": "kid", "target_node": "n 1"},
+    "task_agent": {"persona": "poet", "skill": "rhyme", "model": "big one"},
+    "tts": {"text": "t" * 4900 + " the end"},
+    "watch": {"poll_every": "60s", "stop_on": "True"},
+    "web_fetch": {"url": "https://a.example/" + "b" * 500},
+}
+
+
+def _arguments(tool: str, properties: dict[str, Any], action: str | None) -> dict[str, Any]:
+    args: dict[str, Any] = {}
+    for name, schema in properties.items():
+        kind = schema.get("type")
+        if name == "action":
+            args[name] = action
+        elif name in NEEDS.get(tool, {}):
+            args[name] = NEEDS[tool][name]
+        elif schema.get("enum"):
+            args[name] = schema["enum"][0]
+        elif kind == "array":
+            args[name] = [f"{name} {i} {'y' * 200}" for i in range(20)]
+        elif kind in ("integer", "number"):
+            args[name] = 7
+        else:
+            args[name] = {"boolean": True, "object": {"k": _long(name)}}.get(kind, _long(name))
+    return {name: value for name, value in args.items() if value is not None}
+
+
+def _lines(value: Any) -> list[str]:
+    if isinstance(value, dict):
+        return [line for v in value.values() for line in _lines(v)]
+    if isinstance(value, list):
+        return [line for v in value for line in _lines(v)]
+    return value.split("\n") if isinstance(value, str) else []
+
+
+@pytest.fixture
+def able(chat: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
+    """A chat that has all tools and rights, where every call asks."""
+    skill = {"template_id": "s1", "name": "rhyme", "content": "c", "enabled": True}
+    persona = {"name": "poet", "base_prompt": "p"}
+    storage = MagicMock()
+    storage.get_prompt_template_by_name.return_value = skill
+    storage.list_watches_for_ws.return_value = []
+    for target in ("pebble.core.session", "pebble.core.storage._registry"):
+        monkeypatch.setattr(f"{target}.get_storage", lambda: storage)
+    monkeypatch.setattr("pebble.core.session.get_skill_by_name", lambda *_args: skill)
+    monkeypatch.setattr(
+        "pebble.core.session.resolve_persona_for_kind", lambda *_args: (persona, "")
+    )
+    monkeypatch.setattr("pebble.core.auth.user_has_permission", lambda *_args: True)
+    chat._registry = MagicMock()
+    chat.skill = skill
+    path = tmp_path / "f"
+    path.write_text(_long("old_string"))
+    chat._current_read_files.add(str(path.resolve()))
+    chat._coord_client = MagicMock()
+    chat._mcp_client = MagicMock()
+    chat._mcp_client.is_mcp_tool.return_value = False
+    monkeypatch.setitem(NEEDS["edit_file"], "path", str(path))
+    monkeypatch.setattr("pebble.core.places.carries", lambda *_args: True)
+    return chat
+
+
+@pytest.mark.parametrize("tool", TOOLS, ids=lambda t: t["function"]["name"])
+def test_a_card_is_complete_only_if_nothing_was_left_out(able: Any, tool: Any) -> None:
+    name, properties = tool["function"]["name"], tool["function"]["parameters"]["properties"]
+    marked = []
+    for action in properties.get("action", {}).get("enum") or [None]:
+        args = _arguments(name, properties, action)
+        able.skill["enabled"] = action != "enable"
+        item = able._safe_prepare_tool(_call(name, json.dumps(args)))
+        [card] = SessionUIBase._serialize_approval_items([item])
+        # Nothing is passed over, except where the card makes no promise anyway.
+        assert name in _OWN_CARD or not card["error"], (action, card["error"])
+        assert ("complete" in card) == (name not in _OWN_CARD and card["needs_approval"])
+        if "complete" in card:
+            marked.append(action)
+            assert card["complete"] is True
+            text = _text(card)
+            texts = {k: v for k, v in args.items() if not properties[k].get("enum")}
+            for line in _lines(texts):
+                assert line in text, (action, line[:40])
+    assert bool(marked) == (name not in _OWN_CARD)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("# check\n", "# check", "the line break at the end is removed"),
+        ("# check", "# check\n", "the line break at the end is added"),
+        ("# check\n", "", "the line break at the end is removed"),
+        ("# check\n", "# look\n", ""),
+        ("# check\n\n", "# check\n", "    - \n"),
+    ],
+)
+def test_a_line_break_at_the_end_of_an_edit_is_seen(
+    chat: Any, tmp_path: Any, old: str, new: str, said: str
+) -> None:
+    path = tmp_path / "f"
+    path.write_text("# check\n\nrun()\n")
+    chat._current_read_files.add(str(path.resolve()))
+    path.write_text(f"{old}run()\n")
+    from pebble.core.session import GREEN, RED, RESET, YELLOW
+
+    text = _card(chat, "edit_file", path=str(path), old_string=old, new_string=new)["preview"]
+    for colour in filter(None, (GREEN, RED, RESET, YELLOW)):
+        text = text.replace(colour, "")
+    assert said in text and ("line break" in text) == ("line break" in said)
+
+
+def test_a_file_without_a_line_break_at_the_end_says_so(chat: Any, tmp_path: Any) -> None:
+    for content, said in (("a\nb", True), ("a\nb\n", False), ("", False)):
+        card = _card(chat, "write_file", path=str(tmp_path / "f"), content=content)
+        assert ("no line break at the end" in card["header"]) == said
+
+
+@pytest.mark.parametrize(("sent", "runs"), [("false", False), ("true", True), (True, True)])
+def test_a_coding_agent_goes_on_only_if_the_card_says_so(
+    chat: Any, monkeypatch: pytest.MonkeyPatch, sent: Any, runs: bool
+) -> None:
+    monkeypatch.setattr(chat, "_code_dispatch_denied", lambda: "")
+    call = _call("dispatch_agent", json.dumps({"task": "t", "continue_session": sent}))
+    item = chat._safe_prepare_tool(call)
+    assert item["continue_session"] is runs
+    assert f"continue_session: {str(runs).lower()}" in item["preview"]
+
+
+@pytest.mark.parametrize("tool", sorted(_OWN_CARD))
+def test_a_card_of_its_own_makes_no_promise(chat: Any, tool: str, monkeypatch: Any) -> None:
+    """Names in them may be shortened. Also if the preparer claims otherwise."""
+    item = {"func_name": tool, "header": "h", "needs_approval": True, "complete": True}
+    monkeypatch.setattr(chat, f"_prepare_{tool}", lambda _id, _args: dict(item), raising=False)
+    monkeypatch.setattr(chat, "_prepare_agenda", lambda *_args: dict(item))
+    assert "complete" not in _card(chat, tool)
+
+
+def test_the_mark_is_there_after_a_reload_and_for_a_child(chat: Any) -> None:
+    """Both are made from the card the chat keeps."""
+    ui = SessionUIBase("ws-1")
+    whole = _card(chat, "bash", command="ls")
+    other = {key: value for key, value in whole.items() if key != "complete"}
+    for items in ([whole], [other]):
+        cycle = ApprovalCycle(items, {"cycle_id": "c", "items": items}, None)
+        ui._approval_cycles = {"c": cycle}
+        [detail] = ui.serialize_pending_approval_details()
+        assert detail["items"][0].get("complete") == items[0].get("complete")
 
 
 def test_a_tool_that_forgets_an_argument_still_shows_it(chat: Any, monkeypatch: Any) -> None:
