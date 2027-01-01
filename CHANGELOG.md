@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **An approval card that waits shows all that will run.** Every argument is there in full,
+  also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are
+  spelled out. A long text can be scrolled to its end, and the card says so. After the
+  answer and in the history, credentials are masked as before. Discord and Slack show the
+  whole call or say that it is too long to show there.
 - **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
   full access".** Without it the answer is 403. **Check after the update:** schedules with
   "Auto-approve tool calls" stop running until the person who made them has the right (the

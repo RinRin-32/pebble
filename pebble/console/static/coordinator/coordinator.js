@@ -35,6 +35,10 @@ import {
   maxSeverityItem,
   buildConvBatchShell,
   buildConvRow,
+  buildConvCmd,
+  dropConvCmd,
+  isWaiting,
+  showConvCmd,
   buildConvVerdict,
   buildConvWarning,
   buildConvActions,
@@ -1214,11 +1218,20 @@ function createCoordinatorPane(root, wsId, opts) {
     }
   }
 
-  function _renderBatchRow(item, indexLabel) {
+  // A call that waits for an answer is shown in full; one line, masked, is
+  // enough before and afterwards.
+  function _showCall(row, item, waiting) {
+    row.classList.toggle("conv-row--waiting", waiting);
+    if (waiting) showConvCmd(row, item, true);
+    else dropConvCmd(row);
+  }
+
+  function _renderBatchRow(item, indexLabel, waiting) {
     const row = buildConvRow(item, {
       indexLabel: indexLabel || "",
       argsText: _formatBatchArgs(item),
     });
+    _showCall(row, item, !!waiting && isWaiting(item));
     // Apply status pills + data-needs-approval through the shared helper so
     // initial render and upgrade-in-place can't drift.
     _refreshRowStatus(row, item);
@@ -1505,6 +1518,9 @@ function createCoordinatorPane(root, wsId, opts) {
     batch.removeAttribute("aria-label");
     const actions = batch.querySelector(".conv-actions");
     if (actions) actions.replaceWith(_buildStatusPill(opts));
+    for (const entry of toolRows.values()) {
+      if (entry.batch === batch) _showCall(entry.row, null, false);
+    }
     if (activeBatch === batch) activeBatch = null;
   }
 
@@ -1647,6 +1663,8 @@ function createCoordinatorPane(root, wsId, opts) {
         // do).  Preserves runtime tool_result errors via the
         // .conv-row-result--error marker.
         _refreshRowStatus(entry.row, it);
+        if (opts.pending) _showCall(entry.row, it, isWaiting(it));
+        else if (opts.auto) _showCall(entry.row, it, false);
         const cached = judgeVerdicts.get(it.call_id);
         const v = it.judge_verdict || it.heuristic_verdict || cached;
         if (v) {
@@ -1711,7 +1729,7 @@ function createCoordinatorPane(root, wsId, opts) {
     const renderedRows = [];
     items.forEach((it, idx) => {
       const idxLabel = indexLabel(idx, items.length);
-      const row = _renderBatchRow(it, idxLabel);
+      const row = _renderBatchRow(it, idxLabel, opts.pending);
       batch.appendChild(row);
       renderedRows.push(row);
       if (it.call_id) {
@@ -3534,12 +3552,7 @@ function createCoordinatorPane(root, wsId, opts) {
       p.textContent = v.intent_summary;
       sub.appendChild(p);
     }
-    if (item.preview) {
-      const pre = document.createElement("pre");
-      pre.className = "approval-preview";
-      pre.textContent = item.preview;
-      sub.appendChild(pre);
-    }
+    sub.appendChild(buildConvCmd(item, isWaiting(item)));
     return sub;
   }
 
@@ -3764,7 +3777,8 @@ function createCoordinatorPane(root, wsId, opts) {
         risk === "crit" ||
         risk === "critical" ||
         rec === "deny" ||
-        longPreview;
+        longPreview ||
+        items.length > 1; // one yes runs them all
       if (evidence.length > 0 || longReasoning || items.length > 1) {
         const disclosure = document.createElement("details");
         disclosure.className = "approval-disclosure";
@@ -3814,12 +3828,7 @@ function createCoordinatorPane(root, wsId, opts) {
     }
 
     // Preview \u2014 what's actually being run for the primary item.
-    if (primary.preview) {
-      const pre = document.createElement("pre");
-      pre.className = "approval-preview";
-      pre.textContent = primary.preview;
-      block.appendChild(pre);
-    }
+    block.appendChild(buildConvCmd(primary, isWaiting(primary)));
 
     // Action row: Deny + Approve.  Buttons are addEventListener-bound
     // (not inline onclick) since the row is dynamically created and

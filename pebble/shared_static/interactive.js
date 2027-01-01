@@ -30,6 +30,8 @@ import {
   buildConvBatchShell,
   buildConvRow,
   buildConvCmd,
+  isWaiting,
+  showConvCmd,
   buildConvVerdict,
   buildConvWarning,
   buildConvActions,
@@ -733,7 +735,9 @@ class Pane {
         item.judge_verdict || item.heuristic_verdict || item.verdict;
       // First, so a long command cannot push the warning out of sight.
       if (verdict) calls.appendChild(buildConvVerdict(verdict));
-      calls.appendChild(buildToolDiv(item, indexLabel(idx, items.length)));
+      calls.appendChild(
+        buildToolDiv(item, indexLabel(idx, items.length), true),
+      );
     });
     const names = alwaysApproveNames(items);
     const approveBlocked = approveBlockedFor(items);
@@ -3570,7 +3574,9 @@ class Pane {
 
     let glowRec = null;
     items.forEach((item, idx) => {
-      block.appendChild(buildToolDiv(item, indexLabel(idx, items.length)));
+      block.appendChild(
+        buildToolDiv(item, indexLabel(idx, items.length), !autoApproved),
+      );
       const verdict =
         item.judge_verdict || item.heuristic_verdict || item.verdict;
       if (verdict) {
@@ -3692,6 +3698,8 @@ class Pane {
       if (approved) this._browserStarted(entry.items);
     }
 
+    _showCalls(entry, false);
+
     this._syncApprovalState();
     this._proc.refresh();
     if (!this.pendingApproval && this._mayMoveFocus()) this.inputEl.focus();
@@ -3728,6 +3736,7 @@ class Pane {
           );
         }
         removed.forEach(([el, actions]) => el.appendChild(actions));
+        _showCalls(entry, true);
         this.approvalCycles.set(id, entry);
         this._syncApprovalState();
         this._proc.refresh();
@@ -3787,6 +3796,7 @@ class Pane {
         card.body.appendChild(row);
       }
       if (mode === "approve") {
+        showConvCmd(row, item, true);
         const verdict =
           item.judge_verdict || item.heuristic_verdict || item.verdict;
         if (verdict) {
@@ -4816,7 +4826,19 @@ function replaceVerdict(badge, verdict) {
   badge.replaceWith(buildConvVerdict(verdict, { judgePending: false }));
 }
 
-function buildToolDiv(item, indexLabel) {
+// The commands of an approval: in full while it waits, masked afterwards.
+function _showCalls(entry, waiting) {
+  entry.blockEls.forEach((el) => {
+    const rows = el.matches(".conv-row") ? [el] : el.querySelectorAll(".conv-row");
+    rows.forEach((row) => {
+      const id = row.dataset.callId;
+      const item = id && entry.items.find((it) => it.call_id === id);
+      if (item) showConvCmd(row, item, waiting);
+    });
+  });
+}
+
+function buildToolDiv(item, indexLabel, waiting) {
   // Tool row for the converged card: the shared call line (name + auto tag)
   // plus the bash `$ cmd` / diff preview.  data-func-name is stamped for the
   // append-time finders (buildConvRow already stamps data-call-id/-tool-name).
@@ -4824,7 +4846,7 @@ function buildToolDiv(item, indexLabel) {
   // as a label, not hidden calls (mirrors the coordinator).
   const row = buildConvRow(item, indexLabel ? { indexLabel } : {});
   row.dataset.funcName = item.func_name || "";
-  row.appendChild(buildConvCmd(item));
+  row.appendChild(buildConvCmd(item, waiting && isWaiting(item)));
   return row;
 }
 

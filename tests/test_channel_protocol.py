@@ -101,12 +101,12 @@ class TestFormatApprovalRequest:
         assert "`tool_a`" in result
         assert "`tool_b`" in result
 
-    def test_long_arguments_truncated(self) -> None:
-        long_args = "x" * 500
-        items = [{"function": {"name": "fn", "arguments": long_args}}]
-        result = format_approval_request(items)
-        # The result should be shorter than the original args.
-        assert len(result) < 500
+    def test_long_arguments_are_whole_or_named_as_too_long(self) -> None:
+        for size, whole in ((500, True), (5000, False)):
+            items = [{"function": {"name": "fn", "arguments": "x" * size}}]
+            result = format_approval_request(items)
+            assert ("x" * size in result) is whole
+            assert ("Too long to show here" in result) is not whole
 
     def test_server_sse_format(self) -> None:
         """Items from the server SSE use func_name/preview, not function.name."""
