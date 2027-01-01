@@ -339,10 +339,11 @@ def discord(monkeypatch: pytest.MonkeyPatch) -> Any:
     package = importlib.import_module("pebble.channels.discord")
     for name in ("cog", "views"):  # loaded with the stand-in, and not left behind
         full = f"pebble.channels.discord.{name}"
-        monkeypatch.delitem(sys.modules, full, raising=False)
-        # The import also puts it on the package, so that is undone as well.
+        # Both places an import fills, noted before it does.
+        monkeypatch.setitem(sys.modules, full, None)
         monkeypatch.setattr(package, name, None, raising=False)
-        monkeypatch.setitem(sys.modules, full, importlib.import_module(full))
+        del sys.modules[full]
+        importlib.import_module(full)
     return fake
 
 
