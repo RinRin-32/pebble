@@ -109,6 +109,10 @@ def test_hidden_characters_in_other_cards(chat: Any, tmp_path: Any) -> None:
     chat._current_read_files.add(str(path.resolve()))
     edit = _card(chat, "edit_file", path=str(path), old_string="old", new_string=HIDDEN)
     fetch = _card(chat, "web_fetch", url="https://a.example/", question=HIDDEN)
+    assert (
+        r"\u202e"
+        in _card(chat, "web_fetch", url="https://a.example/\u202e", question="q")["header"]
+    )
     for card in (edit, fetch):
         assert r"ok \u202e\u200b\x1b[2m # \x1b[31mrm" in card["preview"]
 
