@@ -8,6 +8,7 @@ tool-approval requests and rich media embeds for platforms that support them
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -96,7 +97,14 @@ def chunk_message(text: str, max_length: int = 2000) -> list[str]:
 
 # Said in place of a text that does not fit, instead of showing only its start.
 TOO_LONG_TO_SHOW = "Too long to show here. Read it in pebble before you approve."
-_EXACT_CHARS = 3000  # all of them together; a Discord embed holds 4096
+_CARD_CHARS = 3000  # all of them together; a Discord embed holds 4096
+_COLOUR = re.compile("\x1b\\[[0-9;]*m")
+
+
+def whole_call(item: dict[str, Any]) -> str:
+    """All that one call of an approval request will do, as the server describes it."""
+    parts = (str(item.get("header") or ""), str(item.get("preview") or ""))
+    return str(_COLOUR.sub("", "\n".join(p for p in parts if p)))
 
 
 def format_approval_request(items: list[dict[str, Any]]) -> str:
@@ -107,7 +115,7 @@ def format_approval_request(items: list[dict[str, Any]]) -> str:
     ``function.name`` format for compatibility.
     """
     lines: list[str] = ["**Tool approval required:**"]
-    room = _EXACT_CHARS
+    room = _CARD_CHARS
     for item in items:
         # Server SSE format: top-level func_name / preview
         name = item.get("func_name") or item.get("approval_label", "")
@@ -115,28 +123,21 @@ def format_approval_request(items: list[dict[str, Any]]) -> str:
             # Fallback: nested function.name (SDK / older format)
             func = item.get("function", {})
             name = func.get("name", "unknown")
-        preview = item.get("preview", "")
-        if not preview:
+        full = whole_call(item)
+        if not full:
             args = item.get("function", {}).get("arguments", "")
-            if isinstance(args, dict):
-                args = json.dumps(args, ensure_ascii=False)
-            preview = str(args)
-        preview = truncate(preview)
-        header = item.get("header", "")
-        if item.get("exact"):
-            # What is typed is what gets approved, so never a shortened version.
-            full = str(item.get("preview", "")).replace("```", "``\u200b`")
-            if len(full) > room:
-                full = TOO_LONG_TO_SHOW
-            else:
-                room -= len(full)
-            lines.append(f"\u2022 `{name}`:\n```\n{full}\n```")
-        elif header:
-            lines.append(f"\u2022 `{name}`: {header}")
-        elif preview:
-            lines.append(f"\u2022 `{name}`: {preview}")
-        else:
+            full = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
+        if not full:
             lines.append(f"\u2022 `{name}`")
+            continue
+        # What is shown is what gets approved, so never a shortened version, and in
+        # a code block, where no mark-up can hide a part of it.
+        full = full.replace("```", "``\u200b`")
+        if len(full) > room:
+            full = TOO_LONG_TO_SHOW
+        else:
+            room -= len(full)
+        lines.append(f"\u2022 `{name}`:\n```\n{full}\n```")
     return "\n".join(lines)
 
 

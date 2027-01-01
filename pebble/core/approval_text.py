@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from typing import Any
 
 MAX_LINES = 50
 _LINE_CHARS = 100
@@ -14,8 +16,14 @@ INVISIBLE = re.compile(
 )
 
 
+# The colours pebble itself puts into a card for the terminal.
+_COLOUR = re.compile("(\x1b\\[(?:0|2|3[123])m)")
+
+
 def visible(text: str) -> str:
     """*text* on one line, with characters that hide or reorder text spelled out."""
+    if text.isprintable() and not INVISIBLE.search(text):
+        return text
     return "".join(
         ch.encode("unicode_escape").decode()
         if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp")
@@ -33,3 +41,27 @@ def too_long(text: str) -> bool:
 def typed(text: str) -> str:
     """Every line of *text* behind a mark, so none can pass for part of the card."""
     return "\n".join(_MARK + visible(line) for line in text.split("\n"))
+
+
+def shown(text: str) -> str:
+    """:func:`visible` for a longer text: line breaks and tabs stay."""
+    return "\n".join("\t".join(map(visible, line.split("\t"))) for line in text.split("\n"))
+
+
+def recoloured(text: str) -> str:
+    """:func:`shown` for a card pebble has coloured.  What others wrote in it must have
+    gone through :func:`shown` before, or the colours in it count as pebble's."""
+    return "".join(part if i % 2 else shown(part) for i, part in enumerate(_COLOUR.split(text)))
+
+
+def fields(name: str, value: Any) -> list[str]:
+    """Rows that show an argument of a call in full."""
+    if isinstance(value, dict) and value:
+        return [row for k, v in value.items() for row in fields(f"{name} {k}", v)]
+    if isinstance(value, list) and any(isinstance(v, (dict, list)) for v in value):
+        return [row for i, v in enumerate(value, 1) for row in fields(f"{name} {i}", v)]
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    name = visible(name)
+    if "\n" in text:
+        return [f"    {name}:", *(_MARK + line for line in shown(text).split("\n"))]
+    return [f"    {name}: {shown(text)}"]
