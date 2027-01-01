@@ -104,13 +104,14 @@
   ];
   const MEASURED = ["rerank_threshold", "rerank_scale", "rerank_separated"];
 
+  const DEFAULT = "The default model";
   // `none` is what an empty choice means.
   const ROLES = [
     {
       key: "coordinator.model_alias",
       label: "Coordinators",
       note: "Lead other chats and give them their tasks.",
-      none: "The default model",
+      none: DEFAULT,
       effort: {
         key: "coordinator.reasoning_effort",
         label: "How much coordinators think",
@@ -139,7 +140,7 @@
       key: "channels.default_model_alias",
       label: "Chats from Discord and Slack",
       note: "When no model was chosen there.",
-      none: "The default model",
+      none: DEFAULT,
     },
     {
       key: "audio.stt_model_alias",
@@ -171,6 +172,13 @@
       ability: "supports_rerank",
     },
   ];
+  /** What a model is used for, from the settings that name it. */
+  const usesOf = (model) =>
+    (model.used_for || []).map((key) =>
+      key === "model.default_alias"
+        ? DEFAULT
+        : (ROLES.find((r) => r.key === key) || { label: key }).label,
+    );
   // They are chosen here, so the list of all server settings leaves them out.
   window.MODEL_ROLE_KEYS = ROLES.flatMap((r) => [
     r.key,
@@ -199,6 +207,8 @@
 
   /** The words below a model's name. */
   function about(m, isDefault) {
+    if (m.source === "removed")
+      return "Deleted, but still on the nodes until you send";
     const caps = abilitiesOf(m);
     const size = m.context_window;
     const parts = [
@@ -262,7 +272,10 @@
   /** Store one server setting; true when that worked. */
   async function store(key, value) {
     try {
-      await ask(SETTINGS + "/" + encodeURIComponent(key), "PUT", { value });
+      const at = SETTINGS + "/" + encodeURIComponent(key);
+      // Without a choice the server takes the one it would take by itself.
+      if (key === "model.default_alias" && !value) await ask(at, "DELETE");
+      else await ask(at, "PUT", { value });
       showToast("Saved");
       return true;
     } catch (err) {
@@ -271,13 +284,17 @@
     }
   }
 
-  function defaultRow(models, chosen) {
+  /** `chosen` is the one in use, `picked` what somebody chose here, if anything. */
+  function defaultRow(models, chosen, picked) {
     const label = "Default model";
     if (!holds("admin.settings")) return row(label, chosen || "None");
     const s = select(
       label,
-      models.filter((m) => m.enabled).map((m) => [m.alias, full(m)]),
-      chosen,
+      [
+        ["", picked || !chosen ? "As usual" : "As usual: " + chosen],
+        ...models.filter((m) => m.enabled).map((m) => [m.alias, full(m)]),
+      ],
+      picked,
       async (alias) => {
         if (await store("model.default_alias", alias)) changed = true;
         window.modelsChanged();
@@ -303,7 +320,7 @@
     return speech && role.names.some((part) => name.includes(part));
   }
 
-  async function roleRows(models) {
+  async function roleRows(models, usual) {
     const [{ settings: stored }, { schema }] = await Promise.all([
       ask(SETTINGS),
       ask(SETTINGS + "/schema"),
@@ -321,7 +338,10 @@
       const fit = models.filter((m) => m.enabled && canTake(role, m));
       const rows = [
         chooser(role.key, role.label, role.note, [
-          ["", role.none],
+          [
+            "",
+            role.none === DEFAULT && usual ? DEFAULT + ": " + usual : role.none,
+          ],
           ...fit.map((m) => [m.alias, full(m)]),
         ]),
       ];
@@ -345,18 +365,26 @@
 
   async function loadModels(root) {
     list = root;
-    let models, chosen;
+    let models, chosen, picked;
     try {
-      ({ models, default_alias: chosen } = await ask(MODELS));
+      ({
+        models,
+        default_alias: chosen,
+        chosen_default_alias: picked = "",
+      } = await ask(MODELS));
     } catch {
       root.replaceChildren(note("Could not load the models"));
       return;
     }
+    if (models.some((m) => m.source === "removed")) changed = true;
     const parts = [];
     // Another right than this page's own.
     if (holds("admin.settings"))
       try {
-        parts.push(el("h3", "", "Used for"), card(...(await roleRows(models))));
+        parts.push(
+          el("h3", "", "Used for"),
+          card(...(await roleRows(models, chosen))),
+        );
       } catch {
         parts.push(note("Could not load what the models are used for"));
       }
@@ -368,7 +396,7 @@
     );
     const rows = models.map((m) => {
       const text = about(m, m.alias === chosen);
-      return m.source === "config"
+      return !m.definition_id
         ? row(m.alias, text)
         : link(m.alias, text, () =>
             settings().open("model-" + m.definition_id),
@@ -381,7 +409,7 @@
       rows.length ? card(...rows) : note("There is no model yet"),
       el("h3", "", "In general"),
       card(
-        ...(models.length ? [defaultRow(models, chosen)] : []),
+        ...(models.length ? [defaultRow(models, chosen, picked)] : []),
         ...(changed ? [] : [nodesRow()]),
         link("Voices for everyone", "Used by people who choose none.", () =>
           settings().open("everyones-voices"),
@@ -993,12 +1021,14 @@
     }
 
     function remove(b) {
-      if (
-        !window.confirm(
-          "Delete the model " + model.alias + "? This cannot be undone.",
-        )
-      )
-        return;
+      const uses = usesOf(model);
+      const question =
+        "Delete the model " +
+        model.alias +
+        "?" +
+        (uses.length ? " It is in use for: " + uses.join(", ") + "." : "") +
+        " This cannot be undone.";
+      if (!window.confirm(question)) return;
       b.disabled = true;
       ask(at(id), "DELETE")
         .then(() => {
@@ -1027,7 +1057,7 @@
         line(
           "API key",
           "Never shown again." +
-            (model.api_key ? " Empty keeps the stored one." : ""),
+            (model.api_key ? " Empty keeps the stored one, for the same address." : ""),
           key,
         ),
         line("Tokens at once", "How much it can read.", size),

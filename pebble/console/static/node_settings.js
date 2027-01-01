@@ -69,6 +69,7 @@
       const name = key.value.trim();
       try {
         if (!name) throw wrong(key, "Enter a name");
+        if (name.includes("/")) throw wrong(key, "A name has no / in it");
         if (entries.some((e) => e.key === name && e.source === "auto"))
           throw wrong(key, "The node fills this in itself");
       } catch (err) {

@@ -46,7 +46,7 @@
   /** Gives each node its x and y: one region for each repository.  Nothing is
       left to chance, so the same notes always make the same picture. */
   function arrange(nodes, links, width, height) {
-    const groups = {};
+    const groups = Object.create(null); // a name can be "constructor"
     for (const n of nodes) (groups[n.repo || "No repository"] ??= []).push(n);
     const names = Object.keys(groups).sort(
       (a, b) => groups[b].length - groups[a].length || a.localeCompare(b),
@@ -122,7 +122,7 @@
     const svg = shape("svg", "", { viewBox: `0 0 ${width} ${height}` });
     svg.setAttribute("role", "group");
     svg.setAttribute("aria-label", name);
-    const hue = {};
+    const hue = Object.create(null);
     groups.forEach(([group, members], i) => {
       // The colour most of its notes ask for, else one of ours.
       const votes = {};

@@ -992,6 +992,8 @@ def validate_value(key: str, raw_value: Any) -> Any:
     # Type coercion
     try:
         if defn.type == "int":
+            if isinstance(raw_value, float) and not raw_value.is_integer():
+                raise ValueError("not a whole number")
             typed: Any = int(raw_value)
         elif defn.type == "float":
             typed = float(raw_value)

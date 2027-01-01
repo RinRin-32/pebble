@@ -39,6 +39,7 @@
     ["tls", "Encryption", "Between the nodes, and for the console"],
   ];
   const NAMES = {
+    "model.default_alias": "Default model",
     "agents.coder_model_alias": "Model for writing code",
     "agents.dispatch_requires_grant": "Only with an extra right",
     "agents.reviewer_model_alias": "Model for reviews",
@@ -93,7 +94,30 @@
     "tools.truncation": "Longest result of a tool, in letters",
     "tools.web_search_backend": "Web search",
   };
-  const ALIASES = ["agents.coder_model_alias", "agents.reviewer_model_alias"];
+  // The value that takes a protection away, and what that means.
+  const DANGER = {
+    "tools.skip_permissions": [
+      true,
+      "When this is on, agents run commands and change files on every node without anybody being asked.",
+    ],
+    "tools.auto_approve_requires_full_access": [
+      false,
+      "When this is off, everybody who may start chats can start one that never asks.",
+    ],
+    "tools.allow_private_network": [
+      true,
+      "When this is on, agents can reach devices and pages in your own network, once somebody approves it.",
+    ],
+    "agents.dispatch_requires_grant": [
+      false,
+      "When this is off, everybody who may start chats can also start coding agents, which use the server's own accounts.",
+    ],
+  };
+  const ALIASES = [
+    "model.default_alias",
+    "agents.coder_model_alias",
+    "agents.reviewer_model_alias",
+  ];
   const LONG = [
     "session.instructions",
     "tools.rerank_instruction",
@@ -105,7 +129,7 @@
   // under General.
   const elsewhere = (key) =>
     /^(judge|interface)\./.test(key) ||
-    key === "model.default_alias" ||
+    (key === "model.default_alias" && holds("admin.models")) ||
     window.MODEL_ROLE_KEYS.includes(key);
 
   /** What stands in the field, and how to read it again. */
@@ -148,6 +172,8 @@
       const n = Number(i.value);
       if (!i.value.trim() || !Number.isFinite(n))
         throw wrong(i, "Enter a number");
+      if (s.type === "int" && !Number.isInteger(n))
+        throw wrong(i, "Enter a whole number");
       return n;
     };
     return { i, read };
@@ -184,6 +210,12 @@
     }
     const before = i.type === "checkbox" ? i.checked : i.value;
 
+    const [bad, warning] = DANGER[s.key] || [];
+    /** False when somebody thinks better of it. */
+    const sure = (value) =>
+      !warning || value !== bad || window.confirm(warning + " Save it?");
+    const danger = el("p", "set-note set-danger", warning || "");
+
     const problem = el("p", "set-note");
     problem.setAttribute("role", "alert");
     const send = (b, method, body) => {
@@ -213,6 +245,7 @@
         try {
           pointOut(null, [i]);
           const value = read();
+          if (!sure(value)) return;
           if (value !== null) await send(b, "PUT", { value });
           else if (s.source === "storage") await reset(b);
           else again({});
@@ -227,7 +260,9 @@
     const usual = button(
       "Back to usual",
       (b) => {
-        const what = s.is_secret ? "" : " It is: " + shown(s.default) + ".";
+        const what =
+          (s.is_secret ? "" : " It is: " + shown(s.default) + ".") +
+          (warning && s.default === bad ? " " + warning : "");
         if (!window.confirm(`Use the usual value for “${name}”?${what}`))
           return;
         reset(b).catch(fail);
@@ -257,7 +292,7 @@
       ...(s.help ? [more] : []),
       ...webLink("Read more", s.reference_url, name),
     );
-    box.replaceChildren(row, problem, help, buttons);
+    box.replaceChildren(row, danger, problem, help, buttons);
     return i;
   }
 
