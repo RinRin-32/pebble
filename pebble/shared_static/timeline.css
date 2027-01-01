@@ -190,7 +190,7 @@
   bottom: 0;
   border-left: 1px solid var(--pb-focus);
   border-right: 1px solid var(--pb-focus);
-  background: var(--accent-dim);
+  background: var(--pb-selected);
   pointer-events: none;
 }
 

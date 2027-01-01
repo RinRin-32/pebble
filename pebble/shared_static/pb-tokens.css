@@ -29,6 +29,7 @@
 
   /* States */
   --pb-running: var(--think);
+  --pb-selected: var(--accent-dim);
   --pb-ok: var(--ok);
   --pb-error: var(--err);
   --pb-error-soft: var(--err-soft);
