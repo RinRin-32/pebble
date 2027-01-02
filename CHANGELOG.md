@@ -18,6 +18,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **In a shared chat the agent works with the memories of whoever is writing**, not with those
+  of the chat's owner. This holds for the memory tool and for what it is told at the start.
+- **General memories are saved, changed and deleted only with the right `admin.memories`**, by
+  the agent and through the API, and each change is in the audit log. Existing ones stay.
+  The API and both SDKs now save and delete for the person themselves if no `scope` is given;
+  before, that was `global`. An older Python SDK sends `global` by itself and then gets a 403
+  without the right: give it `scope="user"`.
 - **The memories API gives each person what they may see**: the general memories, their own,
   and those of a chat or project that they may open. This holds for listing, searching, saving
   and deleting. Without a `scope` it lists the general ones and one's own. An unknown chat is

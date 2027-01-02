@@ -494,7 +494,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "Delete a structured memory by name and scope",
         response_model=StatusResponse,
         query_params=[
-            QueryParam("scope", "Scope (default: global)"),
+            QueryParam("scope", "Scope (default: user)"),
             QueryParam("scope_id", "Scope identifier"),
         ],
         error_codes=[400, 403, 404, 503],

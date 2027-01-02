@@ -4599,6 +4599,13 @@ class TestCoordinatorMemoryScope:
         assert coord._search_visible_memories("leak") == []
 
 
+def _let_change_general_memories(person: str) -> None:
+    from pebble.core.storage import get_storage
+
+    get_storage().create_role("keeper", "keeper", "keeper", "admin.memories", False)
+    get_storage().assign_role(person, "keeper")
+
+
 class TestMemoryToolAudit:
     """Mutating memory tool actions emit audit rows.
 
@@ -4653,6 +4660,7 @@ class TestMemoryToolAudit:
         must still carry the key (with value ``""``) so a forensic
         consumer can distinguish ``scope='global'`` from a row that
         forgot to populate ``scope_id`` for a scoped write."""
+        _let_change_general_memories("user-1")
         session = _make_session(ws_id="ws-1", user_id="user-1")
         item = session._prepare_memory(
             "call_1",
@@ -5106,6 +5114,7 @@ class TestMemoryAccessTouch:
         (see ``_exec_memory``), so the saved row is never surfaced as an injected
         memory by the handler.  Composition-path touches are exercised by the
         ``test_composition_*`` tests."""
+        _let_change_general_memories("user-1")
         session = self._empty_session()
         item = session._prepare_memory(
             "call_1",
@@ -5122,6 +5131,7 @@ class TestMemoryAccessTouch:
         memory(search) sees the new row, and (b) folds into the prefix at the
         next natural recompose.  Exercises the real call chain (no patching of
         ``_init_system_messages``), which the other memory tests stub out."""
+        _let_change_general_memories("user-1")
         session = self._empty_session()
         self._save("kafka_runbook", "restart the kafka broker pods")
         self._compose_turn(session, "restart kafka broker pods status")
@@ -5166,6 +5176,7 @@ class TestMemoryAccessTouch:
         content-only re-save keeps the stored type/description, while an
         explicit field overwrites it.  Guards the _prepare_memory omit->None
         logic that the storage-level tests don't exercise."""
+        _let_change_general_memories("user-1")
         from pebble.core.memory import get_structured_memory_by_name
 
         session = self._empty_session()

@@ -3213,6 +3213,32 @@ def _memory_scope(
     return [(scope, scope_id)], None
 
 
+def _may_change_memory(request: Request, scope: str) -> JSONResponse | None:
+    """General memories reach everybody, so changing them needs the right for it."""
+    from pebble.core.auth import require_permission
+
+    if scope != "global":
+        return None
+    if require_permission(request, "admin.memories", allow_service_bypass=False) is None:
+        return None
+    return JSONResponse(
+        {
+            "error": "General memories reach everybody; changing them needs admin.memories."
+            " Use scope 'user' for a memory of your own."
+        },
+        status_code=403,
+    )
+
+
+def _audit_memory(request: Request, action: str, row: dict[str, Any]) -> None:
+    from pebble.core.audit import record_audit
+    from pebble.core.storage import get_storage
+
+    uid, ip = _audit_context(request)
+    detail = {key: row.get(key, "") for key in ("name", "scope", "scope_id", "type")}
+    record_audit(get_storage(), uid, action, "memory", row.get("memory_id", ""), detail, ip)
+
+
 async def list_memories(request: Request) -> JSONResponse:
     """GET /v1/api/memories — list memories with optional filters."""
     from pebble.core.memory import list_visible_structured_memories
@@ -3256,7 +3282,7 @@ async def save_memory(request: Request) -> JSONResponse:
     description = None if raw_desc is None else str(raw_desc)
     raw_type = body.get("type")
     mem_type = None if raw_type is None else str(raw_type)
-    scope = str(body.get("scope", "global"))
+    scope = str(body.get("scope") or "user")
     scope_id = str(body.get("scope_id", ""))
     if mem_type is not None and mem_type not in _VALID_MEMORY_TYPES:
         return JSONResponse(
@@ -3272,12 +3298,16 @@ async def save_memory(request: Request) -> JSONResponse:
     if err:
         return err
     ((scope, scope_id),) = scopes
+    err = _may_change_memory(request, scope)
+    if err:
+        return err
     # The upsert RETURNINGs the full saved row, so no follow-up read is needed.
     row, was_update = save_structured_memory(
         name, content, description=description, mem_type=mem_type, scope=scope, scope_id=scope_id
     )
     if not row:
         return JSONResponse({"error": "Failed to save memory"}, status_code=500)
+    _audit_memory(request, "memory.update" if was_update else "memory.save", row)
     return JSONResponse(row, status_code=200 if was_update else 201)
 
 
@@ -3311,10 +3341,14 @@ async def search_memories(request: Request) -> JSONResponse:
 
 async def delete_memory_endpoint(request: Request) -> JSONResponse:
     """DELETE /v1/api/memories/{name} — delete a memory by name and scope."""
-    from pebble.core.memory import delete_structured_memory, normalize_key
+    from pebble.core.memory import (
+        delete_structured_memory_by_id,
+        get_structured_memory_by_name,
+        normalize_key,
+    )
 
     name = normalize_key(request.path_params["name"])
-    scope = request.query_params.get("scope", "global")
+    scope = request.query_params.get("scope") or "user"
     if scope not in _VALID_MEMORY_SCOPES:
         return JSONResponse(
             {"error": f"invalid scope: {scope}; must be one of {sorted(_VALID_MEMORY_SCOPES)}"},
@@ -3325,7 +3359,12 @@ async def delete_memory_endpoint(request: Request) -> JSONResponse:
     if err:
         return err
     ((scope, scope_id),) = scopes
-    if delete_structured_memory(name, scope, scope_id):
+    err = _may_change_memory(request, scope)
+    if err:
+        return err
+    row = get_structured_memory_by_name(name, scope, scope_id)
+    if row and delete_structured_memory_by_id(row["memory_id"]):
+        _audit_memory(request, "memory.delete", row)
         return JSONResponse({"status": "ok", "name": name})
     return JSONResponse({"error": f"Memory '{name}' not found"}, status_code=404)
 

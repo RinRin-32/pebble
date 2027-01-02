@@ -2093,7 +2093,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Scope (default: global)"
+            "description": "Scope (default: user)"
           },
           {
             "name": "scope_id",
@@ -3949,8 +3949,8 @@
             "type": "string"
           },
           "scope": {
-            "default": "global",
-            "description": "Memory scope",
+            "default": "user",
+            "description": "Memory scope; global needs the right admin.memories",
             "enum": [
               "global",
               "workstream",

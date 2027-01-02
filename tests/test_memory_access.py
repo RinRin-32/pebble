@@ -34,7 +34,10 @@ class _Login(BaseHTTPMiddleware):
         person = request.headers.get("x-person", "")
         scopes = {"read", "write"} | ({"service"} if person == "gateway" else set())
         request.state.auth_result = AuthResult(
-            user_id=person, scopes=frozenset(scopes), token_source="test", permissions=frozenset()
+            user_id=person,
+            scopes=frozenset(scopes),
+            token_source="test",
+            permissions=frozenset({"admin.memories"} if person == "root" else ()),
         )
         return await call_next(request)
 
@@ -150,13 +153,15 @@ def test_nobody_saves_or_deletes_for_a_project_or_another_person(client: TestCli
     assert get_storage().get_structured_memory_by_name("alices", "user", "alice")
 
 
-def test_what_everybody_shares_still_works(client: TestClient) -> None:
+def test_what_everybody_shares_and_ones_own(client: TestClient) -> None:
+    head = {"x-person": "root"}
+    shared = {"name": "new", "content": "x", "scope": "global"}
+    assert client.post("/m", json=shared, headers=head).status_code == 201
+    assert client.delete("/m/new?scope=global", headers=head).status_code == 200
     head = {"x-person": "bob"}
-    assert client.post("/m", json={"name": "new", "content": "x"}, headers=head).status_code == 201
     own = {"name": "mine", "content": "x", "scope": "user"}
     assert client.post("/m", json=own, headers=head).json()["scope_id"] == "bob"
     assert client.delete("/m/mine?scope=user", headers=head).status_code == 200
-    assert client.delete("/m/new", headers=head).status_code == 200
 
 
 @pytest.mark.parametrize("look", ["get_workstream", "get_project"])
