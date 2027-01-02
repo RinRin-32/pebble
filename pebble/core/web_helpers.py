@@ -15,6 +15,11 @@ from urllib.parse import parse_qs
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
+from pebble.core.log import get_logger
+from pebble.core.workstream import WorkstreamKind
+
+log = get_logger(__name__)
+
 if TYPE_CHECKING:
     from starlette.middleware import Middleware
     from starlette.requests import HTTPConnection, Request
@@ -556,6 +561,63 @@ def resolve_workstream_owner(
             )
 
     return owner or caller, None
+
+
+def readable_workstream(
+    request: Request,
+    name: str,
+    *,
+    person: str = "",
+    kind: WorkstreamKind | str = WorkstreamKind.INTERACTIVE,
+) -> dict[str, Any] | None:
+    """The row of the chat that *name* (id, start of an id, or alias) means, to copy, go on
+    with or delete.  Go by this row and do not read it again: a second look may fail.
+
+    None if there is none, and just the same if the caller could not open it: both must
+    look alike.  *person* is who a service asks for, if it is not the caller.
+    """
+    from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.memory import get_workstream_row, resolve_workstream
+
+    ws_id = resolve_workstream(name)
+    row = get_workstream_row(ws_id) if ws_id else None
+    if not ws_id or row is None or row.get("state") == "deleted" or row.get("kind") != kind:
+        return None
+    if person and person != auth_user_id(request):
+        visibility = WorkstreamProjectVisibility(person)
+    else:
+        visibility = WorkstreamProjectVisibility.for_request(request)
+    owner = row.get("user_id") or ""
+    return row if visibility.ws_visible(row.get("project_id"), ws_owner=owner) else None
+
+
+def readable_workstreams(
+    request: Request,
+    *,
+    limit: int,
+    kind: WorkstreamKind | str | None,
+    state: str | None = None,
+) -> list[Any]:
+    """The *limit* latest chats with messages that the caller may read.
+
+    Rows as from ``list_workstreams_with_history``.  The filter runs after the query, so
+    this reads on, page by page, until there are enough; 1000 rows at most.
+    """
+    from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.memory import list_workstreams_with_history
+
+    visibility = WorkstreamProjectVisibility.for_request(request)
+    visible: list[Any] = []
+    page, most = 50, 1000
+    for offset in range(0, most, page):
+        batch = list_workstreams_with_history(
+            limit=page, kind=kind, user_id=None, state=state, offset=offset
+        )
+        visible += [r for r in batch if visibility.ws_visible(r[15], ws_owner=r[16] or "")]
+        if len(visible) >= limit or len(batch) < page:
+            return visible[:limit]
+    log.info("ws.saved.visibility_scan_capped kind=%s visible=%d", kind, len(visible))
+    return visible
 
 
 def parse_cors_origins() -> list[str] | None:

@@ -45,6 +45,7 @@ import {
 import { redactCredentials } from "./redact_credentials.js";
 import { authFetch } from "./auth.js";
 import { showToast } from "./toast.js";
+import { namesAgent } from "./agent_name.js";
 import { ApprovalMode } from "./approval_mode.js";
 import { Composer } from "./composer.js";
 import {
@@ -499,7 +500,11 @@ class Pane {
     if (!this.messagesEl.querySelector(".empty-state")) {
       const el = document.createElement("div");
       el.className = "empty-state";
-      el.textContent = "Type a message to start";
+      namesAgent(el, (name) => {
+        el.textContent = name
+          ? `Type a message to ${name} to start`
+          : "Type a message to start";
+      });
       this.messagesEl.appendChild(el);
     }
   }
@@ -517,7 +522,9 @@ class Pane {
     if (this._thinkingEl) return;
     const el = document.createElement("div");
     el.className = "thinking-indicator";
-    el.textContent = "Thinking";
+    namesAgent(el, (name) => {
+      el.textContent = name ? `${name} is thinking` : "Thinking";
+    });
     this._thinkingEl = el;
     this.messagesEl.appendChild(el);
     this.scrollToBottom();
@@ -1357,6 +1364,12 @@ class Pane {
       dragDrop: { targetEl: this.el, dropClass: "pane-drop-target" },
     });
     this.inputEl = this.composer.inputEl;
+    const usual = this.inputEl.placeholder;
+    namesAgent(this.inputEl, (name) =>
+      this.composer.setPlaceholder(
+        name ? usual.replace("Type a message", () => "Message " + name) : usual,
+      ),
+    );
     this.sendBtn = this.composer.sendBtn;
     this.stopBtn = this.composer.stopBtn;
     this._live = new LiveWindow({
@@ -4197,6 +4210,10 @@ class Pane {
             this.addErrorMessage(
               body.error || "Command failed to start — retry shortly.",
             );
+          } else if (ok && body.info) {
+            // What only the person who asked may see; it does not come as an
+            // event, which everybody in this chat would get.
+            this.addInfoMessage(body.info);
           } else if (!ok) {
             // Status-less non-2xx (404 unknown workstream, proxy 502
             // HTML): the same silence-reads-as-success rule as the arms

@@ -913,15 +913,15 @@ class SQLiteBackend:
 
     def resolve_workstream(self, alias_or_id: str) -> str | None:
         with self._conn() as conn:
-            # 1. Exact alias match
+            # 1. Exact ws_id match, first: an alias never stands in for it
             row = conn.execute(
-                sa.select(workstreams.c.ws_id).where(workstreams.c.alias == alias_or_id)
+                sa.select(workstreams.c.ws_id).where(workstreams.c.ws_id == alias_or_id)
             ).fetchone()
             if row:
                 return str(row[0])
-            # 2. Exact ws_id match
+            # 2. Exact alias match
             row = conn.execute(
-                sa.select(workstreams.c.ws_id).where(workstreams.c.ws_id == alias_or_id)
+                sa.select(workstreams.c.ws_id).where(workstreams.c.alias == alias_or_id)
             ).fetchone()
             if row:
                 return str(row[0])

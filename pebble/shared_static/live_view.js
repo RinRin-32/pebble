@@ -7,6 +7,7 @@
 // Made small, or where there is no room, it stands in the page above the message
 // box instead of over anything.
 
+import { namesAgent } from "./agent_name.js";
 import { BrowserView } from "./browser_view.js";
 import { ComputerFeed, ComputerView } from "./computer_view.js";
 import { attachDrag, clampWidth } from "./frame.js";
@@ -253,7 +254,9 @@ export class LiveWindow {
     this.chat.window = this;
 
     const root = make("dialog", "live-window");
-    root.setAttribute("aria-label", "What the agent sees");
+    namesAgent(root, (name) =>
+      root.setAttribute("aria-label", `What ${name || "the agent"} sees`),
+    );
     this.root = root;
     this.grip = make("div", "live-grip", "Live");
     this.grip.tabIndex = 0;
@@ -262,9 +265,16 @@ export class LiveWindow {
       "aria-label",
       "Live view. Arrow keys move it, with Shift they resize it.",
     );
-    this.stopBtn = button("live-button live-stop", "Stop the agent", "Stop", () =>
-      host.stop(),
+    this.stopBtn = button(
+      "live-button live-stop",
+      "Stop the agent",
+      "Stop",
+      () => host.stop(),
     );
+    namesAgent(this.stopBtn, (name) => {
+      this.stopBtn.title = `Stop ${name || "the agent"}`;
+      this.stopBtn.setAttribute("aria-label", this.stopBtn.title);
+    });
     this.sideBtn = button("live-button", "Dock to the side", "Side", () =>
       this.dock(),
     );

@@ -30,6 +30,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   and deleting. Without a `scope` it lists the general ones and one's own. An unknown chat is
   now a 404 and not an empty list, a chat or project needs its `scope_id`, and the
   `coordinator` scope is refused.
+- **Copying, resuming, searching, listing and deleting chats follow the same rule as opening
+  them**, also in the slash commands. `/history` and `/workstreams` answer only the person who
+  asked (`info` in the response of `/api/command`). A copy stays in the project of the original,
+  and so does the next chat after `/new`. A new chat cannot
+  be created with the `ws_id` of an existing one (409).
 - **An approval card that waits shows all that will run.** Every argument is there in full,
   also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are
   spelled out. A long text can be scrolled to its end, and the card says so. After the
@@ -142,6 +147,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Give your agent a name**, in the settings under General. Your chats show it above answers,
+  in the message box, while it thinks and in voice mode, on all your devices, and the agent
+  answers to it. Everybody sees their own. Approvals, rights and logs never use it, and pebble
+  itself stays pebble. Apps can read and set it: `/v1/api/agent-name`.
 - **Projects and personas in the settings.** A page for each project with its people and what
   is in it, and one for each persona with its text and what it may use; the old pages are gone.
   Members with the right to change projects can rename one now. Before, the page also sent who

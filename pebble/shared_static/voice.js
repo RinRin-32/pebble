@@ -5,6 +5,8 @@
 // sent through the pane's ordinary send to a model that hears it, so the chat
 // underneath is the same conversation.
 
+import { agentName } from "./agent_name.js";
+
 const MIC_RATE = 16000;
 const BLOCK_MS = 20;
 const PRE_ROLL_MS = 300; // kept from before speech was noticed
@@ -205,6 +207,17 @@ const STATUS = {
   failed: "Voice mode stopped",
 };
 
+// With a name for the agent.  What it asks for stays as it is.
+const NAMED = {
+  listening: "is listening",
+  hearing: "is listening",
+  thinking: "is thinking…",
+};
+
+export function statusText(state, name) {
+  return name && NAMED[state] ? `${name} ${NAMED[state]}` : STATUS[state];
+}
+
 function button(className, label) {
   const el = document.createElement("button");
   el.type = "button";
@@ -354,7 +367,7 @@ export function openVoiceMode(opts) {
     const state = current();
     if (view.root.dataset.state === state) return;
     view.root.dataset.state = state;
-    if (!failed) view.status.textContent = STATUS[state];
+    if (!failed) view.status.textContent = statusText(state, agentName());
     view.orb.disabled = state !== "speaking";
   }
 

@@ -1028,6 +1028,21 @@ for a person, not for coordinator or service tokens. The response has `mode`,
 says: a connected node was started with `tools.skip_permissions` on, or with
 `--skip-permissions`. A change of the setting counts after the node's restart.
 
+### `GET|PUT /v1/api/agent-name` (Console and node)
+
+What the caller calls their agent, the same on all their devices: `{"name": "Mika"}`, or `""`
+for none. Everybody reads and sets only their own; for a person, not for coordinator or service
+tokens. `PUT` needs the `write` scope and answers `400` with the reason in `error` for a name that
+is too long, has other characters than letters, digits, spaces, simple emoji and
+`- ' . , ! ? & + _`, or claims a role, such as "Admin". The response has `name`, `default`
+(`"pebble"`, to show without a name), `may_change` and `max_length` (30, as people count: an
+accent or a skin tone belongs to the sign before it). Let the server check, and show its `error`.
+
+Show it where a chat names the assistant: above answers, in the empty chat and the message box,
+and in voice mode. In a shared chat everybody sees their own name for it, and the agent goes by
+the owner's. Never use it in an approval. A chat that is open keeps the name its agent was told;
+a chat that is new or loaded again gets the current one.
+
 ### `GET /v1/api/models`
 
 The models the caller may start a chat with, and the usual ones (`default_alias` and
@@ -1060,6 +1075,9 @@ synchronous:
   refreshes below still fire when it completes. (The bound sits under
   common 30 s client/proxy timeouts — the console proxy's included — so
   the degraded answer actually reaches bounded callers.)
+- **`/history` and `/workstreams`**: the result is in the response,
+  `{"status": "ok", "info": "..."}`, and not in an event: it shows what the
+  caller may read, and others in the workstream may not.
 - **`/compact`**: dispatched fire-and-forget — `{"status": "ok"}` means the
   compaction *started*. A large context can legitimately compact for many
   minutes; progress streams as `compaction` SSE events (see the event
@@ -1216,7 +1234,7 @@ All fields are optional. The body can be empty or an empty JSON object.
 | `name`           | string | auto    | Workstream display name                                        |
 | `model`          | string | default | Model alias from the registry (`[models.*]`)                   |
 | `auto_approve`   | bool   | false   | Auto-approve all tool calls for this workstream                |
-| `resume_ws`      | string | ""      | Workstream ID to resume atomically during creation (empty = fresh)|
+| `resume_ws`      | string | ""      | Workstream ID or alias to copy into the new one (empty = fresh). One that does not exist, or that the caller may not read, gives a fresh workstream with `resumed: false`. The copy is in the project of the original, whatever `project_id` says; 403 if the caller may not create workstreams there |
 | `skill`          | string | ""      | Skill name. Applies content (system prompt), model, temperature, reasoning effort, max tokens, auto-approve policy, token budget, and other session config from the skill. Returns 400 if not found or disabled. Ignored when `resume_ws` is set (resumed sessions restore their own skill). |
 | `persona`        | string | ""      | Persona slug. Resolved and snapshotted into the workstream at creation; empty selects the kind's default. |
 | `judge_model`    | string | ""      | Optional model alias for the judge (overrides default judge model for this workstream) |

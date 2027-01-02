@@ -1357,6 +1357,7 @@ class TestSkillCatalogDisclosure:
         session._tools = []
         session._client_type = ClientType.CLI
         session._username = ""
+        session._agent_name = ""
         # _init_system_messages renders the attached project into the Session
         # Context; this __new__-built session skips __init__'s project resolution,
         # so seed the (unattached) defaults it reads.
