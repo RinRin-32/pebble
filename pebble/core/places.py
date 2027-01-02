@@ -28,6 +28,9 @@ _RADIUS = (100, 50_000)  # metres, as the phone takes it
 _MAX_PLACES = 20
 
 Position = tuple[float, float]
+# A chat that was told this many is not compared any more: each call that could take one
+# along asks.  So none has to be forgotten.
+MANY = 1000
 
 
 @dataclass
@@ -198,6 +201,13 @@ def positions_in(messages: Iterable[dict[str, Any]]) -> list[Position]:
     return list(dict.fromkeys(found))
 
 
+def restored(kept: str) -> list[Position]:
+    """The positions kept with a chat, as JSON.  Anything else counts as none."""
+    with suppress(ValueError, TypeError):
+        return [(float(lat), float(lon)) for lat, lon in json.loads(kept)]
+    return []
+
+
 def positions_told(tool: str, text: str) -> list[Position]:
     """The positions in one answer of *tool*."""
     if tool not in TELL:
@@ -218,6 +228,8 @@ def carries(tool: str, arguments: Any, positions: list[Position]) -> bool:
     """
     if not positions or tool in _STAYS:
         return False
+    if len(positions) >= MANY:
+        return True
     text = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
     with suppress(ValueError):
         text = json.dumps(json.loads(text), ensure_ascii=False)  # "\u0033" is a 3

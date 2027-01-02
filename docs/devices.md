@@ -65,14 +65,18 @@ device out until you press *Allow again* or the console restarts.
 - Another chat that finds the position is as careful with it: with `recall`, in a
   memory, the knowledge base, a skill, a list of tasks or the answer of a sub-agent, and
   a coordinator that reads a chat of its own.
+- A chat keeps the positions it was told with its own data, so it stays as careful after it
+  was compacted or loaded again. A copy takes them along and keeps them, also when the
+  original is deleted. They go when the chat they are kept with is deleted.
+- A chat that was told 1,000 positions is not compared any more: from then on each call to
+  another tool that could take one along asks.
 - The audit log says that a chat looked, on which device and why it could, never where.
 
 What this does not cover: the name of a town, or names and addresses of places near
 you; numbers that were encoded, taken apart or written to a file first; numbers with a
 decimal comma, or degrees with minutes; and a position the chat did not get from a tool,
-as in the summary of a compacted chat after it was loaded again, or a memory that pebble
-put into the chat by itself, or a message from a coordinator. In what these tools say,
-only two numbers next to each other with at least three decimals count. What the
+as in a memory that pebble put into the chat by itself, or a message from a coordinator.
+In what these tools say, only two numbers next to each other with at least three decimals count. What the
 agent sends to a website with your yes is in that call's own records, like any address.
 
 ## Approving on the Mac

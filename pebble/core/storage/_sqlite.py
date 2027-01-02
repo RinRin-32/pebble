@@ -309,6 +309,7 @@ class SQLiteBackend:
         self._engine = sa.create_engine(
             f"sqlite:///{path}",
             pool_pre_ping=True,
+            hide_parameters=True,  # what was to be saved stays out of the log
             connect_args={"check_same_thread": False, "timeout": 30},
         )
 
