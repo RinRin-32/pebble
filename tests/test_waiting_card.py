@@ -161,6 +161,7 @@ def able(chat: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
     chat._mcp_client.is_mcp_tool.return_value = False
     monkeypatch.setitem(NEEDS["edit_file"], "path", str(path))
     monkeypatch.setattr("pebble.core.places.carries", lambda *_args: True)
+    monkeypatch.setattr(chat, "_may_change_general", lambda: True)
     return chat
 
 

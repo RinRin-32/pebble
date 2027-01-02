@@ -1697,7 +1697,7 @@ create, `200` on update.
 | `content`    | string | yes      | --          | Memory content (max 65536 chars)     |
 | `description`| string | no       | `""`        | Short description for search ranking |
 | `type`       | string | no       | `"project"` | One of: user, project, feedback, reference |
-| `scope`      | string | no       | `"global"`  | One of: global, workstream, user     |
+| `scope`      | string | no       | `"user"`    | One of: global, workstream, user. `global` needs `admin.memories` |
 | `scope_id`   | string | no       | `""`        | Scope qualifier (auto-resolved for user scope) |
 
 **Response (created):** `201`
@@ -1721,7 +1721,7 @@ create, `200` on update.
 | Status | Condition                                              |
 |--------|--------------------------------------------------------|
 | 400    | Missing name, empty content, invalid type/scope, missing `scope_id`, name too long, content too long |
-| 403    | `scope_id` of another person                           |
+| 403    | `scope_id` of another person, `global` without `admin.memories`, or a workstream of somebody else without it |
 | 404    | No such workstream, or the caller may not open it      |
 | 503    | The database does not answer                           |
 
@@ -1790,7 +1790,7 @@ Delete a memory by name and scope. Requires `write` scope.
 
 | Parameter  | Type   | Required | Default    | Description         |
 |------------|--------|----------|------------|---------------------|
-| `scope`    | string | no       | `"global"` | Scope of the memory |
+| `scope`    | string | no       | `"user"`   | Scope of the memory. `global` needs `admin.memories` |
 | `scope_id` | string | no       | `""`       | Scope qualifier     |
 
 **Response (success):** `200`
