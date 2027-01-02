@@ -139,11 +139,16 @@ def _build_token_factories(
     if not jwt_secret:
         return None, None
 
-    from pebble.core.auth import JWT_AUD_CONSOLE, JWT_AUD_SERVER, ServiceTokenManager
+    from pebble.core.auth import (
+        CHANNEL_GATEWAY,
+        JWT_AUD_CONSOLE,
+        JWT_AUD_SERVER,
+        ServiceTokenManager,
+    )
 
     scopes = frozenset({"read", "write", "approve", "service"})
     console_mgr = ServiceTokenManager(
-        user_id="channel-gateway",
+        user_id=CHANNEL_GATEWAY,
         scopes=scopes,
         source="channel",
         secret=jwt_secret,
@@ -151,7 +156,7 @@ def _build_token_factories(
         expiry_hours=1,
     )
     server_mgr = ServiceTokenManager(
-        user_id="channel-gateway",
+        user_id=CHANNEL_GATEWAY,
         scopes=scopes,
         source="channel",
         secret=jwt_secret,

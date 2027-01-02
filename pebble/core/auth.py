@@ -295,6 +295,10 @@ def user_can_access_project(
     return acc.can_write if write else acc.can_read
 
 
+#: The Discord and Slack bots write and own chats under this name.  It is not a person.
+CHANNEL_GATEWAY = "channel-gateway"
+
+
 class WorkstreamProjectVisibility:
     """Per-request memoized visibility predicate for project-scoped workstreams.
 

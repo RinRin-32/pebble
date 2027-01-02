@@ -1649,6 +1649,9 @@ class ChatSession:
     voice_connections: int = 0
     _voice_prompted: bool = False
     _acting_user_id: str = ""
+    # Whose memories a turn has that a service passes on: "" for nobody's, None if it is no
+    # service.  Set after ``bind_acting_user``, like ``person_writing``.
+    memory_user: str | None = None
     _others_wrote: bool = False  # see ``_note_others``
     _automatic: bool = False  # nobody wrote this turn: a watch or another nudge
     _text_person: str | None = ""  # whose memories are in the system text
@@ -6419,16 +6422,21 @@ class ChatSession:
         A turn that nobody wrote (a watch, a schedule, a coordinator's child, going on after
         a restart) has the owner's, but only if nobody else ever wrote in the chat.  Else it
         has nobody's: it may come from the one and be read or answered by the other.
+        A service is nobody, but it can say for whom it passes a message on.
         A coordinator has no memories of a person; its own belong to its owner.
         """
+        from pebble.core.auth import CHANNEL_GATEWAY
+
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
         if self._acting_user_id and not self._automatic:
-            return self._acting_user_id
-        self._recompute_shared_state()
-        others = self._shared_workstream or self._others_wrote
-        alone = self._db_senders_loaded and not others
-        return (self._user_id or "") if alone else ""
+            whose = self._acting_user_id if self.memory_user is None else self.memory_user
+        else:
+            self._recompute_shared_state()
+            others = self._shared_workstream or self._others_wrote
+            whose = (self._user_id or "") if self._db_senders_loaded and not others else ""
+        # The bots are not a person, also if a coordinator of theirs is the one who writes.
+        return "" if whose == CHANNEL_GATEWAY else whose
 
     def _may_change_general(self) -> bool:
         """General memories reach everybody: only for somebody with the right for it who
@@ -6481,6 +6489,7 @@ class ChatSession:
         the identity at prepare time (see ``_prepare_mcp_tool``).
         """
         self.person_writing = ""  # the caller says so if it is one
+        self.memory_user = None
         self._automatic = False
         if not user_id or user_id == (self._acting_user_id or self._user_id):
             self._acting_user_id = self._acting_user_id or user_id
@@ -6689,6 +6698,7 @@ class ChatSession:
                     return
             while True:
                 self._check_cancelled(my_generation)
+                self._text_for_this_person()  # a second one may have joined in
                 msgs = self._prepare_wire_messages(self._full_messages())
 
                 if self.debug:

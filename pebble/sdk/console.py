@@ -439,10 +439,19 @@ class AsyncTurnstoneConsole(_BaseClient):
         )
 
     async def route_send(
-        self, message: str, ws_id: str, *, attachment_ids: list[str] | None = None
+        self,
+        message: str,
+        ws_id: str,
+        *,
+        attachment_ids: list[str] | None = None,
+        writer: str = "",
     ) -> dict[str, Any]:
-        """Send a message via the routing proxy."""
+        """Send a message via the routing proxy.
+
+        *writer*: for whom a service passes this on; others have no say in it."""
         body: dict[str, Any] = {"message": message}
+        if writer:
+            body["writer"] = writer
         if attachment_ids is not None:
             body["attachment_ids"] = attachment_ids
         return await self._request(

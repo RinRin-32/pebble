@@ -24,6 +24,13 @@ class SendRequest(BaseModel):
             "auto-consumption for this send."
         ),
     )
+    writer: str = Field(
+        default="",
+        description=(
+            "Only from a service such as the Discord and Slack bots: the user for whom it "
+            "passes the message on. The agent works with their memories, or with nobody's."
+        ),
+    )
 
 
 class DequeueRequest(BaseModel):
