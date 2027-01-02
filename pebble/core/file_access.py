@@ -74,5 +74,12 @@ def never(real: str) -> str:
 
 
 def own(real: str, folders: Iterable[str]) -> bool:
-    """Whether the real path *real* is in one of the chat's own *folders*, or one of them."""
-    return any(_inside(real, os.path.realpath(folder)) for folder in folders if folder)
+    """Whether the real path *real* is in one of the chat's own *folders*, or one of them.
+
+    A folder that became a link is not the chat's own any more.
+    """
+    return any(
+        _inside(real, os.path.realpath(folder))
+        for folder in folders
+        if folder and not os.path.islink(folder.rstrip("/"))
+    )

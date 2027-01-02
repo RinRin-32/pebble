@@ -21,7 +21,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **The tools that read files ask outside the chat's own folder.** `read_file`, `search`,
   `diff_file` and `open_preview` open the chat's checkout, the files of its skill and what the
   chat wrote itself without asking, as before. For any other place the card shows the real
-  path. Nothing changes in the turns of an administrator and on the command line, except that
+  path. Nothing changes for an administrator alone in a chat and on the command line, except that
   logins, keys and `/proc` are not opened for anybody. See `docs/tools.md`.
 - **What the owner of a chat allowed beforehand counts only in their own turns.** Full access,
   "Always" and skills that approve by themselves do not answer for what somebody else writes in
