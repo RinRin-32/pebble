@@ -2818,6 +2818,13 @@ function createCoordinatorPane(root, wsId, opts) {
         // reconnects.
         noteStreamOverflow();
         break;
+      case "no_access":
+        closeStreamTransport();
+        removeVisibilityHandler();
+        setSseStatus("no longer open to you", "err");
+        statusBarEl.classList.add("ws-sb-disconnected");
+        sbTokensEl.textContent = "This chat is no longer open to you";
+        break;
       case "tool_result":
         appendToolResult(
           ev.name || "tool",

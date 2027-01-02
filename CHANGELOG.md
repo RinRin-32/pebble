@@ -18,6 +18,13 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Open connections notice when access ends.** The live stream of a chat, voice mode and the
+  view of the browser ask every minute whether the person may still read the chat, and end if
+  not. The page says so.
+  The overview of the cluster looks again every minute too. A pane that has gone on with
+  another chat (`/resume`) is open to those who may read both.
+  While the database does not answer, opening a chat gives a 503 and not a 403 or 404, so that
+  apps come back. `/new` then starts no new chat.
 - **Only the owner of a chat changes its `/instructions` and its `/skill`.** They hold for
   everybody who writes there.
 - **In a shared chat the agent works with the memories of whoever is writing**, not with those

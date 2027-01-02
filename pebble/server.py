@@ -180,6 +180,11 @@ class WebUI(SessionUIBase):
         """
         return self._kind, self._parent_ws_id
 
+    def _held_ws_id(self) -> str:
+        """The chat this pane holds: another one than its own after /resume."""
+        ws = WebUI._workstream_mgr.get(self.ws_id) if WebUI._workstream_mgr else None
+        return ws.session.ws_id if ws and ws.session else self.ws_id
+
     def _broadcast_state(self, state: str) -> None:
         """Send a state-change event to the global SSE channel.
 
@@ -195,6 +200,7 @@ class WebUI(SessionUIBase):
             event: dict[str, Any] = {
                 "type": "ws_state",
                 "ws_id": self.ws_id,
+                "held_ws_id": self._held_ws_id(),
                 "state": state,
                 "tokens": payload["tokens"],
                 "context_ratio": payload["context_ratio"],
@@ -415,7 +421,12 @@ class WebUI(SessionUIBase):
         if WebUI._global_queue is not None:
             with contextlib.suppress(queue.Full):
                 WebUI._global_queue.put_nowait(
-                    {"type": "ws_rename", "ws_id": self.ws_id, "name": name}
+                    {
+                        "type": "ws_rename",
+                        "ws_id": self.ws_id,
+                        "name": name,
+                        "held_ws_id": self._held_ws_id(),
+                    }
                 )
 
     def on_intent_verdict(
@@ -968,6 +979,7 @@ def _build_node_snapshot(app_state: Any) -> dict[str, Any]:
         ws_list.append(
             {
                 "id": ws.id,
+                "held_ws_id": ws.session.ws_id if ws.session else ws.id,
                 "name": title or ws.name,
                 "state": ws.state.value,
                 "title": title,
@@ -1163,11 +1175,7 @@ async def dashboard(request: Request) -> JSONResponse:
     visibility = WorkstreamProjectVisibility.for_request(request)
 
     def _visible_wss() -> list[Workstream]:
-        return [
-            ws
-            for ws in mgr.list_all()
-            if visibility.ws_visible(getattr(ws, "project_id", "") or "", ws_owner=ws.user_id or "")
-        ]
+        return [ws for ws in mgr.list_all() if visibility.pane_visibility(ws) is True]
 
     wss = await asyncio.to_thread(_visible_wss)
     total_tokens = 0
@@ -1192,6 +1200,7 @@ async def dashboard(request: Request) -> JSONResponse:
         ws_list.append(
             {
                 "ws_id": ws.id,
+                "held_ws_id": ws.session.ws_id if ws.session else ws.id,
                 "name": title or ws.name,
                 "state": ws.state.value,
                 "title": title,
@@ -1584,6 +1593,7 @@ async def voice_socket(websocket: WebSocket) -> None:
     from pebble.core.attachments import classify_upload, sniff_image_mime
     from pebble.core.auth import authenticate_websocket
     from pebble.core.video import MAX_FRAME_BYTES, MAX_FRAMES, ClipError, clip_from_jpegs
+    from pebble.core.web_helpers import until_no_access
 
     if not authenticate_websocket(
         websocket, audience=JWT_AUD_SERVER, cookie_name=AUTH_COOKIE_SERVER
@@ -1647,10 +1657,22 @@ async def voice_socket(websocket: WebSocket) -> None:
     frames: collections.deque[bytes] = collections.deque(maxlen=MAX_FRAMES)
     session.voice_connections += 1
     speaker = voice.VoiceSpeaker(ui, speech.stream, _emit)
+    no_access = asyncio.create_task(until_no_access(websocket, ws_id, mgr))  # type: ignore[arg-type]
     try:
         speaker.notify({"type": "ready", "sample_rate": voice.SAMPLE_RATE, "video": video})
         while True:
-            message = await websocket.receive()
+            incoming = asyncio.create_task(websocket.receive())
+            await asyncio.wait({incoming, no_access}, return_when=asyncio.FIRST_COMPLETED)
+            if no_access.done():
+                incoming.cancel()
+                # Without this message the page connects again, and the check at the start
+                # decides.
+                if no_access.result() is False:
+                    gone = "This chat is no longer open to you."
+                    await websocket.send_json({"type": "error", "message": gone, "fatal": True})
+                await websocket.close(1008)
+                break
+            message = incoming.result()
             if message["type"] == "websocket.disconnect":
                 break
             data = message.get("bytes")
@@ -1684,6 +1706,7 @@ async def voice_socket(websocket: WebSocket) -> None:
     except WebSocketDisconnect:
         pass
     finally:
+        no_access.cancel()
         session.voice_connections -= 1
         speaker.close()
         await asyncio.to_thread(speaker.join)

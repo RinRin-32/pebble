@@ -91,7 +91,11 @@ function patchClusterState(data) {
     }
   } else if (t === "ws_created") {
     const targetNode = clusterState.nodes[data.node_id];
-    if (targetNode) {
+    // A snapshot sent meanwhile may have brought it already.
+    const known = ((targetNode && targetNode.workstreams) || []).some(
+      (ws) => ws.id === data.ws_id,
+    );
+    if (targetNode && !known) {
       targetNode.workstreams = targetNode.workstreams || [];
       targetNode.workstreams.push({
         id: data.ws_id,
