@@ -7,6 +7,7 @@ import json
 import time
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from starlette.requests import Request
@@ -16,6 +17,7 @@ from pebble.core.auth import AuthResult
 from pebble.core.session_routes import SessionEndpointConfig, make_events_handler
 from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage import get_storage
+from tests._session_helpers import make_session
 from tests.test_voice_mode import _PATH, _bearer
 from tests.test_voice_mode import node as voice_node  # noqa: F401 - a fixture
 
@@ -244,3 +246,50 @@ def test_the_pages_stop_there() -> None:
         arm = (root / page).read_text().split('case "no_access":')[1].split("break;")[0]
         assert "disconnectSSE()" in arm or "closeStreamTransport()" in arm
         assert "no longer open to you" in arm
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+def test_unsure_is_not_a_refusal(chat: Any, monkeypatch: Any, loaded: bool) -> None:
+    """A page and the Mac app come back after a 503; a 403 and a 404 end it for good."""
+    store = get_storage()
+    mgr = SimpleNamespace(get=lambda _id: chat if loaded else None)
+
+    def opened(person: str) -> int:
+        _owner, err = web_helpers.resolve_workstream_owner(_request(person), CHAT, mgr=mgr)
+        return err.status_code if err else 200
+
+    assert [opened(p) for p in ("alice", "carol", "bob")] == [200, 200, 403]
+    with monkeypatch.context() as down:
+        down.setattr(store, "get_project", lambda _id: 1 / 0)
+        assert [opened(p) for p in ("alice", "carol", "bob")] == [200, 503, 503]
+    with monkeypatch.context() as down:
+        down.setattr(store, "get_workstream", lambda _id: 1 / 0)
+        assert opened("bob") == (403 if loaded else 503)
+    store.delete_workstream(CHAT)
+    assert opened("bob") == (403 if loaded else 404)
+
+
+def test_a_new_chat_has_its_row_before_the_pane_holds_it(tmp_db: Any, monkeypatch: Any) -> None:
+    store = get_storage()
+    store.register_workstream(CHAT, user_id="alice")
+    store.save_message(CHAT, "user", "hello")
+    session = make_session(ws_id=CHAT, user_id="alice")
+    assert session.resume(CHAT)
+    session.ui = MagicMock()
+    before = list(session.messages)
+    make, held = store.register_workstream, []
+
+    def look(*args: Any, **kwargs: Any) -> None:
+        held.append(session.ws_id)
+        make(*args, **kwargs)
+
+    with monkeypatch.context() as down:
+        down.setattr(store, "register_workstream", lambda *_a, **_k: 1 / 0)
+        session.handle_command("/new")
+    assert session.ws_id == CHAT and session.messages == before and before
+    assert "No new chat was started" in session.ui.on_error.call_args[0][0]
+
+    monkeypatch.setattr(store, "register_workstream", look)
+    session.handle_command("/new")
+    assert held == [CHAT] and session.ws_id != CHAT and not session.messages
+    assert store.get_workstream(session.ws_id)["user_id"] == "alice"

@@ -523,6 +523,14 @@ async def until_no_access(request: Request, ws_id: str, mgr: Any) -> bool | None
             return answer
 
 
+def _not_now() -> JSONResponse:
+    from starlette.responses import JSONResponse as _JSONResponse
+
+    return _JSONResponse(
+        {"error": "The database does not answer. Try again in a moment."}, status_code=503
+    )
+
+
 def resolve_workstream_owner(
     request: Request,
     ws_id: str,
@@ -549,23 +557,12 @@ def resolve_workstream_owner(
     trust its cached ``user_id`` / ``project_id`` instead of
     round-tripping storage for the ROW — but note the project gate
     itself may still hit storage (one memoized ``get_project`` +
-    membership lookup when the row names a project), and it fails
-    CLOSED: a project-attached workstream 403s when that lookup fails
-    rather than risking a leak. That is a deliberate trade — a DB
-    outage already degrades sends/persistence, and failing open on a
-    private-tenancy check is the worse failure. Project-less
+    membership lookup when the row names a project). Project-less
     workstreams keep the zero-storage fast path.
 
-    Failure-mode map, precisely: which error a storage outage produces
-    depends on where it strikes. The ROW lookup is fail-soft
-    (:func:`pebble.core.memory.get_workstream_row` degrades an
-    exception to ``None``), so a storage-path row fetch that fails
-    surfaces as this function's 404 — pre-existing behaviour shared
-    with the old owner lookup. Only once a row IS resolved (from the
-    manager or storage) does the project gate run, and THAT failure is
-    the fail-closed 403 above. In-memory workstreams therefore 403 on
-    a project-gate blip; not-loaded ones typically 404 at the row
-    fetch first.
+    A storage failure, for the row or for the project gate, lets nobody
+    in, but it is no refusal: the answer is a 503, so that a client comes
+    back. It takes a 403 or 404 for final.
 
     ``not_found_label`` is the message body the 404 carries — the
     interactive surface uses "Workstream not found"; coord uses
@@ -580,17 +577,23 @@ def resolve_workstream_owner(
     ws_mem = mgr.get(ws_id) if mgr is not None else None
     if ws_mem is not None:
         owner = ws_mem.user_id or ""
-        visible = visibility.pane_visibility(ws_mem) is True
+        visible = visibility.pane_visibility(ws_mem)
     else:
         # Not in memory — storage resolves persisted-but-not-loaded rows.
-        from pebble.core.memory import get_workstream_row
+        from pebble.core.storage import get_storage
 
-        row = get_workstream_row(ws_id)
+        try:
+            row = get_storage().get_workstream(ws_id)
+        except Exception:
+            log.warning("access.lookup_failed ws=%s", ws_id[:8], exc_info=True)
+            return "", _not_now()
         if row is None:
             return "", _JSONResponse({"error": not_found_label}, status_code=404)
         owner = row.get("user_id") or ""
-        visible = visibility.ws_visible(row.get("project_id"), ws_owner=owner)
+        visible = visibility.ws_visibility(row.get("project_id"), ws_owner=owner)
 
+    if visible is None:
+        return "", _not_now()
     if not visible:
         return "", _JSONResponse(
             {"error": "Forbidden: workstream belongs to a private project"},
