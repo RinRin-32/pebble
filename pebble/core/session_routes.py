@@ -957,7 +957,14 @@ def make_approve_handler(
             # must never be added to the auto-approve set — discarding
             # unconditionally is safe (no-op for coord).
             tool_names.discard("__budget_override__")
-            if tool_names:
+            from pebble.core.web_helpers import auth_user_id
+
+            clicker, session = auth_user_id(request), ws.session
+            if session is not None and not await asyncio.to_thread(session.owns_pane, clicker):
+                always_by = getattr(ui, "always_by", None)
+                if clicker and always_by is not None:  # only for their own turns
+                    always_by.setdefault(clicker, set()).update(tool_names)
+            elif tool_names:
                 auto_approve_tools.update(tool_names)
                 # Tag the source so /dashboard pills can distinguish
                 # an explicit "Approve + Always" click from the
