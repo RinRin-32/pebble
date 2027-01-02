@@ -18,6 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Open connections notice when access ends.** The live stream of a chat, voice mode and the
+  view of the browser ask every minute whether the person may still read the chat, and end if
+  not. The page says so.
 - **An approval card that waits shows all that will run.** Every argument is there in full,
   also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are
   spelled out. A long text can be scrolled to its end, and the card says so. After the

@@ -1966,6 +1966,8 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
 
         from sse_starlette import EventSourceResponse
 
+        from pebble.core.web_helpers import until_no_access
+
         if cfg.permission_gate is not None:
             err = cfg.permission_gate(request)
             if err is not None:
@@ -2109,6 +2111,7 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
 
             _metrics.record_sse_connect()
             loop = asyncio.get_running_loop()
+            no_access = asyncio.create_task(until_no_access(request, ws_id, mgr))
 
             def _format_event(event: dict[str, Any]) -> dict[str, str]:
                 """Strip internal plumbing fields, attach SSE ``id:`` if present.
@@ -2311,6 +2314,12 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                 while True:
                     if await request.is_disconnected():
                         return
+                    if no_access.done():
+                        # After a "no" the page stops; if the database did not answer it
+                        # connects again, and the check at the start decides.
+                        if no_access.result() is False:
+                            yield {"data": json.dumps({"type": "no_access", "ws_id": ws_id})}
+                        return
                     if getattr(client_queue, "poisoned", False):
                         # The queue overflowed: it latched ``poisoned``
                         # at the FIRST rejected put, freezing its
@@ -2361,6 +2370,8 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                         )
                     except queue.Empty:
                         continue  # ping keeps the connection alive
+                    if no_access.done():
+                        continue
                     if event.get("type") == "ws_closed":
                         return
                     seq = event.get("_seq")
@@ -2368,6 +2379,7 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                         continue
                     yield _format_event(event)
             finally:
+                no_access.cancel()
                 _metrics.record_sse_disconnect()
                 unregister(client_queue)
 

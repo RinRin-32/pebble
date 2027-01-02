@@ -1,0 +1,208 @@
+"""What stays open asks again and again whether the person may still read the chat."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from starlette.requests import Request
+
+from pebble.core import browser_view, web_helpers
+from pebble.core.auth import AuthResult
+from pebble.core.session_routes import SessionEndpointConfig, make_events_handler
+from pebble.core.session_ui_base import SessionUIBase
+from pebble.core.storage import get_storage
+from tests.test_voice_mode import _PATH, _bearer
+from tests.test_voice_mode import node as voice_node  # noqa: F401 - a fixture
+
+CHAT = "a1" * 16
+
+
+class _UI(SessionUIBase):
+    pass
+
+
+@pytest.fixture
+def chat(tmp_db: Any, monkeypatch: Any) -> Any:
+    """A chat of alice in her private project, open on this node; carol is a member."""
+    store = get_storage()
+    store.create_project("p1", "Plans", "alice", visibility="private")
+    store.add_project_member("p1", "carol")
+    store.register_workstream(CHAT, user_id="alice", project_id="p1")
+    monkeypatch.setattr(web_helpers, "RECHECK_SECONDS", 0.05)
+    monkeypatch.setattr(web_helpers, "ASK_AGAIN_SECONDS", 0.05)
+    return SimpleNamespace(
+        id=CHAT,
+        user_id="alice",
+        project_id="p1",
+        session=SimpleNamespace(ws_id=CHAT),
+        state=SimpleNamespace(value="idle"),
+        ui=_UI(ws_id=CHAT, user_id="alice"),
+    )
+
+
+def _request(person: str, scopes: tuple[str, ...] = ("read",)) -> Request:
+    async def receive() -> Any:
+        await asyncio.sleep(3600)
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": [],
+        "query_string": b"",
+        "path_params": {"ws_id": CHAT},
+        "app": SimpleNamespace(state=SimpleNamespace()),
+        "state": {
+            "auth_result": AuthResult(
+                user_id=person,
+                scopes=frozenset(scopes),
+                token_source="test",
+                permissions=frozenset(),
+            )
+        },
+    }
+    return Request(scope, receive)
+
+
+def _watch(chat: Any, person: str, then: Any, seconds: float = 0.6, **who: Any) -> tuple[Any, bool]:
+    """What one sees while *then* happens, and whether the stream had ended by itself."""
+    mgr = SimpleNamespace(get=lambda ws_id: chat if ws_id == CHAT else None)
+    handler = make_events_handler(
+        SessionEndpointConfig(
+            permission_gate=None,
+            manager_lookup=lambda _r: (mgr, None),
+            tenant_check=None,
+            not_found_label="Workstream not found",
+            audit_action_prefix="workstream",
+        )
+    )
+
+    async def run() -> tuple[list[dict[str, Any]], bool]:
+        stream = (await handler(_request(person, **who))).body_iterator
+        seen: list[dict[str, Any]] = []
+
+        async def read() -> None:
+            async for part in stream:
+                if "data" in part:
+                    seen.append(json.loads(part["data"]))
+
+        reading = asyncio.create_task(read())
+        await asyncio.sleep(0.02)
+        then()
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not reading.done():
+            chat.ui._enqueue({"type": "info", "message": "said later"})
+            await asyncio.sleep(0.02)
+        ended = reading.done()
+        reading.cancel()
+        await asyncio.wait({reading})
+        await stream.aclose()
+        others = asyncio.all_tasks() - {asyncio.current_task()}
+        await asyncio.sleep(0)
+        assert not [t for t in others if "until_no_access" in str(t) and not t.done()]
+        return seen, ended
+
+    return asyncio.run(run())
+
+
+def test_the_stream_ends_for_somebody_who_was_removed(chat: Any) -> None:
+    store = get_storage()
+
+    def remove() -> None:
+        store.remove_project_member("p1", "carol")
+
+    seen, ended = _watch(chat, "carol", remove)
+    assert ended and seen[-1] == {"type": "no_access", "ws_id": CHAT}
+    for person, who in (("alice", {}), ("gateway", {"scopes": ("read", "service")})):
+        seen, ended = _watch(chat, person, lambda: None, **who)
+        assert not ended and "no_access" not in str(seen)
+
+
+def test_the_stream_ends_when_the_project_becomes_private(chat: Any) -> None:
+    store = get_storage()
+    store.update_project("p1", visibility="public")
+    seen, ended = _watch(chat, "bob", lambda: None)
+    assert not ended and seen[-1]["message"] == "said later"
+    seen, ended = _watch(chat, "bob", lambda: store.update_project("p1", visibility="private"))
+    assert ended and seen[-1]["type"] == "no_access"
+
+
+def test_one_failed_look_ends_nothing_and_two_do(chat: Any, monkeypatch: Any) -> None:
+    store = get_storage()
+    look = store.get_project
+    for failures in (1, 2):
+        left = [failures]
+
+        def shaky(project_id: str, left: list[int] = left) -> Any:
+            if left[0]:
+                left[0] -= 1
+                raise RuntimeError("down")
+            return look(project_id)
+
+        monkeypatch.setattr(store, "get_project", shaky)
+        seen, ended = _watch(chat, "carol", lambda: None)
+        assert ended is (failures == 2)
+        assert "no_access" not in str(seen)  # or the page would not come back
+
+
+def test_a_chat_that_is_not_loaded_is_looked_up(chat: Any) -> None:
+    mgr = SimpleNamespace(get=lambda ws_id: None)
+
+    def may(person: str, ws_id: str = CHAT) -> bool | None:
+        return web_helpers.may_still_read(_request(person), ws_id, mgr)
+
+    assert (may("alice"), may("carol"), may("bob")) == (True, True, False)
+    assert may("alice", "b2" * 16) is False
+
+
+@pytest.mark.parametrize("answer", [False, None])
+def test_voice_ends_too(
+    voice_node: Any,  # noqa: F811
+    monkeypatch: Any,
+    answer: bool | None,
+) -> None:
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setattr(web_helpers, "RECHECK_SECONDS", 0.05)
+    monkeypatch.setattr(web_helpers, "ASK_AGAIN_SECONDS", 0.05)
+    answers = [True, answer, answer]
+    asked: list[str] = []
+
+    def may(request: Any, ws_id: str, mgr: Any) -> bool | None:
+        asked.append(ws_id)
+        return answers.pop(0)
+
+    monkeypatch.setattr(web_helpers, "may_still_read", may)
+    headers = {"Authorization": f"Bearer {_bearer()}"}
+    with voice_node.http.websocket_connect(_PATH, headers=headers) as sock:
+        assert sock.receive_json()["type"] == "ready"
+        if answer is False:
+            last = sock.receive_json()
+            assert last["fatal"] and "no longer open to you" in last["message"]
+        with pytest.raises(WebSocketDisconnect):
+            sock.receive_json()
+    assert asked == ["ws-A"] * (2 if answer is False else 3)
+    deadline = time.monotonic() + 5
+    while voice_node.session.voice_connections and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert voice_node.session.voice_connections == 0 and voice_node.ui.listeners == []
+
+
+def test_how_often_they_ask() -> None:
+    """The view of the browser ends by itself and the page connects again."""
+    assert web_helpers.RECHECK_SECONDS == browser_view.WATCH_SECONDS == 60
+
+
+def test_the_pages_stop_there() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent / "pebble"
+    for page in ("shared_static/interactive.js", "console/static/coordinator/coordinator.js"):
+        arm = (root / page).read_text().split('case "no_access":')[1].split("break;")[0]
+        assert "disconnectSSE()" in arm or "closeStreamTransport()" in arm
+        assert "no longer open to you" in arm

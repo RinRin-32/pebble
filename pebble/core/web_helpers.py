@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -15,11 +16,15 @@ from urllib.parse import parse_qs
 from starlette.datastructures import MutableHeaders
 from starlette.staticfiles import StaticFiles
 
+from pebble.core.log import get_logger
+
 if TYPE_CHECKING:
     from starlette.middleware import Middleware
     from starlette.requests import HTTPConnection, Request
     from starlette.responses import JSONResponse, Response
     from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+log = get_logger(__name__)
 
 
 class FrameProtectionMiddleware:
@@ -472,6 +477,49 @@ def is_owner(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
     live = mgr.get(ws_id)
     owner = live.user_id if live else (get_workstream_row(ws_id) or {}).get("user_id")
     return bool(owner) and owner == person_id(request)  # type: ignore[arg-type]
+
+
+# A connection that stays open asks this often whether the person may still read the chat.
+RECHECK_SECONDS = 60.0
+ASK_AGAIN_SECONDS = 5.0  # so that one failed look at the database ends nothing
+
+
+def may_still_read(request: Request, ws_id: str, mgr: Any) -> bool | None:
+    """The project check of ``resolve_workstream_owner``; None if the database does not
+    answer."""
+    from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.storage import get_storage
+
+    storage = getattr(request.app.state, "auth_storage", None) or get_storage()
+    visibility = WorkstreamProjectVisibility.for_request(request, storage=storage)
+    ws = mgr.get(ws_id)
+    if ws is not None:
+        return visibility.ws_visibility(ws.project_id, ws_owner=ws.user_id or "")
+    row = storage.get_workstream(ws_id)
+    if row is None:
+        return False
+    return visibility.ws_visibility(row.get("project_id"), ws_owner=row.get("user_id") or "")
+
+
+async def until_no_access(request: Request, ws_id: str, mgr: Any) -> bool | None:
+    """Return once the person may not read the chat any more (False), or once it could not
+    be found out twice in a row (None)."""
+
+    async def ask() -> bool | None:
+        try:
+            return await asyncio.to_thread(may_still_read, request, ws_id, mgr)
+        except Exception:
+            log.warning("access.recheck_failed ws=%s", ws_id[:8], exc_info=True)
+            return None
+
+    while True:
+        await asyncio.sleep(RECHECK_SECONDS)
+        answer = await ask()
+        if answer is None:
+            await asyncio.sleep(ASK_AGAIN_SECONDS)
+            answer = await ask()
+        if answer is not True:
+            return answer
 
 
 def resolve_workstream_owner(
