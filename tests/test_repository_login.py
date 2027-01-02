@@ -101,3 +101,55 @@ def test_the_list_has_what_the_chat_is_bound_to(remote: dict[str, bool]) -> None
     call = {"id": "c1", "function": {"name": "bind_repo", "arguments": "{}"}}
     item = chat._prepare_tool(call)
     assert "Available repos: plans" in item["execute"](item)[1]
+
+
+ADDRESSES = [
+    "https://github.com/o/r.git",
+    "https://git.example:8443/o/r",
+    "ssh://git.example/o/r.git",
+    "git@github.com:o/r.git",
+]
+NO_ADDRESSES = [
+    "/workspace/ws/a1",
+    "../ws/a1",
+    "ws/a1",
+    "~/plans",
+    "file:///workspace/ws/a1",
+    "FILE:///workspace/ws/a1",
+    "http://github.com/o/r.git",
+    "git://github.com/o/r.git",
+    "ext::sh -c id",
+    "ext::https://github.com/o/r.git",
+    "--upload-pack=id",
+    "https://",
+    "https:///workspace/ws/a1",
+    "https://-x/o/r",
+    "ssh://-oProxyCommand=id/r",
+    "git@-oProxyCommand=id:r",
+    "git@github.com:-x",
+    "https://github.com/o/r --upload-pack=id",
+    "https://github.com/o/r\n/workspace/ws/a1",
+    "host:r.git",
+]
+
+
+@pytest.mark.parametrize("url", ADDRESSES)
+def test_an_address(url: str) -> None:
+    assert workspace.is_repo_address(url)
+
+
+@pytest.mark.parametrize("url", NO_ADDRESSES)
+def test_anything_else_is_refused_before_asking(remote: dict[str, bool], url: str) -> None:
+    chat = make_session(user_id="root", node_id="n1")
+    call = {"id": "c1", "function": {"name": "bind_repo", "arguments": json.dumps({"url": url})}}
+    item = chat._prepare_tool(call)
+    assert item["error"] and not item["needs_approval"] and "execute" not in item
+
+
+def test_a_folder_registered_before(remote: dict[str, bool], tmp_path: Path) -> None:
+    for number, url in enumerate((str(tmp_path / "there"), f"file://{tmp_path}/there")):
+        row = {"repo_id": f"old{number}", "name": f"old{number}", "git_url": url}
+        get_storage().create_repo({**row, "created_by": "root"})
+        said, ws_id = _bind("root", repo=f"old{number}")
+        assert said.startswith("Error") and "only https:// and ssh" in said
+        assert not workspace.worktree_path(ws_id).exists()

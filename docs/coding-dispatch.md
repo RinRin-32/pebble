@@ -225,7 +225,8 @@ push such a message and says how to reword it.
 address, with git hooks off. It never pushes the default branch. If the token has expired,
 public repositories can still be read.
 
-`bind_repo` fetches with the login of the person who asks, each time. If that fails, because
+`bind_repo` takes `https://` and ssh addresses, no folder on the server. It fetches with the
+login of the person who asks, each time. If that fails, because
 the login cannot read the repository or GitHub does not answer, the chat does not get it.
 Only administrators (`admin.users`) then start from the older copy on the server, and are
 told so.

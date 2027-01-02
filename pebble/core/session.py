@@ -18776,6 +18776,17 @@ class ChatSession:
                     "Treat the token you just pasted as exposed and revoke it."
                 ),
             }
+        from pebble.core.workspace import NOT_AN_ADDRESS, is_repo_address
+
+        if url and not is_repo_address(url):
+            return {
+                "call_id": call_id,
+                "func_name": "bind_repo",
+                "header": "✗ bind_repo: not an address of a repository",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {NOT_AN_ADDRESS}.",
+            }
         return {
             "call_id": call_id,
             "func_name": "bind_repo",
