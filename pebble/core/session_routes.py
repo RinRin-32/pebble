@@ -961,8 +961,9 @@ def make_approve_handler(
 
             clicker, session = auth_user_id(request), ws.session
             if session is not None and not await asyncio.to_thread(session.owns_pane, clicker):
-                if clicker:  # only for their own turns
-                    ui.always_by.setdefault(clicker, set()).update(tool_names)
+                always_by = getattr(ui, "always_by", None)
+                if clicker and always_by is not None:  # only for their own turns
+                    always_by.setdefault(clicker, set()).update(tool_names)
             elif tool_names:
                 auto_approve_tools.update(tool_names)
                 # Tag the source so /dashboard pills can distinguish
