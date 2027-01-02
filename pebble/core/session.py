@@ -18502,7 +18502,9 @@ class ChatSession:
             own = False
         if not own:
             item["needs_approval"] = item["to_others"] = True
-            item["preview"] = ""  # the card then shows the whole message
+            # The card then shows the whole message, after what was said about a position.
+            first = str(item["preview"]).split("\n", 1)[0]
+            item["preview"] = first if item.get("carries_position") else ""
         return item
 
     _NOTIFY_MAX_RETRIES = 2

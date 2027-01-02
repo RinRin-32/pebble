@@ -179,3 +179,17 @@ def test_a_target_of_a_skill_asks(app_client: Any, monkeypatch: Any) -> None:
     made = client.post("/v1/api/workstreams/new", json=body, headers=MAKER).json()["ws_id"]
     assert mgr.get(made).notify_targets == told  # told when it is done, as before
     assert _asks(_open(ws_id=made), **_account("7"))
+
+
+def test_the_card_says_that_a_position_is_in_it(chat: Any) -> None:
+    _people()
+    chat._positions = [(35.68124, 139.76712)]
+    for to in ({"username": "bob-name"}, {"username": "alice-name"}):
+        args = {"message": "word " * 100 + "35.68, 139.77", **to}
+        call = {"id": "c1", "function": {"name": "notify", "arguments": json.dumps(args)}}
+        item = chat._prepare_guarded(call)
+        assert item["needs_approval"] and item["every_time"]
+        rows = item["preview"].split("\n")
+        assert "contains a position from this chat" in rows[0]
+        assert item["preview"].count("35.68, 139.77") == 1
+        assert item["complete"] and item["preview"].count("word") >= 100
