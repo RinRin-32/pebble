@@ -3693,6 +3693,7 @@ async def _resolve_coordinator_or_404(
     """
     del user_id  # retained in signature for caller-site clarity; not consulted here
     from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.web_helpers import not_now
 
     miss = JSONResponse({"error": "coordinator not found"}, status_code=404)
     visibility = WorkstreamProjectVisibility.for_request(request, storage=storage)
@@ -3708,21 +3709,21 @@ async def _resolve_coordinator_or_404(
             row = await asyncio.to_thread(storage.get_workstream, ws_id)
         except Exception:
             log.debug("resolve_coordinator.storage_failed ws=%s", ws_id[:8], exc_info=True)
-            return None, miss
+            return None, not_now()
         if row is None or row.get("kind") != WorkstreamKind.COORDINATOR:
             return None, miss
         # Project tenancy — the predicate may resolve a project row +
         # membership, so judge it off the event loop.
-        if not await asyncio.to_thread(
-            visibility.ws_visible, row.get("project_id") or "", row.get("user_id") or ""
-        ):
-            return None, miss
-        return None, None
-    if not await asyncio.to_thread(
-        visibility.ws_visible, getattr(ws, "project_id", "") or "", ws.user_id or ""
-    ):
-        return None, miss
-    return ws, None
+        visible = await asyncio.to_thread(
+            visibility.ws_visibility, row.get("project_id") or "", row.get("user_id") or ""
+        )
+    else:
+        visible = await asyncio.to_thread(
+            visibility.ws_visibility, getattr(ws, "project_id", "") or "", ws.user_id or ""
+        )
+    if visible is None:
+        return None, not_now()
+    return (ws, None) if visible else (None, miss)
 
 
 def _coordinator_tenant_check(request: Request, ws_id: str, mgr: Any) -> JSONResponse | None:
@@ -3741,11 +3742,13 @@ def _coordinator_tenant_check(request: Request, ws_id: str, mgr: Any) -> JSONRes
     coordinators) plus the project-visibility gate.  Everything that fails —
     unknown id, wrong kind, or a private project the caller can't see —
     404-masks identically, so the surface is neither an existence nor a
-    private-project oracle.  Reusing the manager-first + kind ladder also
+    private-project oracle.  If the database does not answer it is a 503: a
+    client takes a 404 for final.  Reusing the manager-first + kind ladder also
     preserves the coord kind-isolation that :func:`make_set_title_handler`
     previously got from the ``tenant_check is None`` manager-lookup guard.
     """
     from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.web_helpers import not_now
 
     miss = JSONResponse({"error": "coordinator not found"}, status_code=404)
     # Use the request's configured storage (like cluster_ws_detail /
@@ -3761,15 +3764,20 @@ def _coordinator_tenant_check(request: Request, ws_id: str, mgr: Any) -> JSONRes
         project_id = getattr(ws, "project_id", "") or ""
         owner = ws.user_id or ""
     else:
-        row = storage.get_workstream(ws_id)
+        try:
+            row = storage.get_workstream(ws_id)
+        except Exception:
+            log.warning("coordinator.lookup_failed ws=%s", ws_id[:8], exc_info=True)
+            return not_now()
         if row is None or row.get("kind") != WorkstreamKind.COORDINATOR:
             return miss
         project_id = row.get("project_id") or ""
         owner = row.get("user_id") or ""
     visibility = WorkstreamProjectVisibility.for_request(request, storage=storage)
-    if not visibility.ws_visible(project_id, ws_owner=owner):
-        return miss
-    return None
+    visible = visibility.ws_visibility(project_id, ws_owner=owner)
+    if visible is None:
+        return not_now()
+    return None if visible else miss
 
 
 def _auth_user_id(request: Request) -> str:

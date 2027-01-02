@@ -11,6 +11,8 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from pebble.core.auth import CHANNEL_GATEWAY
+
 if TYPE_CHECKING:
     import httpx
 
@@ -133,6 +135,21 @@ def format_approval_request(items: list[dict[str, Any]]) -> tuple[str, bool]:
         lines.append(line)
         room -= len(line) + 1
     return "\n".join(lines), whole
+
+
+# Said on a card for one person's own devices or data: pebble takes the yes only from them,
+# signed in there, so a button here could not work.
+IN_PEBBLE = "Approve this in pebble. Here you can only refuse it."
+# The same if the author has no linked account: then it is the bots' own, and nobody can.
+NEEDS_LINK = "This needs somebody who has linked their pebble account. It can only be refused."
+
+
+def why_no_button(items: list[dict[str, Any]]) -> str:
+    """What to say if pebble takes the yes only from one person, and so not from a bot."""
+    approvers = {item.get("approver") for item in items if item.get("needs_approval")} - {None, ""}
+    if CHANNEL_GATEWAY in approvers:
+        return NEEDS_LINK
+    return IN_PEBBLE if approvers else ""
 
 
 def only_a_person(items: list[dict[str, Any]]) -> bool:

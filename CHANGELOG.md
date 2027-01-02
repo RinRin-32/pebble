@@ -18,6 +18,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **`/link` and `/global-link` refuse a token that has expired.**
+- **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
+  stored under the bots' own name stays, unused.
+- **Discord and Slack: the card of a call that only one person may approve has no "Approve"
+  button any more**, because pebble does not take that yes from a bot. It says to approve it
+  in pebble, or that somebody with a linked account is needed.
 - **Open connections notice when access ends.** The live stream of a chat, voice mode and the
   view of the browser ask every minute whether the person may still read the chat, and end if
   not. The page says so.

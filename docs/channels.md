@@ -180,7 +180,9 @@ both and the gateway hosts both adapters in one process.
 - Tool approvals render as Slack **Block Kit** buttons; only the user
   who owns the workstream can approve/reject.
 - A call that is too long to show can only be refused in Slack or Discord;
-  approve it in pebble.
+  approve it in pebble. The same goes for a call that only one person may approve, such as
+  a click on their Mac or a look at their calendar: pebble takes the yes only from them.
+  If the author has not linked their account, it can only be refused.
 - Notifications and reply routing work identically to Discord.
 - Session recovery: persisted channel routes are re-subscribed when the
   bot restarts, so existing Slack conversations keep flowing.

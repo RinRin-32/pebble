@@ -541,7 +541,7 @@ async def until_no_access(request: Request, ws_id: str, mgr: Any) -> bool | None
             return answer
 
 
-def _not_now() -> JSONResponse:
+def not_now() -> JSONResponse:
     from starlette.responses import JSONResponse as _JSONResponse
 
     return _JSONResponse(
@@ -604,14 +604,14 @@ def resolve_workstream_owner(
             row = get_storage().get_workstream(ws_id)
         except Exception:
             log.warning("access.lookup_failed ws=%s", ws_id[:8], exc_info=True)
-            return "", _not_now()
+            return "", not_now()
         if row is None:
             return "", _JSONResponse({"error": not_found_label}, status_code=404)
         owner = row.get("user_id") or ""
         visible = visibility.ws_visibility(row.get("project_id"), ws_owner=owner)
 
     if visible is None:
-        return "", _not_now()
+        return "", not_now()
     if not visible:
         return "", _JSONResponse(
             {"error": "Forbidden: workstream belongs to a private project"},

@@ -26,9 +26,12 @@ import time
 import urllib.parse
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from starlette.requests import Request
     from starlette.responses import JSONResponse, Response
     from starlette.types import ASGIApp, Receive, Scope, Send
@@ -297,6 +300,11 @@ def user_can_access_project(
 
 #: The Discord and Slack bots write and own chats under this name.  It is not a person.
 CHANNEL_GATEWAY = "channel-gateway"
+
+
+def bots_coordinator_scope(ws_id: str) -> str:
+    """Where one coordinator of the bots keeps its memories.  They go when it is deleted."""
+    return f"{CHANNEL_GATEWAY}:{ws_id}"
 
 
 class WorkstreamProjectVisibility:
@@ -1267,6 +1275,17 @@ def _authenticate_token(
     return None
 
 
+def token_expired(row: Mapping[str, Any]) -> bool:
+    """Whether the date of a stored API token is over.  One that makes no sense counts as over."""
+    expires = row.get("expires")
+    if not expires:
+        return False
+    try:
+        return datetime.fromisoformat(expires).replace(tzinfo=UTC) < datetime.now(UTC)
+    except (ValueError, TypeError):
+        return True
+
+
 def _authenticate_api_token(token: str, storage: Any) -> AuthResult | None:
     """Validate an API token against the database."""
     tok_hash = hash_token(token)
@@ -1274,18 +1293,8 @@ def _authenticate_api_token(token: str, storage: Any) -> AuthResult | None:
     if row is None:
         return None
 
-    # Check expiry
-    expires = row.get("expires")
-    if expires:
-        from datetime import UTC, datetime
-
-        now = datetime.now(UTC)
-        try:
-            exp_dt = datetime.fromisoformat(expires).replace(tzinfo=UTC)
-        except (ValueError, TypeError):
-            return None  # malformed expiry → treat as expired
-        if exp_dt < now:
-            return None
+    if token_expired(row):
+        return None
 
     perms = _load_user_permissions(storage, row["user_id"]) if storage else set()
     return AuthResult(
