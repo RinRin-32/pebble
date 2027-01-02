@@ -20460,8 +20460,21 @@ class ChatSession:
         self._report_tool_result(call_id, "web_search", output)
         return call_id, output
 
-    def handle_command(self, cmd_line: str) -> bool:
-        """Handle slash commands. Returns True if should exit."""
+    def handle_command(
+        self,
+        cmd_line: str,
+        *,
+        find_chat: Callable[[str], str | None] | None = None,
+        list_chats: Callable[[int], list[Any]] | None = None,
+    ) -> bool:
+        """Handle slash commands. Returns True if should exit.
+
+        *find_chat* turns the name of another chat into its id, or raises ValueError with
+        what to tell the person; *list_chats* gives the latest.  A server passes both, so
+        that they find only what the person may read.
+        """
+        find_chat = find_chat or resolve_workstream
+        list_chats = list_chats or list_workstreams_with_history
         parts = cmd_line.strip().split(None, 1)
         cmd = parts[0].lower()
         arg = parts[1] if len(parts) > 1 else ""
@@ -20562,7 +20575,7 @@ class ChatSession:
             self.ui.on_info("New workstream started.")
 
         elif cmd == "/workstreams":
-            rows = list_workstreams_with_history(limit=20)
+            rows = list_chats(20)
             if not rows:
                 self.ui.on_info("No saved workstreams.")
             else:
@@ -20585,7 +20598,11 @@ class ChatSession:
                     "Usage: /resume <alias_or_ws_id>\nUse /workstreams to list available workstreams."
                 )
             else:
-                target_id = resolve_workstream(arg.strip())
+                try:
+                    target_id = find_chat(arg.strip())
+                except ValueError as exc:
+                    self.ui.on_info(str(exc))
+                    return False
                 if not target_id:
                     self.ui.on_info(f"Workstream not found: {arg.strip()}")
                 elif target_id == self._ws_id:
@@ -20628,7 +20645,7 @@ class ChatSession:
                     "Usage: /delete <alias_or_ws_id>\nUse /workstreams to list workstreams."
                 )
             else:
-                target_id = resolve_workstream(arg.strip())
+                target_id = find_chat(arg.strip())
                 if not target_id:
                     self.ui.on_info(f"Workstream not found: {arg.strip()}")
                 elif target_id == self._ws_id:

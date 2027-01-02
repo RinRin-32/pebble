@@ -165,6 +165,25 @@ class TestRouteCreate:
         router.route.assert_called_with("old_ws_id")
         client.close()
 
+    def test_a_fork_does_not_tell_where_the_original_is(self):
+        """The caller may not be allowed to read it, or to know that it is there."""
+        router = _make_mock_router()
+        router.route.return_value = NodeRef("node-b", "http://b:8080")
+        app = _make_app(router=router)
+        app.state.auth_storage = MagicMock()
+        app.state.auth_storage.get_workstream.side_effect = lambda ws_id: (
+            {"node_id": "node-z"} if ws_id == "old_ws_id" else None
+        )
+        _wire_proxy(app, _make_proxy_post(json_data={"ws_id": "new", "name": "n"}))
+        client = TestClient(app, raise_server_exceptions=False)
+        resp = client.post(
+            "/v1/api/route/workstreams/new",
+            json={"resume_ws": "old_ws_id"},
+            headers=_TEST_AUTH_HEADERS,
+        )
+        assert resp.json()["node_id"] == "node-b"
+        client.close()
+
     def test_route_create_target_node(self):
         """target_node should generate a ws_id that hashes to that node."""
         router = _make_mock_router()
