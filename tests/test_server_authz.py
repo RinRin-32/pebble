@@ -295,7 +295,7 @@ class _FakeSession:
     def close(self) -> None:
         pass
 
-    def handle_command(self, cmd: str) -> bool:
+    def handle_command(self, cmd: str, **_: Any) -> bool:
         self.commands.append(cmd)
         if self.command_gate is not None:
             self.command_gate.wait(timeout=10)

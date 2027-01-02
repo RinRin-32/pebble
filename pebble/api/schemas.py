@@ -35,6 +35,16 @@ class StatusResponse(BaseModel):
     status: str = Field(default="ok", examples=["ok"])
 
 
+class CommandResponse(StatusResponse):
+    """What became of a slash command."""
+
+    info: str | None = Field(
+        default=None,
+        description="The answer of /history and /workstreams, for the caller alone. Other"
+        " commands answer with events.",
+    )
+
+
 class DeleteSettingResponse(BaseModel):
     """DELETE /v1/api/admin/settings/{key} response."""
 

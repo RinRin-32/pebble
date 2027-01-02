@@ -28,6 +28,11 @@ export interface AuthLoginResponse {
   user_id?: string;
 }
 
+export interface CommandResponse extends StatusResponse {
+  /** The answer of /history and /workstreams, for the caller alone. */
+  info?: string | null;
+}
+
 export interface AuthStatusResponse {
   auth_enabled: boolean;
   has_users: boolean;
