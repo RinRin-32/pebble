@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **The tools that read files ask outside the chat's own folder.** `read_file`, `search`,
+  `diff_file` and `open_preview` open the chat's checkout, the files of its skill and what the
+  chat wrote itself without asking, as before. For any other place the card shows the real
+  path. Logins, keys and `/proc` are not opened at all. See `docs/tools.md`.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
   stored under the bots' own name stays, unused.
