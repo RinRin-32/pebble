@@ -2127,9 +2127,10 @@ async def command(request: Request) -> JSONResponse:
                     list_chats=lambda limit: readable_workstreams(
                         request, limit=limit, kind=mgr.kind
                     ),
-                    may_create=lambda project_id: (
-                        ensure_project_attachable(_auth_user_id(request), project_id) is None
+                    may_create=lambda person, project_id: (
+                        ensure_project_attachable(person, project_id) is None
                     ),
+                    pane=(ws.project_id or "", ws.user_id or ""),
                     reader=_auth_user_id(request),
                     answer=answers.append,
                 )

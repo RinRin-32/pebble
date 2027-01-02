@@ -20466,7 +20466,8 @@ class ChatSession:
         *,
         find_chat: Callable[[str], str | None] | None = None,
         list_chats: Callable[[int], list[Any]] | None = None,
-        may_create: Callable[[str], bool] | None = None,
+        may_create: Callable[[str, str], bool] | None = None,
+        pane: tuple[str, str] | None = None,
         reader: str | None = None,
         answer: Callable[[str], None] | None = None,
     ) -> bool:
@@ -20474,9 +20475,10 @@ class ChatSession:
 
         *find_chat* turns the name of another chat into its id, or raises ValueError with
         what to tell the person; *list_chats* gives the latest.  *may_create* says whether
-        the person may create a chat in this project.  *reader* is who gives the command,
-        for a search in the history (empty: only what everybody may read), and *answer*
-        gets what only they may see.  A server passes them all, so that the commands allow
+        a person may create a chat in a project, and *pane* is the project and owner of the
+        chat the command is given in, which /resume does not change.  *reader* is who gives
+        the command (empty: a search finds only what everybody may read), and *answer* gets
+        what only they may see.  A server passes them all, so that the commands allow
         what the person may do and no more.
         """
         find_chat = find_chat or resolve_workstream
@@ -20540,22 +20542,28 @@ class ChatSession:
         elif cmd == "/new":
             from pebble.core.memory import register_workstream
 
-            # The next chat is as private as this one: same project, same owner.
+            # The next chat is as private as the pane it starts in: the same project and
+            # owner.  /resume may have brought somebody else's chat here.
             try:
                 current = get_storage().get_workstream(self._ws_id) or {}
-                project_id = current.get("project_id") or ""
-                if project_id and get_storage().get_project(project_id) is None:
-                    project_id = ""  # deleted
+                project_id = ""  # a deleted project is none
+                for candidate in (pane[0] if pane else "", current.get("project_id") or ""):
+                    if candidate and get_storage().get_project(candidate) is not None:
+                        project_id = candidate
+                        break
             except Exception:
                 log.warning("ws.new.lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
                 self.ui.on_error("The database does not answer. No new chat was started.")
                 return False
-            if project_id and may_create is not None and not may_create(project_id):
+            owner = (pane[1] if pane else current.get("user_id")) or self._user_id or ""
+            if project_id and may_create is not None and not may_create(reader or "", project_id):
                 self.ui.on_info(
                     "This chat is in a project where you may not create chats."
                     " No new chat was started."
                 )
                 return False
+            if project_id and may_create is not None and not may_create(owner, project_id):
+                owner = reader or ""  # an owner can always read their chat, this one may not
 
             # Flush any stranded queued text BEFORE the identity swap so it
             # is persisted into the workstream it was ADDRESSED to.  Sends
@@ -20593,7 +20601,7 @@ class ChatSession:
             register_workstream(
                 self._ws_id,
                 node_id=self._node_id,
-                user_id=current.get("user_id") or self._user_id or None,
+                user_id=owner or None,
                 project_id=project_id or None,
                 persona=self._persona_name or None,
             )

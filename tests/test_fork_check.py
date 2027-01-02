@@ -362,6 +362,40 @@ def test_the_new_command_keeps_project_and_owner(node: Any) -> None:
     assert (row["project_id"], row["user_id"]) == (None, "bob")
 
 
+def test_the_new_command_after_resume_stays_in_the_pane(node: Any) -> None:
+    client, mgr = node
+    store = get_storage()
+    store.register_workstream("c3" * 16, user_id="bob")
+    store.create_project("p2", "Open", "bob", visibility="public")
+    store.register_workstream("d4" * 16, user_id="bob", project_id="p2")
+    for chat in ("c3", "d4"):
+        store.save_message(chat * 16, "user", "hello")
+    for pane, chat, want in (("p1", "c3", "p1"), ("p1", "d4", "p1"), ("", "d4", "p2")):
+        _, _, session = _command(node, "alice", f"/resume {chat * 16}", project_id=pane)
+        assert session.ws_id == chat * 16
+        made = next(ws.id for ws in mgr.list_all() if ws.session is session)
+        body = {"ws_id": made, "command": "/new"}
+        client.post("/command", json=body, headers={"x-person": "alice"})
+        row = store.get_workstream(session.ws_id)
+        assert (row["project_id"], row["user_id"]) == (want, "alice")
+        assert session.ws_id not in (made, chat * 16)
+
+
+def test_the_next_chat_is_not_that_of_somebody_who_was_removed(node: Any) -> None:
+    client, mgr = node
+    for member in (True, False):
+        head = {"x-person": "carol"}
+        made = client.post("/new", json={"project_id": "p1"}, headers=head).json()["ws_id"]
+        if not member:
+            get_storage().remove_project_member("p1", "carol")
+        body = {"ws_id": made, "command": "/new"}
+        client.post("/command", json=body, headers={"x-person": "alice"})
+        new = mgr.get(made).session.ws_id
+        row = get_storage().get_workstream(new)
+        assert new != made and row["project_id"] == "p1"
+        assert row["user_id"] == ("carol" if member else "alice")
+
+
 def _in_carols_chat(node: Any, line: str) -> tuple[list[str], list[str], bool]:
     """What she is told, the errors, and whether the chat is still the same with its messages."""
     client, mgr = node
