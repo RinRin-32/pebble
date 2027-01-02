@@ -396,7 +396,7 @@ def test_rewind_swallows_audit_emit_exception():
 class TestDeleteWorkstream:
     def test_delete_success(self, delete_client, storage):
         client, _ = delete_client
-        storage.register_workstream("ws-abc", "node-1", name="test")
+        storage.register_workstream("ws-abc", "node-1", name="test", user_id="test-user")
         r = client.post("/v1/api/workstreams/ws-abc/delete")
         assert r.status_code == 200
         assert r.json()["deleted"] == "ws-abc"

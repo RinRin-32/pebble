@@ -220,6 +220,9 @@ def can_grant_full_access(storage: _AccessStore, user_id: str) -> bool:
 #: ``full_access``.  On unless an administrator switched it off.
 AUTO_APPROVE_SETTING = "tools.auto_approve_requires_full_access"
 
+#: What somebody is told who may not delete a chat for good (``web_helpers.may_delete_chat``).
+NOT_YOURS_TO_DELETE = "Only the owner of the chat or an administrator can delete it"
+
 #: What somebody without the right is told.
 NEEDS_FULL_ACCESS = (
     "A chat that approves every step by itself (auto_approve) needs the extra right "

@@ -1551,7 +1551,7 @@ def make_rewind_handler(
         import asyncio
 
         from pebble.core.auth import require_any_permission
-        from pebble.core.web_helpers import read_json_or_400
+        from pebble.core.web_helpers import auth_user_id, read_json_or_400
 
         if cfg.permission_gate is not None:
             err = cfg.permission_gate(request)
@@ -1592,6 +1592,12 @@ def make_rewind_handler(
         ui = ws.ui
         if session is None or ui is None:
             return JSONResponse({"error": "No session"}, status_code=400)
+
+        if not await asyncio.to_thread(session.may_rewind, raw_turns, auth_user_id(request)):
+            return JSONResponse(
+                {"error": "Only the owner of the chat can take back messages of others"},
+                status_code=403,
+            )
 
         # Reject rewind while a generation is in flight — mutating
         # ``messages`` under a running worker corrupts history / cursors.
@@ -1696,6 +1702,16 @@ def make_retry_handler(
         if session is None or ui is None:
             return JSONResponse({"error": "No session"}, status_code=400)
 
+        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
+
+        acting_uid = auth_user_id(request)
+        # It takes the last message back and sends it again.
+        if not await asyncio.to_thread(session.may_rewind, 1, acting_uid):
+            return JSONResponse(
+                {"error": "Only the owner of the chat can send messages of others again"},
+                status_code=403,
+            )
+
         with ws._lock:
             if ws._worker_running:
                 if hasattr(ui, "_enqueue"):
@@ -1707,9 +1723,6 @@ def make_retry_handler(
         # re-send dispatches (the per-kind ``dispatch_retry`` closure
         # calls ``send()`` without identity kwargs). getattr-guarded so
         # per-kind session stubs without the method keep working.
-        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
-
-        acting_uid = auth_user_id(request)
         bind_acting = getattr(session, "bind_acting_user", None)
         if acting_uid and callable(bind_acting):
             bind_acting(acting_uid)

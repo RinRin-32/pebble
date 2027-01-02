@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A chat is deleted for good only by its owner or an administrator**, and only the owner takes
+  back messages that somebody else wrote, or sends them again. Everybody still does it with
+  their own. The page says
+  why if it does not work.
 - **`notify` asks before a message goes to anybody but the person whose turn it is.** To their
   own linked accounts it goes out as before, and so it does to the targets set in a schedule.
   A new chat can only be told to report to one's own

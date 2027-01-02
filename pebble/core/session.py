@@ -7432,6 +7432,16 @@ class ChatSession:
             return
         delete_messages_after(self._ws_id, max(floor, total - removed_count))
 
+    def may_rewind(self, n: int, person: str) -> bool:
+        """Whether *person* may take the last *n* turns back: the owner of the chat always,
+        others as long as they wrote all of them."""
+        if self._belongs_to(person):
+            return True
+        cut = (self._find_turn_boundaries() or [len(self.messages)])[-n:][0]
+        return all(
+            m.meta.extra.get("sender") == person for m in self.messages[cut:] if m.role is Role.USER
+        )
+
     def rewind(self, n: int) -> int:
         """Drop the last *n* complete turns from the conversation.
 
@@ -20850,6 +20860,7 @@ class ChatSession:
         find_chat: Callable[[str], str | None] | None = None,
         list_chats: Callable[[int], list[Any]] | None = None,
         may_create: Callable[[str, str], bool] | None = None,
+        may_delete: Callable[[str], bool] | None = None,
         pane: tuple[str, str] | None = None,
         reader: str | None = None,
         answer: Callable[[str], None] | None = None,
@@ -20858,7 +20869,8 @@ class ChatSession:
 
         *find_chat* turns the name of another chat into its id, or raises ValueError with
         what to tell the person; *list_chats* gives the latest.  *may_create* says whether
-        a person may create a chat in a project, and *pane* is the project and owner of the
+        a person may create a chat in a project, *may_delete* whether they may delete the
+        chat with this id, and *pane* is the project and owner of the
         chat the command is given in, which /resume does not change.  *reader* is who gives
         the command (empty: a search finds only what everybody may read), and *answer* gets
         what only they may see.  A server passes them all, so that the commands allow
@@ -21078,6 +21090,10 @@ class ChatSession:
                     self.ui.on_info(f"Workstream not found: {arg.strip()}")
                 elif target_id == self._ws_id:
                     self.ui.on_info("Cannot delete the active workstream.")
+                elif may_delete is not None and not may_delete(target_id):
+                    from pebble.core.access import NOT_YOURS_TO_DELETE
+
+                    answer(NOT_YOURS_TO_DELETE)
                 elif delete_workstream(target_id):
                     self.ui.on_info(f"Deleted workstream {arg.strip()}")
                 else:
