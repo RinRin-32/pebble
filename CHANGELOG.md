@@ -18,6 +18,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **Only the owner of a chat changes its `/instructions` and its `/skill`.** They hold for
+  everybody who writes there.
 - **In a shared chat the agent works with the memories of whoever is writing**, not with those
   of the chat's owner. This holds for the memory tool and for what it is told at the start.
 - **General memories are saved, changed and deleted only with the right `admin.memories`**, by

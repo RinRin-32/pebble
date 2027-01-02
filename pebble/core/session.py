@@ -2367,14 +2367,14 @@ class ChatSession:
     def _browser_logins(self) -> dict[str, str] | None:
         """The owner's saved browser logins, or None unless they wrote this turn.
 
-        None too in a chat they share: somebody else wrote here, or it is in a
-        project others can see.  Unsure counts as shared.
+        None too in a chat they share: somebody else wrote here, also if that was taken
+        back, or it is in a project others can see.  Unsure counts as shared.
         """
         owner = self._user_id
         if not owner or self.person_writing != owner:
             return None
         self._recompute_shared_state()
-        if self._shared_workstream or not self._db_senders_loaded:
+        if self._shared_workstream or self._others_wrote or not self._db_senders_loaded:
             return None
         if self._kind == WorkstreamKind.COORDINATOR:
             return None
@@ -20640,6 +20640,18 @@ class ChatSession:
         self._report_tool_result(call_id, "web_search", output)
         return call_id, output
 
+    def _belongs_to(self, reader: str | None) -> bool:
+        """Whether the chat is *reader*'s own, by its own row: another pane may hold it.
+        None is the command line, where there is only one person."""
+        if reader is None:
+            return True
+        try:
+            row = get_storage().get_workstream(self._ws_id)
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+        return row is not None and (row.get("user_id") or "") == reader
+
     def handle_command(
         self,
         cmd_line: str,
@@ -20670,6 +20682,10 @@ class ChatSession:
 
         if cmd in ("/exit", "/quit", "/q"):
             return True
+
+        # Both go into every later turn, and nobody sees who set them.
+        elif cmd in ("/instructions", "/skill") and arg and not self._belongs_to(reader):
+            answer("Only the owner of this chat can change its instructions or its skill.")
 
         elif cmd == "/instructions":
             if not arg:
