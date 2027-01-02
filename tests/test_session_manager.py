@@ -684,11 +684,17 @@ def test_create_rolls_back_slot_on_persist_failure() -> None:
     assert mgr.count == 0
 
 
-def test_concurrent_create_does_not_exceed_max_active() -> None:
-    mgr, _, _ = _make_manager(max_active=3)
-    adapter = mgr._adapter  # type: ignore[attr-defined]
-    assert isinstance(adapter, FakeAdapter)
-    adapter.build_session_delay = 0.02  # widen the race window
+def test_concurrent_create_does_not_exceed_max_active(monkeypatch: pytest.MonkeyPatch) -> None:
+    mgr, adapter, _ = _make_manager(max_active=3)
+    # The three stay unfinished until the other five were refused.  A finished one is idle
+    # and would make room, which is right, and happens if the threads start slowly.
+    all_refused, build = threading.Event(), adapter.build_session
+
+    def build_when_refused(*args: Any, **kwargs: Any) -> Any:
+        assert all_refused.wait(10)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(adapter, "build_session", build_when_refused)
 
     results: list[Workstream | Exception] = []
     lock = threading.Lock()
@@ -701,6 +707,8 @@ def test_concurrent_create_does_not_exceed_max_active() -> None:
         except Exception as e:
             with lock:
                 results.append(e)
+                if len(results) == 5:
+                    all_refused.set()
 
     threads = [threading.Thread(target=_create) for _ in range(8)]
     for t in threads:
@@ -708,11 +716,9 @@ def test_concurrent_create_does_not_exceed_max_active() -> None:
     for t in threads:
         t.join()
 
-    # Manager holds at most max_active; overflow creates must raise
-    # (5 overflows raise, 3 succeed — no silent exceed).
-    assert mgr.count <= 3
-    successes = [r for r in results if isinstance(r, Workstream)]
-    assert len(successes) <= 3
+    # 5 are refused, 3 succeed — no silent exceed.
+    assert mgr.count == 3
+    assert len([r for r in results if isinstance(r, Workstream)]) == 3
 
 
 # ---------------------------------------------------------------------------

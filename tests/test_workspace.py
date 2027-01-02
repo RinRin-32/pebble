@@ -24,6 +24,12 @@ def _out(*args: str, cwd: Path) -> str:
     ).stdout.strip()
 
 
+@pytest.fixture(autouse=True)
+def _folders_as_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repositories here are folders, which pebble itself refuses."""
+    monkeypatch.setattr(workspace, "is_repo_address", lambda url: not url.startswith("-"))
+
+
 @pytest.fixture
 def origin(tmp_path: Path) -> Path:
     """A tiny upstream repo to mirror."""

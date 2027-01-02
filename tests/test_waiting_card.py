@@ -94,6 +94,7 @@ def _long(name: str) -> str:
 
 # What a tool needs to get as far as a card; every other argument is a long text.
 NEEDS: dict[str, dict[str, Any]] = {
+    "bind_repo": {"url": "https://a.example/o/" + "r" * 500},
     "diff_file": {"path_b": None},
     "edit_file": {"edits": None, "near_line": None},
     "memory": {"name": "a_name"},

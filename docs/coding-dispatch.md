@@ -223,7 +223,13 @@ push such a message and says how to reword it.
 
 `publish_work` pushes one branch, the one named on the approval card, to the registered
 address, with git hooks off. It never pushes the default branch. If the token has expired,
-public repositories can still be read, and `bind_repo` says when it starts from an older copy.
+public repositories can still be read.
+
+`bind_repo` takes `https://` and ssh addresses, no folder on the server. It fetches with the
+login of the person who asks, each time. If that fails, because
+the login cannot read the repository or GitHub does not answer, the chat does not get it.
+Only administrators (`admin.users`) then start from the older copy on the server, and are
+told so.
 
 A chat keeps the repository it was bound to first. Binding another one is refused, since the
 files of the first would be pushed to the second; start a new chat for it. If a chat was
@@ -261,7 +267,8 @@ bind_repo(repo="myproj")           # clones the mirror, checks out this
 dispatch_agent(task="Add retry with backoff to the HTTP client, with tests")
 ```
 
-* `bind_repo()` with no argument reports the current binding and lists repos.
+* `bind_repo()` with no argument reports the current binding and lists the repos you
+  registered, for administrators all of them. Others are bound by their URL.
 * `dispatch_agent(agent=…)` picks a CLI; default is server-configured, else
   whichever is installed.
 * `dispatch_agent(continue_session=true)` resumes the agent's own session so a

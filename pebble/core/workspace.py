@@ -306,17 +306,33 @@ def separate_all_mirrors() -> None:
             log.warning("workspace.mirror_not_converted", mirror=mirror.name, exc_info=True)
 
 
-def ensure_mirror(repo_id: str, git_url: str, notes: list[str] | None = None) -> Path:
+#: https://host/path, ssh://host/path or name@host:path.  Nothing that git takes for a folder
+#: on this machine, an option or another program (``ext::``).
+_REPO_ADDRESS = re.compile(
+    r"(?:https|ssh)://[A-Za-z0-9][\w.-]*(?::\d+)?/[^\s\\]+"
+    r"|[A-Za-z0-9_][\w.-]*@[A-Za-z0-9][\w.-]*:[^\s\\:-][^\s\\]*",
+    re.ASCII,
+)
+NOT_AN_ADDRESS = "only https:// and ssh addresses of a repository can be bound"
+
+
+def is_repo_address(url: str) -> bool:
+    """Whether *url* is somewhere else, where a login decides who may read it."""
+    return bool(_REPO_ADDRESS.fullmatch(url))
+
+
+def ensure_mirror(
+    repo_id: str, git_url: str, notes: list[str] | None = None, *, older_copy: bool = False
+) -> Path:
     """Create (or refresh) the bare mirror for *repo_id*.
 
-    Idempotent: the first call clones, later calls fetch.  A fetch failure on an
-    existing mirror is logged and swallowed — stale objects still let a worktree
-    check out, which beats failing the whole dispatch because the remote blipped.
-    What the person should know about that is added to *notes*.
+    Idempotent: the first call clones, later calls fetch, each time with the login of
+    whoever is acting.  If that fails on an existing mirror they get nothing, since the
+    copy may hold what their login cannot read.  With *older_copy* they get it as it is,
+    and *notes* says so.
     """
-    if git_url.startswith("-"):
-        # A URL that looks like a flag would be parsed as one by git.
-        raise WorkspaceError(f"refusing suspicious git url: {git_url!r}")
+    if not is_repo_address(git_url):  # also for what was registered before
+        raise WorkspaceError(NOT_AN_ADDRESS)
     path = mirror_path(repo_id)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -329,6 +345,12 @@ def ensure_mirror(repo_id: str, git_url: str, notes: list[str] | None = None) ->
         _git("--git-dir", str(path), *fetch, remote=git_url)
     except WorkspaceError as exc:
         log.warning("workspace.mirror_fetch_failed", repo_id=repo_id, exc_info=True)
+        if not older_copy:
+            why = _git_denied.get()
+            raise WorkspaceError(
+                "your login cannot read this repository, or the other side does not answer"
+                + (f" ({why})" if why else "")
+            ) from None
         if notes is not None:
             notes.append(
                 "Could not get the newest state, so this starts from an older copy and "

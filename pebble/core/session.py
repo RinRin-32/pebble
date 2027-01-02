@@ -18956,6 +18956,17 @@ class ChatSession:
                     "Treat the token you just pasted as exposed and revoke it."
                 ),
             }
+        from pebble.core.workspace import NOT_AN_ADDRESS, is_repo_address
+
+        if url and not is_repo_address(url):
+            return {
+                "call_id": call_id,
+                "func_name": "bind_repo",
+                "header": "✗ bind_repo: not an address of a repository",
+                "preview": "",
+                "needs_approval": False,
+                "error": f"Error: {NOT_AN_ADDRESS}.",
+            }
         return {
             "call_id": call_id,
             "func_name": "bind_repo",
@@ -19004,6 +19015,12 @@ class ChatSession:
             # one: "https://github.com/org/audrey-prototype.git" -> the slug.
             repo_name = re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1])
 
+        # An administrator controls the machine anyway, and so does whoever is at it.
+        person = self._acting_user_id or self._user_id or ""
+        from pebble.core.auth import user_has_permission
+
+        sees_all = not (person or self._node_id) or user_has_permission(person, "admin.users")
+
         if url:
             existing = storage.get_repo_by_name(repo_name)
             if existing is None:
@@ -19015,7 +19032,7 @@ class ChatSession:
                             "repo_id": _uuid.uuid4().hex,
                             "name": repo_name,
                             "git_url": url,
-                            "created_by": self._acting_user_id or self._user_id or "",
+                            "created_by": person,
                         }
                     )
                 except Exception as exc:
@@ -19025,9 +19042,11 @@ class ChatSession:
             elif existing.get("git_url") != url:
                 # Same name, different remote: refuse rather than silently
                 # binding to something else under a familiar name.
+                known = sees_all or (person and existing.get("created_by") == person)
+                other = f" ({existing.get('git_url')})" if known else ""
                 msg = (
                     f"Error: a repo named {repo_name!r} is already registered with a "
-                    f"different URL ({existing.get('git_url')}). Pick another name."
+                    f"different URL{other}. Pick another name."
                 )
                 self._report_tool_result(call_id, "bind_repo", msg, is_error=True)
                 return call_id, msg
@@ -19036,7 +19055,15 @@ class ChatSession:
             # Status form: what am I bound to, and what could I bind to?
             current = self._bound_repo_id()
             rows = storage.list_repos()
-            names = ", ".join(r["name"] for r in rows) or "(none registered)"
+            if not sees_all:
+                rows = [
+                    r
+                    for r in rows
+                    if r["repo_id"] == current or (person and r.get("created_by") == person)
+                ]
+            names = ", ".join(r["name"] for r in rows) or "(none)"
+            if not sees_all:
+                names += ". Others can be bound by their URL."
             cur_name = ""
             if current:
                 row = storage.get_repo(current)
@@ -19060,9 +19087,9 @@ class ChatSession:
             # Clone with the caller's own credential. Without this a private
             # repo their token can plainly see fails with "could not read
             # Username", which reads as the repo not existing.
-            with acting_user(self._acting_user_id or self._user_id or "", storage):
+            with acting_user(person, storage):
                 notes: list[str] = []
-                ensure_mirror(row["repo_id"], row["git_url"], notes)
+                ensure_mirror(row["repo_id"], row["git_url"], notes, older_copy=sees_all)
                 info = create_worktree(
                     row["repo_id"],
                     self._ws_id,

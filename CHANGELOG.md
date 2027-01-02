@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A chat gets a repository only if the login of the person who asks can fetch it.** Starting
+  from the older copy on the server, when that fails, is left to administrators. `bind_repo`
+  lists the repositories one has registered oneself, for administrators all, and takes only
+  `https://` and ssh addresses.
 - **A chat is deleted for good only by its owner or an administrator**, and only the owner takes
   back messages that somebody else wrote, or sends them again. Everybody still does it with
   their own. The page says
