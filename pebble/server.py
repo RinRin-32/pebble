@@ -1950,6 +1950,8 @@ async def command(request: Request) -> JSONResponse:
             )
 
         from pebble.core import session_worker
+        from pebble.core.auth import WorkstreamProjectVisibility, ensure_project_attachable
+        from pebble.core.web_helpers import readable_workstream, readable_workstreams
 
         session = ws.session
         cmd_ui = ui
@@ -2098,11 +2100,40 @@ async def command(request: Request) -> JSONResponse:
         # completion off-loop so the response still reflects the outcome.
         loop = asyncio.get_running_loop()
         done = asyncio.Event()
+        # What only the person who asked may see; the others in this pane have other rights.
+        answers: list[str] = []
+
+        def _find_chat(name: str) -> str:
+            found = readable_workstream(request, name)
+            if found is None:
+                return ""
+            if cmd_word == "/resume":
+                # It would go on in this pane, for everybody who can open this pane.
+                project_id = found.get("project_id") or ""
+                anybody = WorkstreamProjectVisibility("").ws_visible(project_id)
+                if not anybody and project_id != ws.project_id:
+                    raise ValueError(
+                        "That chat is in a private project, and this one is not in it."
+                        " Open it from the list instead."
+                    )
+            return str(found["ws_id"])
 
         def _run_cmd() -> None:
             me = threading.current_thread()
             try:
-                should_exit = session.handle_command(cmd)
+                should_exit = session.handle_command(
+                    cmd,
+                    find_chat=_find_chat,
+                    list_chats=lambda limit: readable_workstreams(
+                        request, limit=limit, kind=mgr.kind
+                    ),
+                    may_create=lambda person, project_id: (
+                        ensure_project_attachable(person, project_id) is None
+                    ),
+                    pane=(ws.project_id or "", ws.user_id or ""),
+                    reader=_auth_user_id(request),
+                    answer=answers.append,
+                )
                 # Post-command follow-ups run HERE, on the worker, not
                 # after the endpoint's done-wait: past the 25s backstop the
                 # endpoint has already answered {"status": "running"}, and
@@ -2170,7 +2201,14 @@ async def command(request: Request) -> JSONResponse:
             async with asyncio.timeout(_COMMAND_RESPONSE_BACKSTOP_S):
                 await done.wait()
         except TimeoutError:
+            if cmd_word in ("/history", "/workstreams"):
+                return JSONResponse(
+                    {"status": "error", "error": "This took too long. Please try again."},
+                    status_code=503,
+                )
             return JSONResponse({"status": "running"})
+        if answers:
+            return JSONResponse({"status": "ok", "info": "\n".join(answers)})
     except Exception as e:
         ui.on_error(f"Command error: {e}")
 
@@ -2520,6 +2558,28 @@ def _interactive_create_build_kwargs(
     }
 
 
+def _resume_kwargs(target_ws_id: str) -> dict[str, Any]:
+    """What ``manager.create`` needs for a new shell that then resumes this chat.
+
+    Its project, so that only who may read the chat reaches the shell.  And its persona
+    stamp: the session is built BEFORE ``resume()`` runs, and the MCP gate is
+    construction-time only, so without it an MCP-off chat would get the live MCP catalog
+    back.  A corrupt stamp raises (ValueError), matching the rehydrate contract; no stamp
+    = legacy, no persona.
+    """
+    from pebble.core.memory import load_workstream_config
+    from pebble.core.personas import snapshot_from_config
+    from pebble.core.storage._registry import get_storage
+
+    # Raises if the database does not answer: no shell that is open to everybody then.
+    row = get_storage().get_workstream(target_ws_id) or {}
+    kwargs: dict[str, Any] = {"project_id": row.get("project_id") or None}
+    snap = snapshot_from_config(load_workstream_config(target_ws_id) or {})
+    if snap is not None:
+        kwargs.update(persona=snap.name, persona_snapshot=snap)
+    return kwargs
+
+
 async def _interactive_create_post_install(
     request: Request,
     ws: Workstream,
@@ -2606,26 +2666,22 @@ async def _interactive_create_post_install(
     # Atomic workstream resume during creation.
     resumed = False
     message_count = 0
-    resume_ws_id = body.get("resume_ws", "") or ""
-    if resume_ws_id and ws.session is not None:
-        from pebble.core.memory import resolve_workstream
+    target_id = body.get("_resume_target") or ""  # the create handler checked it
+    if target_id and ws.session is not None and ws.session.resume(target_id, fork=True):
+        resumed = True
+        message_count = len(ws.session.messages)
+        user_name = body.get("name", "").strip()
+        if user_name:
+            from pebble.core.memory import set_workstream_alias
 
-        target_id = resolve_workstream(resume_ws_id)
-        if target_id and ws.session.resume(target_id, fork=True):
-            resumed = True
-            message_count = len(ws.session.messages)
-            user_name = body.get("name", "").strip()
-            if user_name:
-                from pebble.core.memory import set_workstream_alias
-
-                set_workstream_alias(ws.id, user_name)
-                ws.name = user_name
-            ui = ws.ui
-            if isinstance(ui, WebUI):
-                # clear_ui signals the frontend to re-fetch history via REST.
-                ui._enqueue({"type": "clear_ui"})
-            with contextlib.suppress(queue.Full):
-                gq.put_nowait({"type": "ws_rename", "ws_id": ws.id, "name": ws.name})
+            set_workstream_alias(ws.id, user_name)
+            ws.name = user_name
+        ui = ws.ui
+        if isinstance(ui, WebUI):
+            # clear_ui signals the frontend to re-fetch history via REST.
+            ui._enqueue({"type": "clear_ui"})
+        with contextlib.suppress(queue.Full):
+            gq.put_nowait({"type": "ws_rename", "ws_id": ws.id, "name": ws.name})
 
     # Apply skill session config (only for new workstreams with a skill).
     if skill_data and not resumed and ws.session:
@@ -5766,23 +5822,6 @@ def main() -> None:
     interactive_adapter.attach(manager)
     WebUI._workstream_mgr = manager
 
-    def _resume_persona_kwargs(target_ws_id: str) -> dict[str, Any]:
-        """Pre-read a resume target's persona stamp for ``manager.create``.
-
-        The create-then-resume paths below construct the session BEFORE
-        ``resume()`` runs, and the persona MCP gate is construction-time
-        only — without this, restoring an MCP-off workstream would merge
-        the live MCP catalog back in.  A corrupt stamp raises (ValueError),
-        matching the rehydrate contract; no stamp = legacy, no kwargs.
-        """
-        from pebble.core.memory import load_workstream_config
-        from pebble.core.personas import snapshot_from_config
-
-        snap = snapshot_from_config(load_workstream_config(target_ws_id) or {})
-        if snap is None:
-            return {}
-        return {"persona": snap.name, "persona_snapshot": snap}
-
     def _watch_restore_fn(ws_id: str) -> Any:
         """Restore an evicted workstream so a watch can deliver results.
 
@@ -5805,7 +5844,7 @@ def main() -> None:
         a misclassification here silently kills the user's watch.
         """
         try:
-            persona_kwargs = _resume_persona_kwargs(ws_id)
+            resume_kwargs = _resume_kwargs(ws_id)
         except ValueError as exc:
             # PERMANENT: corrupt persona stamp.  Refuse to run the watch
             # under an envelope the operator didn't choose (it would be
@@ -5814,9 +5853,13 @@ def main() -> None:
             # attempt budget on a cause that can't clear on its own.
             log.warning("watch_restore: corrupt persona stamp on ws %s", ws_id, exc_info=True)
             raise WatchWorkstreamUnrestorable(ws_id) from exc
+        except Exception:
+            # TRANSIENT: the database does not answer.
+            log.warning("watch_restore: cannot read ws %s", ws_id, exc_info=True)
+            return None
 
         try:
-            ws = manager.create(user_id="", name="watch-restore", **persona_kwargs)
+            ws = manager.create(user_id="", name="watch-restore", **resume_kwargs)
         except RuntimeError:
             # TRANSIENT: all restore slots active right now.  Return None so
             # the runner holds the reminder and retries on a later tick.
@@ -5913,7 +5956,7 @@ def main() -> None:
         if not target_id:
             log.error("Workstream not found: %s", args.resume)
             sys.exit(1)
-        ws = manager.create(user_id="", name="resumed", **_resume_persona_kwargs(target_id))
+        ws = manager.create(user_id="", name="resumed", **_resume_kwargs(target_id))
         if not isinstance(ws.ui, WebUI):
             raise TypeError(f"Expected WebUI, got {type(ws.ui).__name__}")
         if args.skip_permissions or config_store.get("tools.skip_permissions"):

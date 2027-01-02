@@ -4210,6 +4210,10 @@ class Pane {
             this.addErrorMessage(
               body.error || "Command failed to start — retry shortly.",
             );
+          } else if (ok && body.info) {
+            // What only the person who asked may see; it does not come as an
+            // event, which everybody in this chat would get.
+            this.addInfoMessage(body.info);
           } else if (!ok) {
             // Status-less non-2xx (404 unknown workstream, proxy 502
             // HTML): the same silence-reads-as-success rule as the arms

@@ -21,6 +21,7 @@ from pebble.api.schemas import (
     AuthLoginResponse,
     AuthSetupResponse,
     AuthStatusResponse,
+    CommandResponse,
     StatusResponse,
 )
 from pebble.api.server_schemas import (
@@ -323,12 +324,12 @@ class AsyncTurnstoneServer(_BaseClient):
             response_model=StatusResponse,
         )
 
-    async def command(self, *, ws_id: str, command: str) -> StatusResponse:
+    async def command(self, *, ws_id: str, command: str) -> CommandResponse:
         return await self._request(
             "POST",
             "/v1/api/command",
             json_body={"ws_id": ws_id, "command": command},
-            response_model=StatusResponse,
+            response_model=CommandResponse,
         )
 
     async def cancel(self, ws_id: str, *, force: bool = False) -> StatusResponse:
@@ -734,7 +735,7 @@ class TurnstoneServer:
             )
         )
 
-    def command(self, *, ws_id: str, command: str) -> StatusResponse:
+    def command(self, *, ws_id: str, command: str) -> CommandResponse:
         return self._runner.run(self._async.command(ws_id=ws_id, command=command))
 
     def cancel(self, ws_id: str, *, force: bool = False) -> StatusResponse:

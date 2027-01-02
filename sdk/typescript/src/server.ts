@@ -6,6 +6,7 @@ import type {
   AuthLoginResponse,
   AuthSetupResponse,
   AuthStatusResponse,
+  CommandResponse,
   CreateWorkstreamRequest,
   CreateWorkstreamResponse,
   DashboardResponse,
@@ -192,7 +193,7 @@ export class TurnstoneServer extends BaseClient {
   async command(opts: {
     wsId: string;
     command: string;
-  }): Promise<StatusResponse> {
+  }): Promise<CommandResponse> {
     return this.request("POST", "/v1/api/command", {
       json: { ws_id: opts.wsId, command: opts.command },
     });

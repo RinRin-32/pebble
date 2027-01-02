@@ -759,6 +759,7 @@ def test_deferred_send_settle_protocol_pins() -> None:
     # status-less non-2xx arm (404 / proxy 502), and the transport catch —
     # silence at any of them reads as success.
     assert 'body.status === "running"' in interactive
+    assert "this.addInfoMessage(body.info)" in interactive  # not sent as an event
     assert 'body.status === "error"' in interactive
     assert "Command failed (HTTP " in interactive
     assert '"Command failed: " + err.message' in interactive

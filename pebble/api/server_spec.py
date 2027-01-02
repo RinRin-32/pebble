@@ -15,6 +15,7 @@ from pebble.api.schemas import (
     AuthSetupResponse,
     AuthStatusResponse,
     AuthWhoamiResponse,
+    CommandResponse,
     ErrorResponse,
     StatusResponse,
 )
@@ -136,7 +137,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "POST",
         "Execute a slash command",
         request_model=CommandRequest,
-        response_model=StatusResponse,
+        response_model=CommandResponse,
         # 409 = worker slot busy (deliberate loud refusal); 503 = the
         # command worker could not be started (thread exhaustion — retry
         # shortly; the command did NOT run).
