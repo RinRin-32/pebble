@@ -27,6 +27,10 @@
 .settings[open] {
   display: flex;
 }
+/* Just opened: the focus is there for the keyboard, but nobody has moved it. */
+.settings[data-fresh] :focus-visible {
+  outline: none;
+}
 .settings.set-once {
   flex-direction: column;
   gap: 16px;

@@ -70,6 +70,9 @@ export class SettingsFrame {
     this.dialog.addEventListener("close", () => {
       if (this.page !== null) this.leave();
     });
+    // Until something is done here, the entry that has the focus wears no ring.
+    for (const what of ["keydown", "pointerdown"])
+      this.dialog.addEventListener(what, () => delete this.dialog.dataset.fresh, true);
     this.phone.addEventListener("change", () => this.turned());
     // The sign-in form cannot be reached under a modal dialog.
     window.addEventListener("pebble:signed-out", () => {
@@ -224,7 +227,10 @@ export class SettingsFrame {
       this.describe(this.page, page);
       page.render(root);
     }
-    if (!wasOpen) this.dialog.showModal();
+    if (!wasOpen) {
+      this.dialog.dataset.fresh = "";
+      this.dialog.showModal();
+    }
     const at = (key) => this.side.querySelector(`[data-page="${key}"]`);
     const target =
       page && (phone || page.parent)

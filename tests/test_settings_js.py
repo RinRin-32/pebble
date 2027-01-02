@@ -446,6 +446,17 @@ def test_closing_leaves_nothing_typed_behind() -> None:
     assert _real_frame("f.open(); seen(); f.leave(); seen();") == [[True, 1], [False, 0]]
 
 
+@pytest.mark.parametrize("what", ["keydown", "pointerdown"])
+def test_just_opened_no_entry_wears_a_focus_ring(what: str) -> None:
+    """It comes with the first key, and is away again after the next opening."""
+    fresh = "out.push('fresh' in f.dialog.dataset);"
+    steps = f"f.open(); {fresh} f.dialog.on.{what}(); {fresh} f.show('general', 1); {fresh}"
+    again = f"f.leave(); f.after = null; f.open(); {fresh}"
+    assert _real_frame(steps + again) == [True, False, False, True]
+    css = (_ROOT / "shared_static/settings.css").read_text("utf-8")
+    assert re.search(r"\.settings\[data-fresh\] :focus-visible \{\s*outline: none;", css)
+
+
 def test_signing_out_closes_it() -> None:
     out = _real_frame("f.open(); fire('pebble:signed-out'); seen();")
     assert out == [[False, 0]]
