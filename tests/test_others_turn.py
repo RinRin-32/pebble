@@ -73,6 +73,15 @@ def test_an_automatic_turn(chat: Any, monkeypatch: Any, how: str, others: bool) 
     assert _asks(session, _allow(how)) is others
 
 
+def test_an_automatic_turn_after_their_messages_are_gone(chat: Any, monkeypatch: Any) -> None:
+    get_storage().save_workstream_config(CHAT, {"others_wrote": "1"})  # as rewind keeps it
+    session = _open()
+    _turn(session, "alice")
+    assert not _asks(session, _allow("blanket"))
+    _watch_fires(session, monkeypatch)
+    assert _asks(session, _allow("blanket"))
+
+
 @pytest.mark.parametrize("others", [False, True])
 def test_a_chat_reopened_for_a_watch(chat: Any, monkeypatch: Any, others: bool) -> None:
     _wrote("alice", *(["bob"] if others else []))
