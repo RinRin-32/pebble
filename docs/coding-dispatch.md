@@ -234,7 +234,8 @@ told so.
 If the computer pebble runs on has a git login of its own, such as an ssh key or a keychain,
 `bind_repo` and `publish_work` use it for administrators only; commands and coding agents can
 still reach it. For others ssh addresses are refused, and so is a push to a place that their
-own login is not for.
+own login is not for. A commit by `publish_work` is signed with the computer's key for
+administrators only.
 
 A chat keeps the repository it was bound to first. Binding another one is refused, since the
 files of the first would be pushed to the second; start a new chat for it. If a chat was

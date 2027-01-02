@@ -198,7 +198,9 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = _GIT_TIMEOUT, remot
     whoever is acting.  Leave it out for local work.
     """
     cred = _git_cred.get() or instance_credential()
-    with git_access(cred, remote, computers_login=_computers_login.get()) as access:
+    with git_access(
+        cred, remote, computers_login=_computers_login.get(), local=not remote
+    ) as access:
         return _run_git(args, cwd, timeout, access)
 
 

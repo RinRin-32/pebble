@@ -51,7 +51,7 @@ def remote(tmp_db: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict
         if more.get("remote"):
             if not state["answers"]:
                 raise workspace.WorkspaceError(f"git fetch failed: no access to {URL}")
-            more["remote"] = ""
+            more["remote"] = str(there)
         return real(*(str(there) if a == URL else a for a in args), **more)
 
     monkeypatch.setattr(workspace, "_git", git)
@@ -355,3 +355,69 @@ def test_committing_keeps_the_settings_of_the_computer(monkeypatch: pytest.Monke
     monkeypatch.setattr(publish, "git_access", access)
     publish._run(["git", "--version"], cwd=Path("."), cred=ResolvedCredential("", "", "", "none"))
     assert seen[0]["computers_login"] is True
+
+
+@pytest.fixture
+def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A checkout on a computer that signs every commit."""
+    home, here = tmp_path / "home", tmp_path / "here"
+    home.mkdir()
+    gpg = home / "gpg"
+    gpg.write_text('#!/bin/sh\ntouch "$HOME/signed"\necho "[GNUPG:] SIG_CREATED " >&2\necho sig\n')
+    gpg.chmod(0o755)
+    (home / ".gitconfig").write_text(f"[commit]\ngpgSign = true\n[gpg]\nprogram = {gpg}\n")
+    monkeypatch.setenv("HOME", str(home))
+    subprocess.run(["git", "init", "-qb", "main", str(here)], check=True)
+    (here / "a.txt").write_text("one\n")
+    return here
+
+
+@pytest.mark.parametrize("person", ["bob", "root"])
+def test_the_signature_of_the_computer(
+    remote: dict[str, bool], checkout: Path, monkeypatch: pytest.MonkeyPatch, person: str
+) -> None:
+    _, ws_id = _bind("root", repo="plans")
+    chat = make_session(user_id=person, node_id="n1", ws_id=ws_id)
+    chat.ui = MagicMock()
+    own = ResolvedCredential("token", "github.com", person, "user")
+    monkeypatch.setattr(chat, "_publish_credential", lambda: own)
+    monkeypatch.setattr(chat, "_workspace_cwd", lambda: str(checkout))
+    monkeypatch.setattr(workspace, "check_worktree", lambda *_args: None)
+    monkeypatch.setattr(publish, "push_branch", lambda *_args, **_more: "")
+    subprocess.run(["git", "-C", str(checkout), "checkout", "-qb", "work"], check=True)
+    who = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false"]
+    new = ["git", "-C", str(checkout), *who, "commit", "-qm", "zero", "--allow-empty"]
+    subprocess.run(new, check=True)
+    args = json.dumps({"action": "push", "message": "one"})
+    item = chat._prepare_tool({"id": "c1", "function": {"name": "publish_work", "arguments": args}})
+    said = item["execute"](item)[1]
+    assert said.startswith("Pushed work ("), said
+    assert (checkout.parent / "home" / "signed").exists() is (person == "root")
+
+
+@pytest.mark.parametrize("way", ["publish", "workspace"])
+def test_local_steps_ask_no_other_repository(
+    tmp_db: Any, tmp_path: Path, asked_for_a_login: Any, way: str
+) -> None:
+    """Something is missing here, and the settings say where it could come from."""
+    asked_for_a_login.knows("global")
+    here = tmp_path / "here"
+    subprocess.run(["git", "init", "-qb", "main", str(here)], check=True)
+    for key, value in (
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.url", asked_for_a_login.url),
+    ):
+        subprocess.run(["git", "-C", str(here), "config", key, value], check=True)
+    ask = ["cat-file", "-p", "1" * 40]
+    with pytest.raises((publish.PublishError, workspace.WorkspaceError)):
+        if way == "publish":
+            publish._run(["git", *ask], cwd=here, cred=ResolvedCredential("", "", "", "none"))
+        else:
+            workspace._git(*ask, cwd=here)
+    assert not asked_for_a_login.came
+    # It would have asked, with the login of the computer.
+    env = git_identity.scrubbed_env()
+    subprocess.run(["git", *ask], cwd=here, env=env, capture_output=True)
+    assert asked_for_a_login.came == {"global"}

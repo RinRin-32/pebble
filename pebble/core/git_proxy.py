@@ -337,6 +337,7 @@ def git_access(
     only_branch: str = "",
     base_env: dict[str, str] | None = None,
     computers_login: bool = False,
+    local: bool = False,
 ) -> Iterator[GitAccess]:
     """Environment in which git can reach *repo_url* as *cred*.
 
@@ -345,8 +346,13 @@ def git_access(
     Without a credential, or for a repository on another host, git runs without
     one: public repositories work, private ones fail.  Only with *computers_login* may it
     then find a login of the computer itself, for an administrator or whoever is at it.
+
+    *local* is for work that needs no other repository.  Git then does not fetch what is
+    missing from the address in the repository's settings, which agents can edit.
     """
     env = identity_env(cred, base_env)
+    if local:
+        env["GIT_ALLOW_PROTOCOL"] = "none"
     base = repo_base(repo_url, cred.host) if cred.ok else ""
     if not base:
         if not computers_login:

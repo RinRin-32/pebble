@@ -19446,6 +19446,7 @@ class ChatSession:
             )
 
         message = item["message"]
+        computers_login = self._controls_the_computer()
         try:
             # What was approved: this branch of this repository.
             if self._bound_repo_id() != item["repo_id"]:
@@ -19468,13 +19469,13 @@ class ChatSession:
                         "Error: message is required — there are uncommitted changes "
                         "and a commit needs a message describing them."
                     )
-                sha = publish.commit_all(cwd, cred, message)
+                sha = publish.commit_all(cwd, cred, message, computers_login=computers_login)
             publish.push_branch(
                 cwd,
                 cred,
                 branch,
                 item["repo_url"],
-                computers_login=self._controls_the_computer(),
+                computers_login=computers_login,
             )
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
