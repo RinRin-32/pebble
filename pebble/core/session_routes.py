@@ -1700,13 +1700,14 @@ def make_retry_handler(
         # re-send dispatches (the per-kind ``dispatch_retry`` closure
         # calls ``send()`` without identity kwargs). getattr-guarded so
         # per-kind session stubs without the method keep working.
-        from pebble.core.web_helpers import auth_user_id, person_id
+        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
 
         acting_uid = auth_user_id(request)
         bind_acting = getattr(session, "bind_acting_user", None)
         if acting_uid and callable(bind_acting):
             bind_acting(acting_uid)
         session.person_writing = person_id(request)
+        session.memory_user = writes_for(request, None)
 
         retry_msg = session.retry()
 
@@ -4277,6 +4278,7 @@ def _make_dispatch_attempt(
     send_id: str,
     acting_uid: str,
     person: str,
+    memory_user: str | None = None,
     defer_fidelity: bool = False,
 ) -> Callable[[ChatSession], tuple[bool, dict[str, Any]]]:
     """Build one atomic queue-or-spawn attempt bound to ONE session capture.
@@ -4361,6 +4363,8 @@ def _make_dispatch_attempt(
             if not person:
                 # From here on the turn is no longer only what its writer asked.
                 session.person_writing = ""
+                if memory_user != session.memory_user:
+                    session.memory_user = ""  # the rest answers two people: nobody's
             queue_outcome["cleaned"] = cleaned
             queue_outcome["priority"] = priority
             queue_outcome["msg_id"] = msg_id
@@ -4382,6 +4386,7 @@ def _make_dispatch_attempt(
                 if acting_uid and callable(bind):
                     bind(acting_uid)
                 session.person_writing = person
+                session.memory_user = memory_user
                 session.send(message, **kwargs)
             except GenerationCancelled:
                 # Safety net — send() normally handles this internally.
@@ -4698,7 +4703,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
     import uuid
 
     from pebble.core.tool_advisory import parse_priority
-    from pebble.core.web_helpers import auth_user_id, person_id, read_json_or_400
+    from pebble.core.web_helpers import auth_user_id, person_id, read_json_or_400, writes_for
 
     async def send(request: Request) -> Response:
         if cfg.permission_gate is not None:
@@ -4740,6 +4745,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
         # switch); the next fresh turn rebinds.
         acting_uid = auth_user_id(request)
         person = person_id(request)
+        memory_user = writes_for(request, body)
 
         # ----- Attachment resolution (from the per-node upload buffer) -----
         send_id = ""
@@ -4885,6 +4891,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
                         send_id=pending_msg_id,
                         acting_uid=acting_uid,
                         person=person,
+                        memory_user=memory_user,
                         defer_fidelity=True,
                     ),
                 )
@@ -4982,6 +4989,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
             send_id=send_id,
             acting_uid=acting_uid,
             person=person,
+            memory_user=memory_user,
         )
         session_now = ws.session
         if session_now is None:

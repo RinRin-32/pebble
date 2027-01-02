@@ -3203,6 +3203,13 @@ def _validate_scope_scope_id(
     return None
 
 
+def _memory_user(request: Request) -> str:
+    """Whose own memories the caller may use.  A service is nobody, so it has none."""
+    from pebble.core.web_helpers import is_service
+
+    return "" if is_service(request) else _auth_user_id(request)
+
+
 def _resolve_user_scope_id(
     request: Request, provided_scope_id: str = ""
 ) -> tuple[str, JSONResponse | None]:
@@ -3211,8 +3218,7 @@ def _resolve_user_scope_id(
     Always binds to the authenticated user's identity.  If a scope_id is
     provided and doesn't match, returns 403 to prevent cross-user access.
     """
-    auth = getattr(getattr(request, "state", None), "auth_result", None)
-    uid: str = getattr(auth, "user_id", "") or ""
+    uid = _memory_user(request)
     if not uid:
         return "", JSONResponse(
             {"error": "User scope requires authentication with a user identity"},
@@ -3250,7 +3256,8 @@ def _memory_scope(
         return [], err
     uid = _auth_user_id(request)
     if not scope:
-        return [("global", ""), *([("user", uid)] if uid else [])], None
+        own = _memory_user(request)
+        return [("global", ""), *([("user", own)] if own else [])], None
     allowed = True
     try:
         if scope == "workstream":

@@ -450,6 +450,24 @@ def person_id(request: Request) -> str:
     return auth_user_id(request)
 
 
+def is_service(request: Request) -> bool:
+    """Whether pebble's own machinery asks, such as the Discord and Slack bots."""
+    auth = getattr(getattr(request, "state", None), "auth_result", None)
+    return "service" in (getattr(auth, "scopes", None) or ())
+
+
+def writes_for(request: Request, body: Any) -> str | None:
+    """Whom a service passes a message on for: ``""`` if it does not say.
+
+    None if it is no service: then the person is whoever asks.  The bots name only an
+    account that its author linked themselves, never that of a whole server.
+    """
+    if not is_service(request):
+        return None
+    writer = body.get("writer") if isinstance(body, dict) else None
+    return writer.strip() if isinstance(writer, str) else ""
+
+
 def signed_in_person(request: Request) -> str:
     """The user's id when they signed in as themselves, else ``""``.
 

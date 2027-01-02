@@ -531,7 +531,8 @@ class ChannelRouter:
         """Send a user message to a workstream via the server API.
 
         *writer* is the pebble user the author linked themselves, or None.
-        Not the account of a whole server: it decides about --auto-approve.
+        Not the account of a whole server: it decides about --auto-approve and whose
+        memories the agent works with.
         """
         # Before sending, since the first card may come before the answer.
         self._wrote(ws_id, writer or "")
@@ -540,10 +541,14 @@ class ChannelRouter:
                 if ws_id in self._coordinator_wss:
                     await self._console.send(message, ws_id, attachment_ids=attachment_ids)
                 else:
-                    await self._console.route_send(message, ws_id, attachment_ids=attachment_ids)
+                    await self._console.route_send(
+                        message, ws_id, attachment_ids=attachment_ids, writer=writer or ""
+                    )
             else:
                 assert self._server is not None
-                await self._server.send(message, ws_id, attachment_ids=attachment_ids)
+                await self._server.send(
+                    message, ws_id, attachment_ids=attachment_ids, writer=writer or ""
+                )
         except BaseException:
             self._wrote(ws_id, "")  # what runs there now may be somebody else's
             raise

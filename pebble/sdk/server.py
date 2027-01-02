@@ -226,8 +226,12 @@ class AsyncTurnstoneServer(_BaseClient):
         ws_id: str,
         *,
         attachment_ids: list[str] | None = None,
+        writer: str = "",
     ) -> SendResponse:
+        """*writer*: for whom a service passes this on; others have no say in it."""
         body: dict[str, Any] = {"message": message}
+        if writer:
+            body["writer"] = writer
         if attachment_ids is not None:
             body["attachment_ids"] = list(attachment_ids)
         return await self._request(
