@@ -357,6 +357,7 @@ def test_prepare_send_to_workstream_trust_skips_approval_for_own_child():
     session = ChatSession.__new__(ChatSession)
     session._coord_client = MagicMock()
     session._trust_send = True
+    session._owners_turn = lambda: True
     session._coord_client._is_own_subtree.return_value = True
 
     item = session._prepare_send_to_workstream(call_id="c1", args={"ws_id": "abc", "message": "hi"})

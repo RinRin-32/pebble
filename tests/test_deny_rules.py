@@ -36,6 +36,7 @@ def session(tmp_db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Any:
     monkeypatch.setattr(s, "_resolve_search_client", lambda: object())
     file = tmp_path / "a.txt"
     file.write_text("x")
+    monkeypatch.setattr(s, "_workspace_cwd", lambda: str(tmp_path))  # the chat's own folder
     s.calls = [
         {"id": "c0", "name": "read_file", "arguments": json.dumps({"path": str(file)})},
         {"id": "c1", "name": "search", "arguments": json.dumps({"query": "x"})},

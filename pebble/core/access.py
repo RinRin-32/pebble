@@ -261,3 +261,14 @@ def can_use_instance_push(storage: _AccessStore, user_id: str) -> bool:
         return CAPABILITY_CODE_PUSH in set(storage.list_user_capabilities(user_id))
     except Exception:
         return False
+
+
+def is_own_account(
+    storage: Any, person: str, *, username: str = "", channel_type: str = "", channel_id: str = ""
+) -> bool:
+    """Whether a message to *username*, or to this account on Discord or Slack, reaches
+    only *person*, who may be ``""`` for nobody.  Raises if the database does not answer."""
+    if username:
+        return bool((storage.get_user_by_username(username) or {}).get("user_id") == person)
+    link = storage.get_channel_user(channel_type, channel_id) or {}
+    return bool(link.get("user_id") == person)

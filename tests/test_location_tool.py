@@ -59,6 +59,14 @@ class _Devices(DeviceClient):
         return answer
 
 
+@pytest.fixture(autouse=True)
+def _anns_account(tmp_db: Any) -> None:
+    """A message to her own account asks only because of what is in it."""
+    from pebble.core.storage import get_storage
+
+    get_storage().create_channel_user("slack", "c1", "ann")
+
+
 @pytest.fixture
 def session(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(session_mod, "DeviceClient", _Devices)

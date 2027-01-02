@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from typing import Any
@@ -185,6 +186,7 @@ def test_words_in_an_address_or_a_question_do_not_ask(chat: Chat, url: str) -> N
 def test_a_search_with_data_asks_and_reading_never(chat: Chat, tmp_path: Any) -> None:
     file = tmp_path / ".env"
     file.write_text("x")
+    chat.session._written.add(os.path.realpath(file))  # one of the chat's own
     chat.agent(
         ("web_search", {"query": "tides in Osaka"}),
         ("web_search", {"query": SEARCHES_WITH_DATA[0]}),
