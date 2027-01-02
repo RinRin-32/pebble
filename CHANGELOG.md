@@ -31,6 +31,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   "Always" and skills that approve by themselves do not answer for what somebody else writes in
   the chat, nor for a watch in a chat where somebody else wrote: pebble asks. "Always" clicked
   by somebody else counts for that person's own turns.
+- **Archiving and restoring skills needs the right to publish them,** or an administrator.
+- **`/metrics` names only chats that everybody may read.** Those in a private project are there
+  with their id and without a name.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
   stored under the bots' own name stays, unused.
