@@ -1974,7 +1974,11 @@ async def command(request: Request) -> JSONResponse:
 
         from pebble.core import session_worker
         from pebble.core.auth import WorkstreamProjectVisibility, ensure_project_attachable
-        from pebble.core.web_helpers import readable_workstream, readable_workstreams
+        from pebble.core.web_helpers import (
+            may_delete_chat,
+            readable_workstream,
+            readable_workstreams,
+        )
 
         session = ws.session
         cmd_ui = ui
@@ -2153,6 +2157,7 @@ async def command(request: Request) -> JSONResponse:
                     may_create=lambda person, project_id: (
                         ensure_project_attachable(person, project_id) is None
                     ),
+                    may_delete=lambda target: may_delete_chat(request, target),
                     pane=(ws.project_id or "", ws.user_id or ""),
                     reader=_auth_user_id(request),
                     answer=answers.append,
@@ -2997,6 +3002,7 @@ async def delete_workstream_endpoint(request: Request) -> JSONResponse:
     from pebble.core.audit import record_audit
     from pebble.core.log import get_logger
     from pebble.core.memory import delete_workstream
+    from pebble.core.web_helpers import may_delete_chat
 
     log = get_logger(__name__)
     ws_id = request.path_params.get("ws_id", "")
@@ -3027,6 +3033,10 @@ async def delete_workstream_endpoint(request: Request) -> JSONResponse:
         # deliberately NOT in the audit detail — display names can be
         # long / operator-noisy and aren't needed for forensic recall
         # (ws_id + kind + parent are enough).
+        if not may_delete_chat(request, ws_id):
+            from pebble.core.access import NOT_YOURS_TO_DELETE
+
+            return JSONResponse({"error": NOT_YOURS_TO_DELETE}, status_code=403)
         if storage is not None:
             row = storage.get_workstream(ws_id) or {}
             kind = row.get("kind", "")

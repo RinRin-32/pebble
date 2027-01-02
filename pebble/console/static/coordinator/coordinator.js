@@ -4812,9 +4812,19 @@ function createCoordinatorPane(root, wsId, opts) {
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ turns }),
-    }).catch((err) => {
-      appendText("error", "Rewind failed: " + err.message);
-    });
+    })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(await _whyNot(r));
+      })
+      .catch((err) => {
+        appendText("error", "Rewind failed: " + err.message);
+      });
+  }
+
+  // What the server says about a request it refused.
+  async function _whyNot(r) {
+    const said = await r.json().catch(() => null);
+    return (said && said.error) || "HTTP " + r.status;
   }
 
   function _rewindToMessage(msgEl) {
@@ -4856,10 +4866,7 @@ function createCoordinatorPane(root, wsId, opts) {
         if (r && !r.ok) {
           _pendingEditSend = null;
           setBusy(false);
-          appendText(
-            "error",
-            "Rewind failed (HTTP " + r.status + " " + r.statusText + ")",
-          );
+          appendText("error", "Rewind failed: " + (await _whyNot(r)));
           return;
         }
         // A 200 {"status":"busy"} means the rewind was rejected (a

@@ -498,6 +498,18 @@ def is_owner(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
     return bool(owner) and owner == person_id(request)  # type: ignore[arg-type]
 
 
+def may_delete_chat(request: Request, ws_id: str) -> bool:
+    """Whether the caller may delete a chat for good: its owner, also through a
+    coordinator of theirs, or an administrator.  Raises if the database does not answer."""
+    from pebble.core.auth import require_permission
+    from pebble.core.storage import get_storage
+
+    if require_permission(request, "admin.users") is None:
+        return True
+    owner = (get_storage().get_workstream(ws_id) or {}).get("user_id")
+    return bool(owner) and owner == auth_user_id(request)
+
+
 # A connection that stays open asks this often whether the person may still read the chat.
 RECHECK_SECONDS = 60.0
 ASK_AGAIN_SECONDS = 5.0  # so that one failed look at the database ends nothing

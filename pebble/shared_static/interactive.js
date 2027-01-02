@@ -2902,9 +2902,19 @@ class Pane {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ turns }),
       },
-    ).catch((err) => {
-      this.addErrorMessage("Rewind failed: " + err.message);
-    });
+    )
+      .then(async (r) => {
+        if (!r.ok) throw new Error(await this._whyNot(r));
+      })
+      .catch((err) => {
+        this.addErrorMessage("Rewind failed: " + err.message);
+      });
+  }
+
+  // What the server says about a request it refused.
+  async _whyNot(r) {
+    const said = await r.json().catch(() => null);
+    return (said && said.error) || "HTTP " + r.status;
   }
 
   _rewindToMessage(msgEl) {
@@ -3011,9 +3021,7 @@ class Pane {
         if (r && !r.ok) {
           this._pendingEditSend = null;
           this.setBusy(false);
-          this.addErrorMessage(
-            "Rewind failed (HTTP " + r.status + " " + r.statusText + ")",
-          );
+          this.addErrorMessage("Rewind failed: " + (await this._whyNot(r)));
           return;
         }
         // A 200 {"status":"busy"} means the rewind was rejected because a
