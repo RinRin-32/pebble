@@ -6425,10 +6425,14 @@ class ChatSession:
         A service is nobody, but it can say for whom it passes a message on.
         A coordinator has no memories of a person; its own belong to its owner.
         """
-        from pebble.core.auth import CHANNEL_GATEWAY
-
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
+        return self._turn_person()
+
+    def _turn_person(self) -> str:
+        """Whose turn it is, also in a coordinator.  ``""`` if that is nobody or not sure."""
+        from pebble.core.auth import CHANNEL_GATEWAY
+
         if self._acting_user_id and not self._automatic:
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
         else:
@@ -6438,6 +6442,20 @@ class ChatSession:
         # The bots are not a person, also if a coordinator of theirs is the one who writes.
         return "" if whose == CHANNEL_GATEWAY else whose
 
+    def _pane_owner(self) -> str:
+        """Who owns the pane, and with it what was allowed here beforehand."""
+        # A chat reopened for a watch does not know its owner.
+        row = {} if self._user_id else get_storage().get_workstream(self._ws_id) or {}
+        return self._user_id or row.get("user_id") or ""
+
+    def owns_pane(self, person: str) -> bool:
+        """Whether what *person* allows for good counts for the owner's turns."""
+        try:
+            return self._pane_owner() == person
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+
     def _owners_turn(self) -> bool:
         """Whether what the owner allowed beforehand counts in this turn.
 
@@ -6446,9 +6464,7 @@ class ChatSession:
         from pebble.core.auth import CHANNEL_GATEWAY
 
         try:
-            owner = self._user_id or (get_storage().get_workstream(self._ws_id) or {}).get(
-                "user_id"
-            )  # a chat reopened for a watch does not know its owner
+            owner = self._pane_owner()
         except Exception:
             return False
         if self._acting_user_id and not self._automatic:
@@ -10540,6 +10556,7 @@ class ChatSession:
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
         if item.get("needs_approval") and not self._owners_turn():
             item["others_turn"] = True
+            item["turn_of"] = self._turn_person()  # for what they allowed themselves
         # For the judge, which gets what its own view of the tool leaves out.
         item["_call_args"] = item.get("_args")
         _complete_card(item)

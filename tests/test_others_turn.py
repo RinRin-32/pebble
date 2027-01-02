@@ -13,8 +13,10 @@ from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage import get_storage
 from tests.test_memory_person import CHAT, _open, _turn, _watch_fires, _wrote
 from tests.test_memory_person import chat as _chat
+from tests.test_server_authz import _auth
+from tests.test_server_authz import app_client as _app_client
 
-chat = _chat  # a chat of alice; the fixture
+chat, app_client = _chat, _app_client  # fixtures; the chat is alice's
 
 ALLOWED = ["blanket", "always", "full access"]
 
@@ -164,3 +166,71 @@ def test_switching_full_access_on_answers_no_card_of_others(chat: Any) -> None:
 def test_without_users_nothing_changes(tmp_db: Any) -> None:
     session = _open(user_id="", node_id="")
     assert not _asks(session, _allow("blanket"))
+
+
+def _click_always(client: Any, ws: Any, session: Any, clicker: str) -> None:
+    """Answer one card of the turn with "Always"."""
+    session.ui = ws.ui
+    item = _call(session)
+    gate = threading.Thread(target=ws.ui.approve_tools, args=([item],))
+    gate.start()
+    while not ws.ui._approval_cycles and gate.is_alive():
+        pass
+    got = client.post(
+        f"/v1/api/workstreams/{ws.id}/approve",
+        json={"approved": True, "always": True, "call_id": "c1"},
+        headers=_auth(clicker, permissions=frozenset({"tools.approve"})),
+    )
+    assert got.status_code == 200, got.text
+    gate.join(5)
+
+
+@pytest.mark.parametrize("card_of", ["alice", "bob"])
+@pytest.mark.parametrize("clicker", ["alice", "bob"])
+def test_always_counts_for_the_turns_of_who_clicked_it(
+    app_client: Any, monkeypatch: Any, clicker: str, card_of: str
+) -> None:
+    client, mgr = app_client
+    ws = mgr.create(user_id="alice", name="x")
+    ws.ui, ws.session = SessionUIBase(ws_id=ws.id, user_id="alice"), _open(ws_id=ws.id)
+    monkeypatch.setattr(SessionUIBase, "_APPROVAL_WAIT_TIMEOUT", 5)
+    _turn(ws.session, card_of)
+    _click_always(client, ws, ws.session, clicker)
+    monkeypatch.setattr(SessionUIBase, "_APPROVAL_WAIT_TIMEOUT", 0.3)
+    for person in ("alice", "bob", "carol"):
+        _turn(ws.session, person)
+        assert _call_waits(ws) is not (person == clicker), person
+    _turn(ws.session, "bob")
+    ws.session.memory_user = ""  # a second person has joined in
+    assert _call_waits(ws)
+    _watch_fires(ws.session, monkeypatch)  # the owner's, as nothing of the others is stored
+    assert _call_waits(ws) is (clicker == "bob")
+
+
+def _call_waits(ws: Any) -> bool:
+    item = _call(ws.session)
+    yes = ws.ui.approve_tools([item])[0]
+    assert not yes or item["auto_approve_reason"] == "always"
+    return not yes
+
+
+def test_always_of_others_is_not_for_automatic_turns(chat: Any, monkeypatch: Any) -> None:
+    """Somebody who only clicked and never wrote."""
+    ui = SessionUIBase(ws_id=CHAT, user_id="alice")
+    ui.always_by = {"bob": {"bash"}, "": {"bash"}}
+    _turn(chat, "alice")
+    _watch_fires(chat, monkeypatch)
+    assert not ui.approve_tools([_call(chat)])[0]
+    _turn(chat, CHANNEL_GATEWAY, typed=False)
+    chat.memory_user = ""
+    ui.always_by = {"bob": {"bash"}}
+    assert not ui.approve_tools([_call(chat)])[0]
+
+
+def test_whose_pane_it_is(chat: Any, monkeypatch: Any) -> None:
+    for session in (chat, _open(user_id="")):  # the second as reopened for a watch
+        assert session.owns_pane("alice") and not session.owns_pane("bob")
+        assert not session.owns_pane("")
+    shell = _open(user_id="")
+    monkeypatch.setattr(type(get_storage()), "get_workstream", lambda *_a: 1 / 0)
+    assert not shell.owns_pane("alice") and not shell.owns_pane("")

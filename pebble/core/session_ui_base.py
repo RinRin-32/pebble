@@ -556,6 +556,8 @@ class SessionUIBase:
         # ``auto_approve`` comes from the server's ``skip_permissions``: for everybody.
         self.never_asks = False
         self.auto_approve_tools: set[str] = set()
+        # What others than the owner answered with "Always", by person: for their turns only.
+        self.always_by: dict[str, set[str]] = {}
         # Smart Approvals (``judge.smart_approvals``): when enabled, a
         # tool call whose LLM intent verdict recommends ``approve`` with
         # confidence ≥ ``smart_approval_threshold`` is auto-approved
@@ -1619,8 +1621,13 @@ class SessionUIBase:
         # Nothing set up beforehand answers for it, except a policy that denies.
         must_ask = has_budget_override or any(it.get("every_time") for it in items)
         # What the chat's owner allowed beforehand does not count in a turn that is
-        # somebody else's (``ChatSession._owners_turn``).
+        # somebody else's (``ChatSession._owners_turn``).  Their own "Always" does.
         others_turn = any(it.get("others_turn") for it in items)
+        allowed, allowed_by = self.auto_approve_tools, self._auto_approve_tools_source
+        if others_turn:
+            people = {it.get("turn_of") or "" for it in items if it.get("needs_approval")}
+            allowed = self.always_by.get(people.pop(), set()) if len(people) == 1 else set()
+            allowed_by = dict.fromkeys(allowed, AutoApproveReason.ALWAYS)
         full_access_possible = not has_budget_override and all(
             map(approval_mode.full_access_covers, items)
         )
@@ -1719,13 +1726,13 @@ class SessionUIBase:
         # at the next gate stays effective even if ``__budget_override__`` ever
         # lands in ``auto_approve_tools`` (defensive — listings filter it out
         # today, but the worker can be configured by a skill template).
-        if pending and self.auto_approve_tools and not must_ask and not others_turn:
+        if pending and allowed and not must_ask:
             pending_names = {
                 it.get("approval_label", "") or it.get("func_name", "")
                 for it in pending
                 if it.get("func_name")
             }
-            if pending_names and pending_names.issubset(self.auto_approve_tools):
+            if pending_names and pending_names.issubset(allowed):
                 # Tag each formerly-pending item with the per-tool source
                 # recorded when ``auto_approve_tools`` was populated:
                 # ``skill`` (skill template's ``allowed_tools``) /
@@ -1736,7 +1743,7 @@ class SessionUIBase:
                 self._tag_auto_approved(
                     pending,
                     AutoApproveReason.AUTO_APPROVE_TOOLS,
-                    source_map=self._auto_approve_tools_source,
+                    source_map=allowed_by,
                 )
                 pending = []
 

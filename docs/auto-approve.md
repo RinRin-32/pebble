@@ -45,7 +45,9 @@ decided.
 ## Whose turn it is
 
 What was allowed beforehand counts for the owner of the chat: `skill`, `always`,
-`blanket` and `full_access` apply only in turns the owner wrote. If somebody else
+`blanket` and `full_access` apply only in turns the owner wrote. "Always" clicked by
+somebody else with the right to approve counts for that person's own turns, and
+never for the owner's or for turns that nobody wrote. If somebody else
 writes in the chat, each call that needs approval shows its card. The same holds
 for a turn that nobody wrote, such as a watch, in a chat where somebody else ever
 wrote, and for somebody else's message that is sent again. A chat where only the
