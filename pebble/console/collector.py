@@ -545,6 +545,7 @@ class ClusterCollector:
                     # Mirror the SSE-relay path: the tenancy filter's
                     # ws-creator shortcut reads this.
                     "user_id": ws.get("user_id", "") or "",
+                    "held_ws_id": ws.get("held_ws_id") or ws_id,
                 }
             )
         # Removals
@@ -568,12 +569,16 @@ class ClusterCollector:
                         "kind": WorkstreamKind.from_raw(new_w.get("kind")),
                         "parent_ws_id": new_w.get("parent_ws_id"),
                         "activity_state": new_w.get("activity_state", ""),
+                        "held_ws_id": new_w.get("held_ws_id") or ws_id,
                     }
                 )
             old_name = old_ws.get("title", "") or old_ws.get("name", "")
             new_name = new_w.get("title", "") or new_w.get("name", "")
             if old_name != new_name and new_name:
-                pending.append({"type": "ws_rename", "ws_id": ws_id, "name": new_name})
+                held = new_w.get("held_ws_id") or ws_id
+                pending.append(
+                    {"type": "ws_rename", "ws_id": ws_id, "name": new_name, "held_ws_id": held}
+                )
         node.workstreams = new_ws
         return pending
 
@@ -628,6 +633,7 @@ class ClusterCollector:
                         ws["kind"] = data["kind"]
                     if "parent_ws_id" in data:
                         ws["parent_ws_id"] = data["parent_ws_id"]
+                    ws["held_ws_id"] = data.get("held_ws_id") or ws.get("held_ws_id") or ws_id
                     pending_events.append(
                         {
                             "type": "cluster_state",
@@ -639,6 +645,7 @@ class ClusterCollector:
                             "kind": WorkstreamKind.from_raw(ws.get("kind")),
                             "parent_ws_id": ws.get("parent_ws_id"),
                             "activity_state": ws.get("activity_state", ""),
+                            "held_ws_id": ws["held_ws_id"],
                         }
                     )
 
@@ -707,9 +714,12 @@ class ClusterCollector:
                 ws_id = data.get("ws_id", "")
                 name = data.get("name", "")
                 ws = node.workstreams.get(ws_id)
+                event = {"type": "ws_rename", "ws_id": ws_id, "name": name}
+                if data.get("held_ws_id"):
+                    event["held_ws_id"] = data["held_ws_id"]
                 if ws and name:
-                    ws["name"] = name
-                pending_events.append({"type": "ws_rename", "ws_id": ws_id, "name": name})
+                    ws.update({k: v for k, v in event.items() if k in ("name", "held_ws_id")})
+                pending_events.append(event)
 
             elif etype == "intent_verdict":
                 # Pure pass-through for LLM judge verdicts. The node's

@@ -180,6 +180,11 @@ class WebUI(SessionUIBase):
         """
         return self._kind, self._parent_ws_id
 
+    def _held_ws_id(self) -> str:
+        """The chat this pane holds: another one than its own after /resume."""
+        ws = WebUI._workstream_mgr.get(self.ws_id) if WebUI._workstream_mgr else None
+        return ws.session.ws_id if ws and ws.session else self.ws_id
+
     def _broadcast_state(self, state: str) -> None:
         """Send a state-change event to the global SSE channel.
 
@@ -195,6 +200,7 @@ class WebUI(SessionUIBase):
             event: dict[str, Any] = {
                 "type": "ws_state",
                 "ws_id": self.ws_id,
+                "held_ws_id": self._held_ws_id(),
                 "state": state,
                 "tokens": payload["tokens"],
                 "context_ratio": payload["context_ratio"],
@@ -415,7 +421,12 @@ class WebUI(SessionUIBase):
         if WebUI._global_queue is not None:
             with contextlib.suppress(queue.Full):
                 WebUI._global_queue.put_nowait(
-                    {"type": "ws_rename", "ws_id": self.ws_id, "name": name}
+                    {
+                        "type": "ws_rename",
+                        "ws_id": self.ws_id,
+                        "name": name,
+                        "held_ws_id": self._held_ws_id(),
+                    }
                 )
 
     def on_intent_verdict(
@@ -968,6 +979,7 @@ def _build_node_snapshot(app_state: Any) -> dict[str, Any]:
         ws_list.append(
             {
                 "id": ws.id,
+                "held_ws_id": ws.session.ws_id if ws.session else ws.id,
                 "name": title or ws.name,
                 "state": ws.state.value,
                 "title": title,
@@ -1188,6 +1200,7 @@ async def dashboard(request: Request) -> JSONResponse:
         ws_list.append(
             {
                 "ws_id": ws.id,
+                "held_ws_id": ws.session.ws_id if ws.session else ws.id,
                 "name": title or ws.name,
                 "state": ws.state.value,
                 "title": title,

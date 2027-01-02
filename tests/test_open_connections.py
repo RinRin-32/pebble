@@ -100,6 +100,7 @@ def _watch(chat: Any, person: str, then: Any, seconds: float = 0.6, **who: Any) 
             await asyncio.sleep(0.02)
         ended = reading.done()
         reading.cancel()
+        chat.ui._enqueue({"type": "info", "message": ""})  # lets go of the thread that waits
         await asyncio.wait({reading})
         await stream.aclose()
         others = asyncio.all_tasks() - {asyncio.current_task()}
