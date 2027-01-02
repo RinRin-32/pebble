@@ -18513,7 +18513,7 @@ class ChatSession:
         if not own:
             item["needs_approval"] = item["to_others"] = True
             # The card then shows the whole message, after what was said about a position.
-            first = str(item["preview"]).split("\n", 1)[0]
+            first = str(item.get("preview") or "").split("\n", 1)[0]
             item["preview"] = first if item.get("carries_position") else ""
         return item
 
