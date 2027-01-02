@@ -49,7 +49,7 @@ def test_who_archives_skills(
     store, done = get_storage(), []
     for name in ("bob", "publisher", "root"):
         store.create_user(name, name, name, "x")
-    store.grant_user_capability("publisher", CAPABILITY_SKILL_PUBLISH)
+    store.set_user_capabilities("publisher", [CAPABILITY_SKILL_PUBLISH])
     store.create_role("keeper", "keeper", "keeper", "admin.users", False)
     store.assign_role("root", "keeper")
 
