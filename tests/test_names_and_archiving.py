@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from pebble.core import kb_mcp
+from pebble.core.access import CAPABILITY_SKILL_PUBLISH
 from pebble.core.storage import get_storage
 from tests.test_kb_mcp import _call
 from tests.test_kb_mcp_scopes import _Ctx
@@ -38,25 +39,27 @@ def test_metrics_name_only_what_everybody_may_read(app_client: Any, monkeypatch:
     assert [name for name in ids if name in said.text] == ["plain-chat"]
 
 
-@pytest.mark.parametrize("may", [True, False])
+@pytest.mark.parametrize(
+    ("person", "may"), [("bob", False), ("publisher", True), ("root", True), ("", False)]
+)
 @pytest.mark.parametrize("restore", [True, False])
-def test_archiving_needs_the_right_to_publish(monkeypatch: Any, may: bool, restore: bool) -> None:
-    asked: list[Any] = []
-    done: list[Any] = []
-
-    def right(_storage: Any, user: str) -> bool:
-        asked.append(user)
-        return may
+def test_who_archives_skills(
+    tmp_db: Any, monkeypatch: Any, person: str, may: bool, restore: bool
+) -> None:
+    store, done = get_storage(), []
+    for name in ("bob", "publisher", "root"):
+        store.create_user(name, name, name, "x")
+    store.grant_user_capability("publisher", CAPABILITY_SKILL_PUBLISH)
+    store.create_role("keeper", "keeper", "keeper", "admin.users", False)
+    store.assign_role("root", "keeper")
 
     def archive(_storage: Any, names: list[str], **more: Any) -> dict[str, Any]:
         done.append((names, more["restore"]))
         return {"ok": True}
 
     monkeypatch.setattr(kb_mcp, "_current_scopes", _Ctx(frozenset({"read", "write"})))
-    monkeypatch.setattr(kb_mcp, "current_user", lambda: "bob")
-    monkeypatch.setattr(kb_mcp, "_storage_and_config", lambda: (object(), None))
-    monkeypatch.setattr("pebble.core.access.can_publish_skills", right)
+    monkeypatch.setattr(kb_mcp, "current_user", lambda: person)
+    monkeypatch.setattr(kb_mcp, "_storage_and_config", lambda: (store, None))
     monkeypatch.setattr("pebble.core.janitor.archive_skills", archive)
     _call("kb_skills_archive", {"names": ["old"], "restore": restore})
-    assert asked == ["bob"]
     assert done == ([(["old"], restore)] if may else [])

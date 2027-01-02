@@ -18,7 +18,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
-- **Archiving and restoring skills needs the right to publish them.**
+- **Archiving and restoring skills needs the right to publish them,** or an administrator.
 - **`/metrics` names only chats that everybody may read.** Those in a private project are there
   with their id and without a name.
 - **`/link` and `/global-link` refuse a token that has expired.**
