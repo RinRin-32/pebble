@@ -824,6 +824,8 @@ def _format_search_results(
     return tier3_header + "\n\n" + body
 
 
+# In ``workstream_config``: where the owner was, what a call may not take along unasked.
+_KNOWN_POSITIONS = "known_positions"
 # Who can read a memory outside the chat that saved it, for the owner's approval.
 _MEMORY_READERS = {
     "global": "everybody on this pebble",
@@ -898,7 +900,7 @@ def _complete_card(item: dict[str, Any]) -> None:
     item["complete"] = True
 
 
-# In the chat's settings: somebody else than the owner has written here.
+# In the chat's settings: messages of somebody else than its owner were taken back.
 _OTHERS_WROTE = "others_wrote"
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
@@ -1650,6 +1652,7 @@ class ChatSession:
     # Whose memories a turn has that a service passes on: "" for nobody's, None if it is no
     # service.  Set after ``bind_acting_user``, like ``person_writing``.
     memory_user: str | None = None
+    _others_wrote: bool = False  # see ``_note_others``
     _automatic: bool = False  # nobody wrote this turn: a watch or another nudge
     _text_person: str | None = ""  # whose memories are in the system text
     # The mid-turn interjection queue's cap — an ALIAS of the shared
@@ -1815,6 +1818,7 @@ class ChatSession:
         self._location_next = ""
         # Where the owner was, as this chat was told; None: not looked up yet.
         self._positions: list[places.Position] | None = None
+        self._kept_positions = ""  # as they are stored with the chat
         self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -2366,14 +2370,14 @@ class ChatSession:
     def _browser_logins(self) -> dict[str, str] | None:
         """The owner's saved browser logins, or None unless they wrote this turn.
 
-        None too in a chat they share: somebody else wrote here, or it is in a
-        project others can see.  Unsure counts as shared.
+        None too in a chat they share: somebody else wrote here, also if that was taken
+        back, or it is in a project others can see.  Unsure counts as shared.
         """
         owner = self._user_id
         if not owner or self.person_writing != owner:
             return None
         self._recompute_shared_state()
-        if self._shared_workstream or not self._db_senders_loaded:
+        if self._shared_workstream or self._others_wrote or not self._db_senders_loaded:
             return None
         if self._kind == WorkstreamKind.COORDINATOR:
             return None
@@ -2650,6 +2654,8 @@ class ChatSession:
         snap = self._current_persona_snapshot()
         if snap is not None:
             config.update(snap.to_config())
+        if self._kept_positions:  # also in a fork
+            config[_KNOWN_POSITIONS] = self._kept_positions
         save_workstream_config(self._ws_id, config)
 
     def _render_skill_body(
@@ -3947,6 +3953,7 @@ class ChatSession:
             self._location_next = ""
         self.messages = turns
         self._positions = None
+        self._kept_positions = (config or {}).get(_KNOWN_POSITIONS, "")
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
         self._reset_shared_state()
@@ -4922,9 +4929,9 @@ class ChatSession:
             storage = get_storage()
             if storage is not None:
                 senders = {s for s in storage.list_message_senders(ws_id) if s}
-                if storage.load_workstream_config(ws_id).get(_OTHERS_WROTE):
-                    senders.add(_OTHERS_WROTE)  # their messages may have been taken back
+                others = bool(storage.load_workstream_config(ws_id).get(_OTHERS_WROTE))
                 if self._ws_id == ws_id:
+                    self._others_wrote = others
                     self._db_senders_loaded = True
                 return senders
             # No storage configured (ephemeral session): nothing to read, ever.
@@ -4980,9 +4987,6 @@ class ChatSession:
         self._known_senders |= senders
         if not self._shared_workstream:
             self._shared_workstream = any(s != owner for s in self._known_senders)
-            if self._shared_workstream:
-                with contextlib.suppress(Exception):
-                    save_workstream_config(ws_id_snapshot, {_OTHERS_WROTE: "1"})
         # Only clear dirty once the persisted-sender read has actually landed
         # (or was never needed): a transient storage error inside
         # _load_persisted_senders leaves _db_senders_loaded False, and clearing
@@ -6428,7 +6432,8 @@ class ChatSession:
         if self._acting_user_id and not self._automatic:
             return self._acting_user_id if self.memory_user is None else self.memory_user
         self._recompute_shared_state()
-        alone = self._db_senders_loaded and not self._shared_workstream
+        others = self._shared_workstream or self._others_wrote
+        alone = self._db_senders_loaded and not others
         alone = alone and self._user_id != CHANNEL_GATEWAY  # which everybody there shares
         return (self._user_id or "") if alone else ""
 
@@ -7307,6 +7312,20 @@ class ChatSession:
             if m.role is Role.USER and m.source != COMPACTION_SOURCE
         ]
 
+    def _note_others(self) -> None:
+        """Before messages are deleted: keep with the chat that somebody else wrote in it.
+
+        "Somebody else" than the owner of the chat itself, which another pane may hold.
+        An automatic turn needs to know it (``_memory_person``).
+        """
+        try:
+            storage = get_storage()
+            owner = (storage.get_workstream(self._ws_id) or {}).get("user_id")
+            if owner and any(s != owner for s in storage.list_message_senders(self._ws_id) if s):
+                storage.save_workstream_config(self._ws_id, {_OTHERS_WROTE: "1"})
+        except Exception:
+            log.warning("others_wrote not kept for ws=%s", self._ws_id[:8], exc_info=True)
+
     def _persist_truncation(self, removed_count: int) -> None:
         """Mirror a rewind/retry tail-trim into storage, compaction-safe.
 
@@ -7338,6 +7357,7 @@ class ChatSession:
         # monotonic union/latch keep a departed sender "known" and the
         # workstream stuck "shared" forever after the only evidence of a
         # second participant is gone.
+        self._note_others()
         self._reset_shared_state()
         total = count_messages(self._ws_id)
         if total <= 0:
@@ -8917,7 +8937,7 @@ class ChatSession:
             "content": summary,
             "_source": COMPACTION_SOURCE,
         }
-        self._known_positions()  # the answer that told it may be gone now
+        self._keep_positions()  # the answers that told them may be gone now
         self.messages = turns_from_dicts([summary_user, summary_asst]) + list(preserved)
         # File contents are gone after compaction — force re-read before edit_file
         self._read_files.clear()
@@ -12109,12 +12129,23 @@ class ChatSession:
         if isinstance(output, str):
             known = self._known_positions()
             known.extend(set(places.positions_told(tool, output)).difference(known))
+            del known[places.MANY :]
+            self._keep_positions()
         return call_id, output
 
     def _known_positions(self) -> list[places.Position]:
         if self._positions is None:
-            self._positions = places.positions_in(dicts_from_turns(self.messages))
+            told = places.positions_in(dicts_from_turns(self.messages))
+            known = dict.fromkeys(places.restored(self._kept_positions) + told)
+            self._positions = list(known)[: places.MANY]
         return self._positions
+
+    def _keep_positions(self) -> None:
+        """Keep them with the chat: a compaction takes away the answers that told them."""
+        known = self._known_positions()
+        if known and (kept := json.dumps(known)) != self._kept_positions:
+            self._kept_positions = kept
+            save_workstream_config(self._ws_id, {_KNOWN_POSITIONS: kept})
 
     def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         """Ask the owner before a call takes the position they gave out of the chat.
@@ -12138,6 +12169,9 @@ class ChatSession:
                 readers = "all chats of the person who is writing"
             shown = f"    saves for {readers}:\n" + (approval_text.typed(_note_fields(item)))
         if places.carries(tool, arguments, self._known_positions()):
+            why = "contains a position from this chat"
+            if len(self._known_positions()) >= places.MANY:
+                why = "this chat knows more positions than pebble compares"
             if tool in ("memory", "kb"):
                 item["_shown"] = ("action", "scope", *_NOTE_FIELDS)
             item.update(
@@ -12149,8 +12183,9 @@ class ChatSession:
                 unless_full_access=approval_mode.full_access_covers(item),
                 routine=False,
                 on_its_own=False,
-                approver=self._user_id,
-                preview=f"    contains a position from this chat\n{shown}",
+                # Whose call it is, if the tool knows; otherwise whose position it is.
+                approver=item.get("approver") or item.get("person") or self._user_id,
+                preview=f"    {why}\n{shown}",
             )
         return item
 
@@ -20614,6 +20649,18 @@ class ChatSession:
         self._report_tool_result(call_id, "web_search", output)
         return call_id, output
 
+    def _belongs_to(self, reader: str | None) -> bool:
+        """Whether the chat is *reader*'s own, by its own row: another pane may hold it.
+        None is the command line, where there is only one person."""
+        if reader is None:
+            return True
+        try:
+            row = get_storage().get_workstream(self._ws_id)
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+        return row is not None and (row.get("user_id") or "") == reader
+
     def handle_command(
         self,
         cmd_line: str,
@@ -20644,6 +20691,10 @@ class ChatSession:
 
         if cmd in ("/exit", "/quit", "/q"):
             return True
+
+        # Both go into every later turn, and nobody sees who set them.
+        elif cmd in ("/instructions", "/skill") and arg and not self._belongs_to(reader):
+            answer("Only the owner of this chat can change its instructions or its skill.")
 
         elif cmd == "/instructions":
             if not arg:
@@ -20736,6 +20787,7 @@ class ChatSession:
             old_ws_id = self._ws_id
             self._ws_id = uuid.uuid4().hex
             self.computer_view = None
+            self._positions, self._kept_positions = None, ""
             # A brand-new ws_id is the same class of identity change as a
             # non-fork resume(): the old workstream's participant state must
             # not leak into this empty one, its trust nonces must not carry

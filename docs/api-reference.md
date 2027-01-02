@@ -1078,6 +1078,8 @@ synchronous:
 - **`/history` and `/workstreams`**: the result is in the response,
   `{"status": "ok", "info": "..."}`, and not in an event: it shows what the
   caller may read, and others in the workstream may not.
+- **`/instructions <text>` and `/skill <name>`**: only for the owner of the
+  workstream. Anybody else gets the reason in `info`, and nothing changes.
 - **`/compact`**: dispatched fire-and-forget — `{"status": "ok"}` means the
   compaction *started*. A large context can legitimately compact for many
   minutes; progress streams as `compaction` SSE events (see the event

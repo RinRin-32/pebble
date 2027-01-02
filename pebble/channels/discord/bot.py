@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 import httpx
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
-from pebble.channels._formatter import chunk_message
+from pebble.channels._formatter import chunk_message, only_a_person
 from pebble.channels._routing import ChannelRouter, pop_cycle_entry, pop_ws_entries
 from pebble.channels._sse import run_sse_stream
 from pebble.core.log import get_logger
@@ -813,14 +813,18 @@ class TurnstoneBot:
             )
             await thread.send(f"*Tool blocked by admin policy: {denied}*")
             policy_handled = True
-        elif policy_verdict.kind == "allow":
+        elif policy_verdict.kind == "allow" and not only_a_person(event.items):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await thread.send("*Tool approved by policy.*")
             policy_handled = True
 
-        if not policy_handled and (
-            self._should_auto_approve(event)
-            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        if (
+            not policy_handled
+            and not only_a_person(event.items)
+            and (
+                self._should_auto_approve(event)
+                or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+            )
         ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await thread.send("*Tool auto-approved.*")
