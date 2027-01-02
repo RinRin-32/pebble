@@ -226,7 +226,9 @@ address, with git hooks off. It never pushes the default branch. If the token ha
 public repositories can still be read.
 
 `bind_repo` takes `https://` and ssh addresses, no folder on the server. It fetches with the
-login of the person who asks, each time. If that fails, because
+login of the person who asks, each time. An ssh address goes with the key of the computer
+pebble runs on, and so does the computer's own git login, such as a keychain: both are for
+administrators. If that fails, because
 the login cannot read the repository or GitHub does not answer, the chat does not get it.
 Only administrators (`admin.users`) then start from the older copy on the server, and are
 told so.

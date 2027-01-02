@@ -32,6 +32,7 @@ from pebble.core.git_identity import (
     identity_env,
     redact_credential,
     url_has_userinfo,
+    without_computers_login,
 )
 from pebble.core.log import get_logger
 
@@ -335,17 +336,21 @@ def git_access(
     push: bool = False,
     only_branch: str = "",
     base_env: dict[str, str] | None = None,
+    computers_login: bool = True,
 ) -> Iterator[GitAccess]:
     """Environment in which git can reach *repo_url* as *cred*.
 
     With *push* it may also push, with *only_branch* nothing but that branch.
 
     Without a credential, or for a repository on another host, git runs without
-    one: public repositories work, private ones fail.
+    one: public repositories work, private ones fail.  On a computer that is somebody's
+    own, git may still find a login of theirs, unless *computers_login* is false.
     """
     env = identity_env(cred, base_env)
     base = repo_base(repo_url, cred.host) if cred.ok else ""
     if not base:
+        if not computers_login:
+            env = without_computers_login(env)
         yield GitAccess(env, lambda text: redact_credential(text, cred))
         return
 

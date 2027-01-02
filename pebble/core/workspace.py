@@ -107,10 +107,14 @@ _git_cred: ContextVar[ResolvedCredential | None] = ContextVar("workspace_git_cre
 #: cause.  All three no-credential outcomes exit 128 with different stderr, so
 #: the exit code carries nothing and the message has to come from us.
 _git_denied: ContextVar[str] = ContextVar("workspace_git_denied", default="")
+#: Whether git may use the login of the computer that pebble runs on.
+_computers_login: ContextVar[bool] = ContextVar("workspace_computers_login", default=True)
 
 
 @contextmanager
-def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
+def acting_user(
+    user_id: str, storage: Any = None, *, computers_login: bool = False
+) -> Iterator[None]:
     """Run git in this block as *user_id*, or as nobody.
 
     The credential is resolved ONCE on entry: a database read plus a decrypt
@@ -121,11 +125,12 @@ def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
     node holding one, a user with nothing linked pushed as the bot, silently.
 
     Public repositories still clone here: the block runs without credentials,
-    not without git.  What it will not do is borrow someone else's.
+    not without git.  What it will not do is borrow someone else's, and that of the
+    computer itself (its ssh key, its keychain) only with *computers_login*.
     """
     cred: ResolvedCredential | None = None
     why = ""
-    if user_id:
+    if user_id or not computers_login:
         cred = ResolvedCredential(token="", host="", login="", source="none")
         try:
             from pebble.core.access import can_use_instance_push
@@ -155,6 +160,7 @@ def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
             why = "could not resolve a git credential (see the node logs)"
         if why:
             log.info("workspace.acting_without_credential", user_id=user_id, reason=why)
+    computer = _computers_login.set(computers_login)
     token = _git_cred.set(cred)
     denied = _git_denied.set(why)
     try:
@@ -162,6 +168,7 @@ def acting_user(user_id: str, storage: Any = None) -> Iterator[None]:
     finally:
         _git_cred.reset(token)
         _git_denied.reset(denied)
+        _computers_login.reset(computer)
 
 
 #: Git's vocabulary for "nobody authenticated me".  Measured against a real
@@ -190,7 +197,8 @@ def _git(*args: str, cwd: Path | None = None, timeout: int = _GIT_TIMEOUT, remot
     *remote* is the repository this command may read with the credential of
     whoever is acting.  Leave it out for local work.
     """
-    with git_access(_git_cred.get() or instance_credential(), remote) as access:
+    cred = _git_cred.get() or instance_credential()
+    with git_access(cred, remote, computers_login=_computers_login.get()) as access:
         return _run_git(args, cwd, timeout, access)
 
 
@@ -306,19 +314,27 @@ def separate_all_mirrors() -> None:
             log.warning("workspace.mirror_not_converted", mirror=mirror.name, exc_info=True)
 
 
-#: https://host/path, ssh://host/path or name@host:path.  Nothing that git takes for a folder
+#: https://host/path, ssh://name@host/path or name@host:path.  Nothing that git takes for a folder
 #: on this machine, an option or another program (``ext::``).
 _REPO_ADDRESS = re.compile(
-    r"(?:https|ssh)://[A-Za-z0-9][\w.-]*(?::\d+)?/[^\s\\]+"
+    r"(?:https://|ssh://(?:[A-Za-z0-9_][\w.-]*@)?)[A-Za-z0-9][\w.-]*(?::\d+)?/[^\s\\]+"
     r"|[A-Za-z0-9_][\w.-]*@[A-Za-z0-9][\w.-]*:[^\s\\:-][^\s\\]*",
     re.ASCII,
 )
 NOT_AN_ADDRESS = "only https:// and ssh addresses of a repository can be bound"
+NOT_BY_SSH = (
+    "an ssh address is fetched with the key of the computer pebble runs on, which is for "
+    "administrators. Use the https:// address, which goes with your own login"
+)
 
 
 def is_repo_address(url: str) -> bool:
     """Whether *url* is somewhere else, where a login decides who may read it."""
     return bool(_REPO_ADDRESS.fullmatch(url))
+
+
+def is_ssh_address(url: str) -> bool:
+    return url.startswith("ssh://") or "@" in url.split("/", 1)[0]
 
 
 def ensure_mirror(
@@ -333,6 +349,8 @@ def ensure_mirror(
     """
     if not is_repo_address(git_url):  # also for what was registered before
         raise WorkspaceError(NOT_AN_ADDRESS)
+    if is_ssh_address(git_url) and not _computers_login.get():
+        raise WorkspaceError(NOT_BY_SSH)
     path = mirror_path(repo_id)
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)

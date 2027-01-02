@@ -18956,16 +18956,24 @@ class ChatSession:
                     "Treat the token you just pasted as exposed and revoke it."
                 ),
             }
-        from pebble.core.workspace import NOT_AN_ADDRESS, is_repo_address
+        from pebble.core.workspace import (
+            NOT_AN_ADDRESS,
+            NOT_BY_SSH,
+            is_repo_address,
+            is_ssh_address,
+        )
 
-        if url and not is_repo_address(url):
+        why = "" if not url or is_repo_address(url) else NOT_AN_ADDRESS
+        if is_ssh_address(url) and not self._controls_the_computer():
+            why = NOT_BY_SSH
+        if why:
             return {
                 "call_id": call_id,
                 "func_name": "bind_repo",
-                "header": "✗ bind_repo: not an address of a repository",
+                "header": "✗ bind_repo: not with this address",
                 "preview": "",
                 "needs_approval": False,
-                "error": f"Error: {NOT_AN_ADDRESS}.",
+                "error": f"Error: {why}.",
             }
         return {
             "call_id": call_id,
@@ -18981,6 +18989,13 @@ class ChatSession:
             "url": url,
             "base_ref": (args.get("base_ref") or "").strip(),
         }
+
+    def _controls_the_computer(self) -> bool:
+        """An administrator controls the machine anyway, and so does whoever is at it."""
+        from pebble.core.auth import user_has_permission
+
+        person = self._acting_user_id or self._user_id or ""
+        return not (person or self._node_id) or user_has_permission(person, "admin.users")
 
     def _exec_bind_repo(self, item: dict[str, Any]) -> tuple[str, str]:
         """Bind the workstream to a repo and check out its worktree."""
@@ -19015,11 +19030,8 @@ class ChatSession:
             # one: "https://github.com/org/audrey-prototype.git" -> the slug.
             repo_name = re.sub(r"\.git$", "", url.rstrip("/").rsplit("/", 1)[-1])
 
-        # An administrator controls the machine anyway, and so does whoever is at it.
         person = self._acting_user_id or self._user_id or ""
-        from pebble.core.auth import user_has_permission
-
-        sees_all = not (person or self._node_id) or user_has_permission(person, "admin.users")
+        sees_all = self._controls_the_computer()
 
         if url:
             existing = storage.get_repo_by_name(repo_name)
@@ -19087,7 +19099,7 @@ class ChatSession:
             # Clone with the caller's own credential. Without this a private
             # repo their token can plainly see fails with "could not read
             # Username", which reads as the repo not existing.
-            with acting_user(person, storage):
+            with acting_user(person, storage, computers_login=sees_all):
                 notes: list[str] = []
                 ensure_mirror(row["repo_id"], row["git_url"], notes, older_copy=sees_all)
                 info = create_worktree(
