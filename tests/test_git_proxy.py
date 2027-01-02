@@ -414,7 +414,10 @@ class TestExpiredToken:
         assert notes == []
         token = workspace._git_cred.set(self.BAD)
         try:
-            workspace.ensure_mirror("r", URL, notes)
+            with pytest.raises(workspace.WorkspaceError, match="your login cannot read"):
+                workspace.ensure_mirror("r", URL, notes)
+            assert notes == []
+            workspace.ensure_mirror("r", URL, notes, older_copy=True)
         finally:
             workspace._git_cred.reset(token)
         assert "older copy" in notes[0] and "OLD_TOKEN" not in notes[0]

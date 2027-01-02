@@ -18,6 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **A chat gets a repository only if the login of the person who asks can fetch it.** Starting
+  from the older copy on the server, when that fails, is left to administrators. `bind_repo`
+  lists the repositories one has registered oneself, for administrators all.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
   stored under the bots' own name stays, unused.
