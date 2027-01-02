@@ -1060,6 +1060,9 @@ synchronous:
   refreshes below still fire when it completes. (The bound sits under
   common 30 s client/proxy timeouts — the console proxy's included — so
   the degraded answer actually reaches bounded callers.)
+- **`/history` and `/workstreams`**: the result is in the response,
+  `{"status": "ok", "info": "..."}`, and not in an event: it shows what the
+  caller may read, and others in the workstream may not.
 - **`/compact`**: dispatched fire-and-forget — `{"status": "ok"}` means the
   compaction *started*. A large context can legitimately compact for many
   minutes; progress streams as `compaction` SSE events (see the event

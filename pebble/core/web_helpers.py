@@ -569,11 +569,11 @@ def readable_workstream(
     *,
     person: str = "",
     kind: WorkstreamKind | str = WorkstreamKind.INTERACTIVE,
-) -> str:
-    """The id of the chat that *name* (id, start of an id, or alias) means, to copy, go on
-    with or delete.
+) -> dict[str, Any] | None:
+    """The row of the chat that *name* (id, start of an id, or alias) means, to copy, go on
+    with or delete.  Go by this row and do not read it again: a second look may fail.
 
-    Empty if there is none, and just the same if the caller could not open it: both must
+    None if there is none, and just the same if the caller could not open it: both must
     look alike.  *person* is who a service asks for, if it is not the caller.
     """
     from pebble.core.auth import WorkstreamProjectVisibility
@@ -582,13 +582,13 @@ def readable_workstream(
     ws_id = resolve_workstream(name)
     row = get_workstream_row(ws_id) if ws_id else None
     if not ws_id or row is None or row.get("state") == "deleted" or row.get("kind") != kind:
-        return ""
+        return None
     if person and person != auth_user_id(request):
         visibility = WorkstreamProjectVisibility(person)
     else:
         visibility = WorkstreamProjectVisibility.for_request(request)
     owner = row.get("user_id") or ""
-    return ws_id if visibility.ws_visible(row.get("project_id"), ws_owner=owner) else ""
+    return row if visibility.ws_visible(row.get("project_id"), ws_owner=owner) else None
 
 
 def readable_workstreams(

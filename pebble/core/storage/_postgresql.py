@@ -800,15 +800,15 @@ class PostgreSQLBackend:
 
     def resolve_workstream(self, alias_or_id: str) -> str | None:
         with self._conn() as conn:
-            # 1. Exact alias
+            # 1. Exact ws_id, first: an alias never stands in for it
             row = conn.execute(
-                sa.select(workstreams.c.ws_id).where(workstreams.c.alias == alias_or_id)
+                sa.select(workstreams.c.ws_id).where(workstreams.c.ws_id == alias_or_id)
             ).fetchone()
             if row:
                 return str(row[0])
-            # 2. Exact ws_id
+            # 2. Exact alias
             row = conn.execute(
-                sa.select(workstreams.c.ws_id).where(workstreams.c.ws_id == alias_or_id)
+                sa.select(workstreams.c.ws_id).where(workstreams.c.alias == alias_or_id)
             ).fetchone()
             if row:
                 return str(row[0])

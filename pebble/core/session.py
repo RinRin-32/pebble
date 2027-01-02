@@ -20466,15 +20466,22 @@ class ChatSession:
         *,
         find_chat: Callable[[str], str | None] | None = None,
         list_chats: Callable[[int], list[Any]] | None = None,
+        may_create: Callable[[str], bool] | None = None,
+        reader: str | None = None,
+        answer: Callable[[str], None] | None = None,
     ) -> bool:
         """Handle slash commands. Returns True if should exit.
 
         *find_chat* turns the name of another chat into its id, or raises ValueError with
-        what to tell the person; *list_chats* gives the latest.  A server passes both, so
-        that they find only what the person may read.
+        what to tell the person; *list_chats* gives the latest.  *may_create* says whether
+        the person may create a chat in this project.  *reader* is who gives the command,
+        for a search in the history (empty: only what everybody may read), and *answer*
+        gets what only they may see.  A server passes them all, so that the commands allow
+        what the person may do and no more.
         """
         find_chat = find_chat or resolve_workstream
         list_chats = list_chats or list_workstreams_with_history
+        answer = answer or self.ui.on_info
         parts = cmd_line.strip().split(None, 1)
         cmd = parts[0].lower()
         arg = parts[1] if len(parts) > 1 else ""
@@ -20533,6 +20540,23 @@ class ChatSession:
         elif cmd == "/new":
             from pebble.core.memory import register_workstream
 
+            # The next chat is as private as this one: same project, same owner.
+            try:
+                current = get_storage().get_workstream(self._ws_id) or {}
+                project_id = current.get("project_id") or ""
+                if project_id and get_storage().get_project(project_id) is None:
+                    project_id = ""  # deleted
+            except Exception:
+                log.warning("ws.new.lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+                self.ui.on_error("The database does not answer. No new chat was started.")
+                return False
+            if project_id and may_create is not None and not may_create(project_id):
+                self.ui.on_info(
+                    "This chat is in a project where you may not create chats."
+                    " No new chat was started."
+                )
+                return False
+
             # Flush any stranded queued text BEFORE the identity swap so it
             # is persisted into the workstream it was ADDRESSED to.  Sends
             # during the command window itself defer in the /send route
@@ -20569,6 +20593,8 @@ class ChatSession:
             register_workstream(
                 self._ws_id,
                 node_id=self._node_id,
+                user_id=current.get("user_id") or self._user_id or None,
+                project_id=project_id or None,
                 persona=self._persona_name or None,
             )
             self._save_config()
@@ -20577,7 +20603,7 @@ class ChatSession:
         elif cmd == "/workstreams":
             rows = list_chats(20)
             if not rows:
-                self.ui.on_info("No saved workstreams.")
+                answer("No saved workstreams.")
             else:
                 lines = ["Workstreams:\n"]
                 # Column order from the storage SELECT: ws_id, alias, title,
@@ -20590,7 +20616,7 @@ class ChatSession:
                         f" {marker} {bold(display_name)}{display_title}  "
                         f"{dim(f'{count} msgs, {updated}')}"
                     )
-                self.ui.on_info("\n".join(lines))
+                answer("\n".join(lines))
 
         elif cmd == "/resume":
             if not arg:
@@ -20656,30 +20682,32 @@ class ChatSession:
                     self.ui.on_info(f"Failed to delete workstream {arg.strip()}")
 
         elif cmd == "/history":
+            if reader is None:
+                reader = self._history_scope_user_id()
             query = arg.strip() if arg else None
             if query:
-                rows = search_history(query, limit=20, user_id=self._history_scope_user_id())
+                rows = search_history(query, limit=20, user_id=reader)
                 if not rows:
-                    self.ui.on_info(f"No results for {query!r}")
+                    answer(f"No results for {query!r}")
                 else:
                     lines = [f"Found {len(rows)} result(s) for {query!r}:\n"]
                     for ts, sid, role, content, tool_name in rows:
                         label = tool_name if tool_name else role
                         text = (content or "")[:200]
                         lines.append(f"  {dim(ts)} {dim(sid)} {bold(label)}: {text}")
-                    self.ui.on_info("\n".join(lines))
+                    answer("\n".join(lines))
             else:
                 # Show recent conversations (last 20 messages)
-                rows = search_history_recent(limit=20, user_id=self._history_scope_user_id())
+                rows = search_history_recent(limit=20, user_id=reader)
                 if not rows:
-                    self.ui.on_info("No conversation history yet.")
+                    answer("No conversation history yet.")
                 else:
                     lines = ["Recent history:\n"]
                     for ts, sid, role, content, tool_name in rows:
                         label = tool_name if tool_name else role
                         text = (content or "")[:200]
                         lines.append(f"  {dim(ts)} {dim(sid)} {bold(label)}: {text}")
-                    self.ui.on_info("\n".join(lines))
+                    answer("\n".join(lines))
 
         elif cmd == "/model":
             if not arg:

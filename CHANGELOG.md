@@ -18,8 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
-- **Copying, resuming, listing and deleting chats follow the same rule as opening them**,
-  also in the slash commands. A copy stays in the project of the original. A new chat cannot
+- **Copying, resuming, searching, listing and deleting chats follow the same rule as opening
+  them**, also in the slash commands. `/history` and `/workstreams` answer only the person who
+  asked (`info` in the response of `/api/command`). A copy stays in the project of the original,
+  and so does the next chat after `/new`. A new chat cannot
   be created with the `ws_id` of an existing one (409).
 - **An approval card that waits shows all that will run.** Every argument is there in full,
   also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are

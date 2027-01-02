@@ -1950,8 +1950,7 @@ async def command(request: Request) -> JSONResponse:
             )
 
         from pebble.core import session_worker
-        from pebble.core.auth import WorkstreamProjectVisibility
-        from pebble.core.memory import get_workstream_row
+        from pebble.core.auth import WorkstreamProjectVisibility, ensure_project_attachable
         from pebble.core.web_helpers import readable_workstream, readable_workstreams
 
         session = ws.session
@@ -2101,19 +2100,23 @@ async def command(request: Request) -> JSONResponse:
         # completion off-loop so the response still reflects the outcome.
         loop = asyncio.get_running_loop()
         done = asyncio.Event()
+        # What only the person who asked may see; the others in this pane have other rights.
+        answers: list[str] = []
 
         def _find_chat(name: str) -> str:
             found = readable_workstream(request, name)
-            if found and cmd_word == "/resume":
+            if found is None:
+                return ""
+            if cmd_word == "/resume":
                 # It would go on in this pane, for everybody who can open this pane.
-                project_id = (get_workstream_row(found) or {}).get("project_id") or ""
+                project_id = found.get("project_id") or ""
                 anybody = WorkstreamProjectVisibility("").ws_visible(project_id)
                 if not anybody and project_id != ws.project_id:
                     raise ValueError(
                         "That chat is in a private project, and this one is not in it."
                         " Open it from the list instead."
                     )
-            return found
+            return str(found["ws_id"])
 
         def _run_cmd() -> None:
             me = threading.current_thread()
@@ -2124,6 +2127,11 @@ async def command(request: Request) -> JSONResponse:
                     list_chats=lambda limit: readable_workstreams(
                         request, limit=limit, kind=mgr.kind
                     ),
+                    may_create=lambda project_id: (
+                        ensure_project_attachable(_auth_user_id(request), project_id) is None
+                    ),
+                    reader=_auth_user_id(request),
+                    answer=answers.append,
                 )
                 # Post-command follow-ups run HERE, on the worker, not
                 # after the endpoint's done-wait: past the 25s backstop the
@@ -2192,7 +2200,14 @@ async def command(request: Request) -> JSONResponse:
             async with asyncio.timeout(_COMMAND_RESPONSE_BACKSTOP_S):
                 await done.wait()
         except TimeoutError:
+            if cmd_word in ("/history", "/workstreams"):
+                return JSONResponse(
+                    {"status": "error", "error": "This took too long. Please try again."},
+                    status_code=503,
+                )
             return JSONResponse({"status": "running"})
+        if answers:
+            return JSONResponse({"status": "ok", "info": "\n".join(answers)})
     except Exception as e:
         ui.on_error(f"Command error: {e}")
 

@@ -2658,22 +2658,22 @@ def make_create_handler(
         resume_ws_id_raw = body.get("resume_ws") or ""
         # Checked once, here; always set, so a caller cannot send it.
         body["_resume_target"] = ""
+        source: dict[str, Any] | None = None
         if isinstance(resume_ws_id_raw, str) and resume_ws_id_raw:
             from pebble.core.web_helpers import readable_workstream
 
-            body["_resume_target"] = await asyncio.to_thread(
+            source = await asyncio.to_thread(
                 readable_workstream,
                 request,
                 resume_ws_id_raw,
                 person=enforcement_uid,
                 kind=mgr.kind,
             )
-        if body["_resume_target"] and mgr.kind == WorkstreamKind.INTERACTIVE:
+            body["_resume_target"] = source["ws_id"] if source else ""
+        if source and mgr.kind == WorkstreamKind.INTERACTIVE:
             # A copy stays in the project of the original, so nobody sees more than before.
             from pebble.core.auth import ensure_project_attachable
-            from pebble.core.memory import get_workstream_row
 
-            source = await asyncio.to_thread(get_workstream_row, body["_resume_target"]) or {}
             project_id = source.get("project_id") or ""
             denied = await asyncio.to_thread(ensure_project_attachable, enforcement_uid, project_id)
             if denied is not None and denied[0] != 400:  # 400: the project is gone

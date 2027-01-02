@@ -1,4 +1,4 @@
-"""Who may copy or continue a chat: whoever may read it, and nobody else learns that it is there."""
+"""Copying, going on with, finding and deleting a chat: the same rule as for opening it."""
 
 from __future__ import annotations
 
@@ -17,9 +17,11 @@ from starlette.testclient import TestClient
 
 from pebble.core.adapters.interactive_adapter import InteractiveAdapter
 from pebble.core.auth import AuthResult
+from pebble.core.memory import set_workstream_alias
 from pebble.core.session_manager import SessionManager
 from pebble.core.session_routes import SessionEndpointConfig, make_create_handler
 from pebble.core.storage._registry import get_storage
+from pebble.core.trajectory import turns_from_dicts
 from pebble.server import (
     WebUI,
     _interactive_create_build_kwargs,
@@ -264,6 +266,62 @@ def test_a_private_chat_does_not_go_on_in_an_open_one(node: Any) -> None:
         assert _command(node, "bob", f"/resume {ws_id}")[2].ws_id == ws_id
 
 
+def _asked(node: Any, person: str, line: str, pane: str = "") -> str:
+    """The answer, which is for this person alone: no event may have it."""
+    client, mgr = node
+    head = {"x-person": person}
+    pane = pane or client.post("/new", json={}, headers=head).json()["ws_id"]
+    events = mgr.get(pane).ui.on_info = MagicMock()
+    got = client.post("/command", json={"ws_id": pane, "command": line}, headers=head)
+    assert got.status_code == 200
+    events.assert_not_called()
+    return str(got.json()["info"])
+
+
+@pytest.mark.parametrize("line", ["/history", "/history surprise"])
+def test_the_history_is_that_of_the_person_who_asks(node: Any, line: str) -> None:
+    client, mgr = node
+    made = client.post("/new", json={}, headers={"x-person": "alice"}).json()["ws_id"]
+    mgr.get(made).session.bind_acting_user("alice")
+    for person in ("alice", "carol"):
+        assert SECRET in _asked(node, person, line, made)
+    for person in ("bob", "gateway", ""):
+        assert SECRET not in _asked(node, person, line, made)
+    assert mgr.get(made).session._history_scope_user_id() == "alice"  # as before, for the next turn
+
+
+def test_a_second_look_at_the_database_is_not_needed(node: Any, monkeypatch: Any) -> None:
+    """If it failed, the chat would count as one without a project."""
+    store = get_storage()
+    look = store.get_workstream
+    seen: list[str] = []
+
+    def once(ws_id: str) -> Any:
+        if ws_id == CHAT:
+            seen.append(ws_id)
+            if len(seen) > 1:
+                raise RuntimeError("down")
+        return look(ws_id)
+
+    client, _ = node
+    monkeypatch.setattr(store, "get_workstream", once)
+    got = client.post("/new", json={"resume_ws": "plans"}, headers={"x-person": "carol"})
+    assert look(got.json()["ws_id"])["project_id"] == "p1"
+    seen.clear()
+    assert _command(node, "alice", "/resume plans")[2].ws_id != CHAT
+
+
+def test_an_id_is_never_the_name_of_another_chat(node: Any) -> None:
+    store = get_storage()
+    store.register_workstream("c3" * 16, user_id="bob")
+    store.save_message("c3" * 16, "user", "not yours")
+    for name in (CHAT, CHAT.upper(), f" {CHAT} "):
+        assert not set_workstream_alias("c3" * 16, name)
+    assert set_workstream_alias("c3" * 16, "mine")
+    store.set_workstream_alias("c3" * 16, CHAT)  # from before
+    assert SECRET in _fork(node, "alice", CHAT)[2]
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_the_delete_command_needs_it_too(node: Any, name: str) -> None:
     _, told, _ = _command(node, "bob", f"/delete {name}")
@@ -286,7 +344,52 @@ def test_the_list_has_only_what_the_person_may_read(node: Any) -> None:
     with store._conn() as conn:
         conn.execute(sa.text("UPDATE workstreams SET updated = '2001' WHERE alias = 'mine'"))
         conn.commit()
-    _, (told,), _ = _command(node, "bob", "/workstreams")
+    told = _asked(node, "bob", "/workstreams")
     assert "mine" in told and "coordinator" not in told
     assert CHAT not in told and "plans" not in told and f"{3:032x}" not in told
-    assert _command(node, "carol", "/workstreams")[1][0].count("msgs") == 20
+    assert _asked(node, "carol", "/workstreams").count("msgs") == 20
+
+
+def test_the_new_command_keeps_project_and_owner(node: Any) -> None:
+    store = get_storage()
+    _, _, session = _command(node, "alice", "/new", project_id="p1")
+    row = store.get_workstream(session.ws_id)
+    assert (row["project_id"], row["user_id"]) == ("p1", "alice") and session.ws_id != CHAT
+    store.save_message(session.ws_id, "user", SECRET)
+    assert SECRET not in _fork(node, "bob", session.ws_id)[2]
+    _, _, session = _command(node, "bob", "/new")
+    row = store.get_workstream(session.ws_id)
+    assert (row["project_id"], row["user_id"]) == (None, "bob")
+
+
+def _in_carols_chat(node: Any, line: str) -> tuple[list[str], list[str], bool]:
+    """What she is told, the errors, and whether the chat is still the same with its messages."""
+    client, mgr = node
+    head = {"x-person": "carol"}
+    made = client.post("/new", json={"project_id": "p1"}, headers=head).json()["ws_id"]
+    get_storage().remove_project_member("p1", "carol")
+    ws, told, errors = mgr.get(made), [], []
+    ws.ui.on_info, ws.ui.on_error = told.append, errors.append
+    ws.session.messages = turns_from_dicts([{"role": "user", "content": "hello"}])
+    got = client.post("/command", json={"ws_id": made, "command": line}, headers=head)
+    assert got.status_code == 200
+    return told, errors, ws.session.ws_id == made and "hello" in str(ws.session.messages)
+
+
+def test_no_new_chat_where_the_person_may_not_create_one(node: Any) -> None:
+    told, _, same = _in_carols_chat(node, "/new")
+    assert same and "may not create chats" in told[0]
+
+
+def test_no_new_chat_if_the_project_cannot_be_looked_up(node: Any, monkeypatch: Any) -> None:
+    store = get_storage()
+    look = store.get_workstream
+    session = make_session(ws_id=CHAT, user_id="alice")
+    session.ui = MagicMock()
+    monkeypatch.setattr(store, "get_workstream", MagicMock(side_effect=RuntimeError("down")))
+    session.handle_command("/new")
+    assert session.ws_id == CHAT and "No new chat" in session.ui.on_error.call_args.args[0]
+    monkeypatch.setattr(store, "get_workstream", look)
+    store.delete_project("p1")  # a deleted project is no project
+    session.handle_command("/new")
+    assert look(session.ws_id)["project_id"] is None and session.ws_id != CHAT
