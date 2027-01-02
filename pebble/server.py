@@ -2667,6 +2667,7 @@ async def _interactive_create_post_install(
     skip: bool = request.app.state.skip_permissions
     if skip or body.get("auto_approve", False):
         ws.ui.auto_approve = True
+        ws.ui.never_asks = skip
     runner = getattr(request.app.state, "watch_runner", None)
     if runner and ws.session:
         ws.session.set_watch_runner(runner, wake_fn=_watch_fire_wake_fn(ws))
@@ -2767,6 +2768,11 @@ async def _interactive_create_post_install(
     if isinstance(notify_targets_raw, list):
         notify_targets_raw = json.dumps(notify_targets_raw)
     nt_str, _ = _validate_notify_targets(notify_targets_raw)
+    if nt_str != "[]":  # the agent may write there too; not for targets from a skill
+        from pebble.core.memory import save_workstream_config
+        from pebble.core.session import REPORT_TO
+
+        save_workstream_config(ws.id, {REPORT_TO: nt_str})
     if nt_str == "[]" and skill_data:
         skill_notify = skill_data.get("notify_on_complete", "[]")
         if skill_notify and skill_notify != "{}" and skill_notify != "[]":
@@ -6058,7 +6064,7 @@ def main() -> None:
         if not isinstance(ws.ui, WebUI):
             raise TypeError(f"Expected WebUI, got {type(ws.ui).__name__}")
         if args.skip_permissions or config_store.get("tools.skip_permissions"):
-            ws.ui.auto_approve = True
+            ws.ui.auto_approve = ws.ui.never_asks = True
         assert ws.session is not None
         if not ws.session.resume(target_id):
             log.error("Workstream '%s' has no messages.", args.resume)

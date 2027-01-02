@@ -126,3 +126,41 @@ def test_whom_a_new_chat_reports_to(
     body = {"name": "x", "notify_targets": targets}
     got = client.post("/v1/api/workstreams/new", json=body, headers=who)
     assert got.status_code == status, got.text
+
+
+def test_a_target_set_by_a_person(app_client: Any, monkeypatch: Any) -> None:
+    """The channel of a schedule does not ask, one that the agent picks does."""
+    client, _mgr = app_client
+    _people()
+    targets = [
+        {"channel_type": "discord", "channel_id": "7"},
+        {"channel_type": "discord", "user_id": "8"},
+    ]
+    body = {"name": "x", "user_id": "alice", "notify_targets": targets}
+    made = client.post("/v1/api/workstreams/new", json=body, headers=SCHEDULER).json()["ws_id"]
+    session = _open(ws_id=made)
+    assert not _asks(session, **_account("7")) and not _asks(session, **_account("8"))
+    assert _asks(session, **_account("9"))
+    assert _asks(session, channel_type="slack", channel_id="7")
+    assert _asks(session, username="bob-name")
+    _turn(session, "bob")  # it was not set by them
+    assert _asks(session, **_account("7"))
+    _wrote_in(made, "alice")
+    reopened = _open(ws_id="b2" * 16, user_id="")
+    assert reopened.resume(made)
+    _watch_fires(reopened, monkeypatch)
+    assert not _asks(reopened, **_account("7")) and not _asks(reopened, username="alice-name")
+    _wrote_in(made, "bob")
+    reopened._reset_shared_state()
+    assert _asks(reopened, **_account("7")) and _asks(reopened, username="alice-name")
+
+
+def _wrote_in(ws_id: str, person: str) -> None:
+    get_storage().save_message(ws_id, "user", "hi", meta=json.dumps({"sender": person}))
+
+
+def test_a_target_of_a_skill_asks(app_client: Any) -> None:
+    client, _mgr = app_client
+    _people()
+    made = client.post("/v1/api/workstreams/new", json={"name": "x"}, headers=MAKER)
+    assert "report_to" not in get_storage().load_workstream_config(made.json()["ws_id"])

@@ -204,8 +204,8 @@ def resolve_preview_kind(
         # Text-family overrides (table / text / markdown) reject only genuine
         # binary here — the NUL check.  The executor transcodes the bytes to
         # UTF-8 at store time, so a legacy-charset body forced to a text kind
-        # still renders (web always took this path; the others now join it).
-        if kind_override != "web" and not _is_decodable_text(body):
+        # still renders.
+        if not _is_decodable_text(body):
             return None
         if kind_override == "table":
             # Preserve a JSON payload's real type so the client parser branches.
@@ -237,7 +237,7 @@ def resolve_preview_kind(
     if ext_match:
         # A text-family extension declares text too — same NUL-only gate; the
         # store-time ladder handles whatever charset the bytes are in.
-        if ext_match[0] != "web" and not _is_decodable_text(body):
+        if not _is_decodable_text(body):
             return None
         return ext_match
     if _is_utf8_text(body):

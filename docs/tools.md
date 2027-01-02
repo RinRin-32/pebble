@@ -118,11 +118,25 @@ Each item's `execute` callable is invoked:
 ## Tool Approval Flow
 
 **Auto-approved** (no user confirmation needed at runtime):
-- `read_file` -- reads files, no side effects
-- `search` -- grep-style search, no side effects
+- `read_file`, `search`, `diff_file`, `open_preview` (of a file) -- inside the chat's own folder, see below
 - `memory` -- structured persistent memory (save/search/delete/list)
 - `recall` -- searches conversation history
 - `notify` -- sends notifications to the linked accounts of the person whose turn it is; asks for anybody else
+
+**Where the reading tools ask.** They go by the real path, with links resolved.
+
+| Place | |
+|---|---|
+| The chat's checkout (`/workspace/ws/<chat>`), the files of its skill, files it wrote itself with `write_file` | opens |
+| Everything else: other chats, the rest of `/workspace`, home folders, `/tmp`, `/etc` | asks, the card shows the real path. Opens in the turn of an administrator (`admin.users`) and on the command line without a login |
+| `~/.ssh`, the logins of the coding agents and similar, `/proc`, `/sys`, `/dev`, and a search through `/` | never |
+
+A turn that nobody wrote, such as a watch, counts as the chat's owner's if nobody
+else ever wrote there. What already answers questions beforehand (Auto, "Always", full access, a tool
+policy that allows `read_file`) answers these too, but never opens the last row. A
+sub-agent that nobody can answer for is refused. The rule is in
+[`file_access.py`](../pebble/core/file_access.py). `bash` runs as the same user
+and is not bound by it: it asks for each command.
 
 **Requires user confirmation** (write operations, network access, side effects):
 - `bash` -- arbitrary command execution
