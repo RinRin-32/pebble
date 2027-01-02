@@ -128,11 +128,11 @@ Each item's `execute` callable is invoked:
 | Place | |
 |---|---|
 | The chat's checkout (`/workspace/ws/<chat>`), the files of its skill, files it wrote itself with `write_file` | opens |
-| On the command line, without a login: the current folder | opens |
-| Everything else: other chats, the rest of `/workspace`, home folders, `/tmp`, `/etc` | asks, the card shows the real path |
+| Everything else: other chats, the rest of `/workspace`, home folders, `/tmp`, `/etc` | asks, the card shows the real path. Opens in the turn of an administrator (`admin.users`) and on the command line without a login |
 | `~/.ssh`, the logins of the coding agents and similar, `/proc`, `/sys`, `/dev`, and a search through `/` | never |
 
-What already answers questions beforehand (Auto, "Always", full access, a tool
+A turn that nobody wrote, such as a watch, counts as the chat's owner's if nobody
+else ever wrote there. What already answers questions beforehand (Auto, "Always", full access, a tool
 policy that allows `read_file`) answers these too, but never opens the last row. A
 sub-agent that nobody can answer for is refused. The rule is in
 [`file_access.py`](../pebble/core/file_access.py). `bash` runs as the same user

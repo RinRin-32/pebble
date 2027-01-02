@@ -6447,6 +6447,48 @@ class ChatSession:
         # The bots are not a person, also if a coordinator of theirs is the one who writes.
         return "" if whose == CHANNEL_GATEWAY else whose
 
+    def _pane_owner(self) -> str:
+        """Who owns the pane, and with it what was allowed here beforehand."""
+        # A chat reopened for a watch does not know its owner.
+        row = {} if self._user_id else get_storage().get_workstream(self._ws_id) or {}
+        return self._user_id or row.get("user_id") or ""
+
+    def owns_pane(self, person: str) -> bool:
+        """Whether what *person* allows for good counts for the owner's turns."""
+        try:
+            return self._pane_owner() == person
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+
+    def _owners_turn(self) -> bool:
+        """Whether what the owner allowed beforehand counts in this turn.
+
+        Only if they wrote it, or if nobody did and nobody else ever wrote in the chat.
+        """
+        from pebble.core.auth import CHANNEL_GATEWAY
+
+        try:
+            owner = self._pane_owner()
+        except Exception:
+            return False
+        if self._acting_user_id and not self._automatic:
+            if owner == self._acting_user_id == CHANNEL_GATEWAY:
+                return True  # the bots' own chat, whoever they pass a message on for
+            whose = self._acting_user_id if self.memory_user is None else self.memory_user
+            return bool(whose) and whose == owner
+        self._recompute_shared_state()
+        others = self._others_wrote or any(s != owner for s in self._known_senders)
+        return self._db_senders_loaded and not others
+
+    def _person_or_owner(self) -> str:
+        """Whose turn it is for a question to a person, also in a chat reopened for a watch."""
+        person = self._turn_person()
+        try:
+            return person or (self._pane_owner() if self._owners_turn() else "")
+        except Exception:
+            return ""
+
     def _may_change_general(self) -> bool:
         """General memories reach everybody: only for somebody with the right for it who
         wrote this turn in person, or on the command line without any login."""
@@ -7418,8 +7460,11 @@ class ChatSession:
         if not isinstance(content, str) or not content:
             return None
         # Sending somebody else's words again does not make them one's own.
-        if self.messages[last_user_idx].meta.extra.get("typed_by") != self.person_writing:
+        said = self.messages[last_user_idx].meta.extra
+        if said.get("typed_by") != self.person_writing:
             self.person_writing = ""
+        if said.get("sender") and said["sender"] != self._acting_user_id:
+            self.memory_user = ""  # two people: nobody's turn
         # Drop everything from (and including) the user message onward;
         # send() will re-append the user message.
         removed_count = len(self.messages) - last_user_idx
@@ -9159,9 +9204,13 @@ class ChatSession:
         cannot change the outcome.  Duck-typed: UIs without the attributes
         (CLI, test doubles) read as not auto-approved.
 
-        Blanket approval clears no ``every_time`` call, full access some."""
+        Blanket approval clears no ``every_time`` call, full access some.  Neither
+        counts in somebody else's turn."""
         every_time = any(it.get("every_time") for it in items or ())
-        if getattr(self.ui, "auto_approve", False) is True and not every_time:
+        others = any(it.get("others_turn") for it in items or ())
+        if getattr(self.ui, "never_asks", False) is True:
+            others = False
+        if getattr(self.ui, "auto_approve", False) is True and not every_time and not others:
             return True
         if not all(map(approval_mode.full_access_covers, items or ())):
             return False
@@ -10519,6 +10568,9 @@ class ChatSession:
         approval_name = str(item.get("approval_label") or name)
         if not item.get("error") and _forbidden(name, approval_name):
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
+        if item.get("needs_approval") and not self._owners_turn():
+            item["others_turn"] = True
+            item["turn_of"] = self._turn_person()  # for what they allowed themselves
         # For the judge, which gets what its own view of the tool leaves out.
         item["_call_args"] = item.get("_args")
         _complete_card(item)
@@ -10963,8 +11015,8 @@ class ChatSession:
     def _reads_everywhere(self) -> bool:
         """Whether this is the turn of an administrator, who controls the machine anyway, or
         the command line without any login."""
-        if not self._user_id and not self._acting_user_id:
-            return not self._node_id
+        if not (self._user_id or self._acting_user_id or self._node_id):
+            return True
         from pebble.core.auth import user_has_permission
 
         person = self._person_or_owner()

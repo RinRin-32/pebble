@@ -2652,6 +2652,7 @@ async def _interactive_create_post_install(
     skip: bool = request.app.state.skip_permissions
     if skip or body.get("auto_approve", False):
         ws.ui.auto_approve = True
+        ws.ui.never_asks = skip
     runner = getattr(request.app.state, "watch_runner", None)
     if runner and ws.session:
         ws.session.set_watch_runner(runner, wake_fn=_watch_fire_wake_fn(ws))
@@ -6043,7 +6044,7 @@ def main() -> None:
         if not isinstance(ws.ui, WebUI):
             raise TypeError(f"Expected WebUI, got {type(ws.ui).__name__}")
         if args.skip_permissions or config_store.get("tools.skip_permissions"):
-            ws.ui.auto_approve = True
+            ws.ui.auto_approve = ws.ui.never_asks = True
         assert ws.session is not None
         if not ws.session.resume(target_id):
             log.error("Workstream '%s' has no messages.", args.resume)

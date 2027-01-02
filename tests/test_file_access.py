@@ -14,6 +14,7 @@ from pebble.core import file_access
 from pebble.core.preview import resolve_preview_kind
 from pebble.core.storage import get_storage
 from tests._session_helpers import make_session
+from tests.test_memory_person import _turn, _watch_fires
 
 CHAT, OTHER = "a1" * 16, "b2" * 16
 TOOLS = ["read_file", "search", "diff_file", "open_preview"]
@@ -158,7 +159,7 @@ def test_a_chat_without_a_checkout(space: Path, monkeypatch: pytest.MonkeyPatch)
     assert _posture(_call(chat, "read_file", f"ws/{OTHER}/notes.txt")) == "opens"
     terminal = make_session(ws_id="", user_id="", node_id="")
     assert _posture(_call(terminal, "read_file", "shared.txt")) == "opens"
-    assert _posture(_call(terminal, "read_file", "/etc/hosts")) == "asks"
+    assert _posture(_call(terminal, "read_file", "/etc/hosts")) == "opens"
     assert _posture(_call(terminal, "read_file", "home/.ssh/id_ed25519")) == "never"
 
 
@@ -187,3 +188,47 @@ def test_own_folders_go_by_whole_names() -> None:
 def test_a_binary_file_is_no_web_page(kind: str | None) -> None:
     assert resolve_preview_kind("", "page.html", b"<p>\0</p>", kind) is None
     assert resolve_preview_kind("", "page.html", b"<p></p>", kind)
+
+
+def _administrator(person: str) -> None:
+    store = get_storage()
+    store.create_user(person, person, person, "x")
+    store.create_role("keeper", "keeper", "keeper", "admin.users", False)
+    store.assign_role(person, "keeper")
+
+
+def _may_read(session: Any, space: Path) -> bool:
+    """Outside the chat's folder without asking; logins stay closed for everybody."""
+    assert _posture(_call(session, "read_file", space / "home" / ".ssh" / "id_ed25519")) == "never"
+    return _posture(_call(session, "read_file", space / "shared.txt")) == "opens"
+
+
+@pytest.mark.parametrize("administrator", ["alice", "bob"])
+def test_the_turn_of_an_administrator(space: Path, administrator: str) -> None:
+    _administrator(administrator)
+    chat = _chat()
+    assert _may_read(chat, space) is (administrator == "alice")  # nobody wrote: the owner's
+    for person in ("bob", "alice", "bob"):
+        _turn(chat, person)
+        assert _may_read(chat, space) is (person == administrator), person
+    chat.memory_user = ""  # a second person has joined in
+    assert not _may_read(chat, space)
+
+
+@pytest.mark.parametrize("others", [False, True])
+@pytest.mark.parametrize("reopened", [False, True])
+def test_a_watch_of_an_administrator(
+    space: Path, monkeypatch: Any, others: bool, reopened: bool
+) -> None:
+    _administrator("alice")
+    chat = _chat()
+    for person in ("alice", "bob") if others else ("alice",):
+        get_storage().save_message(CHAT, "user", "hi", meta=json.dumps({"sender": person}))
+    if reopened:
+        chat = make_session(ws_id=OTHER, user_id="", node_id="n1")
+        chat.ui = MagicMock()
+        assert chat.resume(CHAT)
+    else:
+        chat._reset_shared_state()
+    _watch_fires(chat, monkeypatch)
+    assert _may_read(chat, space) is not others
