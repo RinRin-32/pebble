@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from pebble.channels._formatter import IN_PEBBLE
+from pebble.channels._formatter import IN_PEBBLE, NEEDS_LINK
 from pebble.channels._routing import PolicyVerdict
 from pebble.channels.discord.bot import TurnstoneBot
 from pebble.channels.discord.cog import MessageCog
 from pebble.channels.slack.bot import TurnstoneSlackBot
-from pebble.core.auth import hash_token
+from pebble.core.auth import CHANNEL_GATEWAY, hash_token
 from pebble.core.storage import get_storage
 from pebble.sdk.events import ApproveRequestEvent
 from tests.test_channel_slack import _make_bot as _slack_bot
@@ -55,17 +55,19 @@ def _item(**more: Any) -> dict[str, Any]:
 
 
 CARDS = [
-    ([_item(needs_approval=True)], True),
-    ([_item(needs_approval=True, approver="ann")], False),
-    ([_item(needs_approval=True), _item(needs_approval=True, approver="ann")], False),
+    ([_item(needs_approval=True)], ""),
+    ([_item(needs_approval=True, approver="ann")], IN_PEBBLE),
+    ([_item(needs_approval=True), _item(needs_approval=True, approver="ann")], IN_PEBBLE),
+    # The author is not linked, so it is the bot's own: nobody can say yes.
+    ([_item(needs_approval=True, approver=CHANNEL_GATEWAY)], NEEDS_LINK),
     # It runs without being asked about, so the card is not about it.
-    ([_item(needs_approval=True), _item(needs_approval=False, approver="ann")], True),
+    ([_item(needs_approval=True), _item(needs_approval=False, approver="ann")], ""),
 ]
 
 
 @pytest.mark.parametrize("child", [False, True])
-@pytest.mark.parametrize(("items", "button"), CARDS)
-def test_the_discord_card(items: list[dict[str, Any]], button: bool, child: bool) -> None:
+@pytest.mark.parametrize(("items", "says"), CARDS)
+def test_the_discord_card(items: list[dict[str, Any]], says: str, child: bool) -> None:
     bot: Any = SimpleNamespace(
         router=SimpleNamespace(
             send_approval=AsyncMock(),
@@ -91,19 +93,21 @@ def test_the_discord_card(items: list[dict[str, Any]], button: bool, child: bool
             await TurnstoneBot._handle_approve_request(bot, "ws-1", thread, event)
         card = thread.send.call_args[1]
         ids = {b.custom_id for b in card["view"].children}
-        assert "ts:reject" in ids and ("ts:approve" in ids) is button
-        assert ("ts:always" in ids) is button
-        assert (IN_PEBBLE in str(card["embed"].to_dict())) is not button
+        assert "ts:reject" in ids and ("ts:approve" in ids) is not bool(says)
+        assert ("ts:always" in ids) is not bool(says)
+        assert [t for t in (IN_PEBBLE, NEEDS_LINK) if t in str(card["embed"].to_dict())] == (
+            [says] if says else []
+        )
 
     asyncio.run(show())
 
 
-@pytest.mark.parametrize(("items", "button"), CARDS)
-def test_the_slack_card(items: list[dict[str, Any]], button: bool) -> None:
+@pytest.mark.parametrize(("items", "says"), CARDS)
+def test_the_slack_card(items: list[dict[str, Any]], says: str) -> None:
     bot, _router, client = _slack_bot()
     client.chat_postMessage = AsyncMock(return_value={"ok": True, "ts": "1"})
     assert isinstance(bot, TurnstoneSlackBot)
     asyncio.run(bot._send_approval_request("ws-1", "c", items, "C1", "", "U1"))
     card = str(client.chat_postMessage.call_args[1]["blocks"])
-    assert "ts_deny" in card and ("ts_approve" in card) is button
-    assert (IN_PEBBLE in card) is not button
+    assert "ts_deny" in card and ("ts_approve" in card) is not bool(says)
+    assert [t for t in (IN_PEBBLE, NEEDS_LINK) if t in card] == ([says] if says else [])

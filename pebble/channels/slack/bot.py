@@ -36,12 +36,11 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import (
-    IN_PEBBLE,
     TOO_LONG_TO_SHOW,
     chunk_message,
-    in_pebble,
     only_a_person,
     whole_call,
+    why_no_button,
 )
 from pebble.channels._routing import (
     ChannelRouter,
@@ -1286,8 +1285,7 @@ class TurnstoneSlackBot:
             "action_id": "ts_approve",
             "value": f"{ws_id}|{correlation_id}",
         }
-        elsewhere = in_pebble(items)
-        hint = {"type": "context", "elements": [{"type": "mrkdwn", "text": IN_PEBBLE}]}
+        hint = why_no_button(items)
         blocks = [
             {
                 "type": "section",
@@ -1296,11 +1294,15 @@ class TurnstoneSlackBot:
                     "text": "\n".join(["*Tool Approval Required*", *why, *tool_lines]),
                 },
             },
-            *([hint] if elsewhere else []),
+            *(
+                [{"type": "context", "elements": [{"type": "mrkdwn", "text": hint}]}]
+                if hint
+                else []
+            ),
             {
                 "type": "actions",
                 "elements": [
-                    *([approve] if whole and not elsewhere else []),
+                    *([approve] if whole and not hint else []),
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "Deny"},

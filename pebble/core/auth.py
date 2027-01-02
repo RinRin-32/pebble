@@ -302,6 +302,11 @@ def user_can_access_project(
 CHANNEL_GATEWAY = "channel-gateway"
 
 
+def bots_coordinator_scope(ws_id: str) -> str:
+    """Where one coordinator of the bots keeps its memories.  They go when it is deleted."""
+    return f"{CHANNEL_GATEWAY}:{ws_id}"
+
+
 class WorkstreamProjectVisibility:
     """Per-request memoized visibility predicate for project-scoped workstreams.
 

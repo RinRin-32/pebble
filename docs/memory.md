@@ -59,6 +59,9 @@ Coordinator sessions are isolated to a single scope: `coordinator`, keyed by
 the coordinator's creator `user_id`. It is durable -- every coordinator
 session the same user runs (including concurrent ones) shares one
 orchestration namespace, so procedures and lessons survive close/reopen.
+The coordinators that `/orchestrate` starts in Discord or Slack belong to the
+bot and not to a person, so each of them has its own memories. They are deleted
+with it.
 
 Isolation is bidirectional and enforced by session kind, not by secrecy of
 the scope id:

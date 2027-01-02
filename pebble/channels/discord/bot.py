@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 import httpx
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
-from pebble.channels._formatter import IN_PEBBLE, chunk_message, in_pebble, only_a_person
+from pebble.channels._formatter import chunk_message, only_a_person, why_no_button
 from pebble.channels._routing import ChannelRouter, pop_cycle_entry, pop_ws_entries
 from pebble.channels._sse import run_sse_stream
 from pebble.core.log import get_logger
@@ -859,12 +859,12 @@ class TurnstoneBot:
                 channel_id=getattr(thread, "id", None),
                 thread_type=type(thread).__name__,
             )
-            may_approve = whole and not in_pebble(event.items)
-            if in_pebble(event.items):
-                embed.add_field(name="\u200b", value=IN_PEBBLE, inline=False)
+            hint = why_no_button(event.items)
+            if hint:
+                embed.add_field(name="\u200b", value=hint, inline=False)
             embed.set_footer(text=f"{ws_id}|{cycle_id}|{owner_id}")
             msg = await thread.send(
-                embed=embed, view=ApprovalView(self, may_approve=may_approve)._view
+                embed=embed, view=ApprovalView(self, may_approve=whole and not hint)._view
             )
             call_ids = frozenset(
                 str(it.get("call_id", "")) for it in event.items if it.get("call_id")
@@ -904,11 +904,13 @@ class TurnstoneBot:
             thread, thread_invokers=self._thread_invokers, channel_sessions=self._channel_sessions
         )
         # Store child_ws_id in footer so the button click routes to the child.
-        may_approve = whole and not in_pebble(items)
-        if in_pebble(items):
-            embed.add_field(name="\u200b", value=IN_PEBBLE, inline=False)
+        hint = why_no_button(items)
+        if hint:
+            embed.add_field(name="\u200b", value=hint, inline=False)
         embed.set_footer(text=f"{child_ws_id}|{cycle_id}|{owner_id}")
-        msg = await thread.send(embed=embed, view=ApprovalView(self, may_approve=may_approve)._view)
+        msg = await thread.send(
+            embed=embed, view=ApprovalView(self, may_approve=whole and not hint)._view
+        )
         call_ids = frozenset(str(it.get("call_id", "")) for it in items if it.get("call_id"))
         self._pending_approval_msgs[(child_ws_id, cycle_id)] = (msg, call_ids)
         log.info("discord.child_approval_request", child_ws_id=child_ws_id)

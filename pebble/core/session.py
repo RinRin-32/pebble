@@ -12168,6 +12168,8 @@ class ChatSession:
             readers = _MEMORY_READERS.get(scope, "others")
             if scope == "user" and item.get("scope_id") != self._user_id:
                 readers = "all chats of the person who is writing"
+            if scope == "coordinator" and self._coordinator_scope_id() != self._user_id:
+                readers = "this coordinator"
             shown = f"    saves for {readers}:\n" + (approval_text.typed(_note_fields(item)))
         if places.carries(tool, arguments, self._known_positions()):
             why = "contains a position from this chat"
@@ -12505,10 +12507,17 @@ class ChatSession:
         fail-closed: an empty scope_id never resolves to a readable or
         writable namespace.
 
+        The coordinators of the Discord and Slack bots all belong to the
+        same name, whoever started them, so each keeps its own memories.
+
         See :meth:`_resolve_scope_id`'s docstring for the security
         rationale (cross-session prompt-injection containment).
         """
+        from pebble.core.auth import CHANNEL_GATEWAY, bots_coordinator_scope
+
         if self._kind == WorkstreamKind.COORDINATOR:
+            if self._user_id == CHANNEL_GATEWAY:
+                return bots_coordinator_scope(self._ws_id)
             return self._user_id
         return ""
 

@@ -1067,6 +1067,8 @@ class PostgreSQLBackend:
             conn.commit()
 
     def delete_workstream(self, ws_id: str) -> bool:
+        from pebble.core.auth import bots_coordinator_scope
+
         with self._conn() as conn:
             # Refcount GC over every referenced blob (content-addressed ids are
             # global, so a deduped blob may be shared with another workstream —
@@ -1095,6 +1097,14 @@ class PostgreSQLBackend:
                 sa.update(workstreams)
                 .where(workstreams.c.parent_ws_id == ws_id)
                 .values(parent_ws_id=None)
+            )
+            conn.execute(
+                sa.delete(structured_memories).where(
+                    sa.and_(
+                        structured_memories.c.scope == "coordinator",
+                        structured_memories.c.scope_id == bots_coordinator_scope(ws_id),
+                    )
+                )
             )
             result = conn.execute(sa.delete(workstreams).where(workstreams.c.ws_id == ws_id))
             conn.commit()
