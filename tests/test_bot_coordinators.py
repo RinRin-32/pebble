@@ -8,12 +8,14 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import sqlalchemy as sa
 
 from pebble.console.server import _coordinator_tenant_check, _resolve_coordinator_or_404
 from pebble.core.auth import CHANNEL_GATEWAY, bots_coordinator_scope
 from pebble.core.memory import get_structured_memory_by_name as look_up
 from pebble.core.memory import save_structured_memory
 from pebble.core.storage import get_storage
+from pebble.core.storage._schema import workstreams
 from pebble.core.workstream import WorkstreamKind
 from tests._session_helpers import make_session
 from tests.test_memory_person import _text, _tool
@@ -47,14 +49,26 @@ def test_those_of_a_person_share_them_as_before(tmp_db: Any) -> None:
     assert look_up("drink", "coordinator", "alice")
 
 
-def test_they_go_with_the_coordinator(storage: Any) -> None:
+@pytest.mark.parametrize("how", ["deleted", "empty", "old"])
+def test_they_go_with_the_coordinator(storage: Any, how: str) -> None:
     kept = [("coordinator", CHANNEL_GATEWAY), ("coordinator", bots_coordinator_scope(OTHER))]
     gone = ("coordinator", bots_coordinator_scope(ONE))
     for number, (scope, scope_id) in enumerate([*kept, gone]):
         storage.create_structured_memory(f"m{number}", "a", "", "general", scope, scope_id, "x")
     for ws_id in (ONE, OTHER):
         storage.register_workstream(ws_id, kind="coordinator", user_id=CHANNEL_GATEWAY)
-    assert storage.delete_workstream(ONE)
+    storage.save_message(OTHER, "user", "hello")
+    if how == "deleted":
+        assert storage.delete_workstream(ONE)
+    elif how == "empty":
+        assert storage.prune_workstreams() == (1, 0)
+    else:
+        storage.save_message(ONE, "user", "hello")
+        storage.set_workstream_alias(OTHER, "kept")
+        with storage._conn() as conn:
+            conn.execute(sa.update(workstreams).values(updated="2001-01-01T00:00:00"))
+            conn.commit()
+        assert storage.prune_workstreams(retention_days=30) == (0, 1)
     left = {(m["scope"], m["scope_id"]) for m in storage.list_structured_memories()}
     assert left == set(kept)
 
