@@ -319,6 +319,7 @@ class PostgreSQLBackend:
             pool_size=pool_size,
             max_overflow=max_overflow,
             pool_pre_ping=True,
+            hide_parameters=True,  # what was to be saved stays out of the log
         )
         self._db_unavailable = False
         self._db_unavailable_lock = threading.Lock()
