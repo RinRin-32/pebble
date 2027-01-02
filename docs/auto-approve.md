@@ -42,6 +42,25 @@ decided.
 
 ---
 
+## Whose turn it is
+
+What was allowed beforehand counts for the owner of the chat: `skill`, `always`,
+`blanket` and `full_access` apply only in turns the owner wrote. If somebody else
+writes in the chat, each call that needs approval shows its card. The same holds
+for a turn that nobody wrote, such as a watch, in a chat where somebody else ever
+wrote, and for somebody else's message that is sent again. A chat where only the
+owner writes works as always, schedules and watches included.
+
+- **Auto** has the same idea built in: it goes by the owner's own words.
+- **Not affected:** tool policies, Smart Approvals, and a server started with
+  `--skip-permissions` (or `tools.skip_permissions`), since they hold for everybody.
+- **Discord and Slack:** the chats they make belong to the bots, so their own list
+  of allowed tools holds for everybody who writes there through the bot.
+
+The rule is `_owners_turn` in [`session.py`](../pebble/core/session.py).
+
+---
+
 ## The choice at the message box: Ask, Auto, Full access
 
 | Choice | What happens |
@@ -247,6 +266,7 @@ full-access row is not even read in that case. Behaviour for every existing
   most likely to run past a cap without anyone noticing, so this is the wrong
   check to waive.
 - **A `deny` tool policy.** Policy is evaluated before anything else.
+- **Turns of other people**, see [above](#whose-turn-it-is).
 - **Other workstreams.** Arming a coordinator does not arm its children. Each
   workstream is armed on its own `ws_id`.
 - **Clicks and typing on your devices**, unless the Mac asks with Touch ID for

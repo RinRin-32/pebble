@@ -6438,6 +6438,28 @@ class ChatSession:
         # The bots are not a person, also if a coordinator of theirs is the one who writes.
         return "" if whose == CHANNEL_GATEWAY else whose
 
+    def _owners_turn(self) -> bool:
+        """Whether what the owner allowed beforehand counts in this turn.
+
+        Only if they wrote it, or if nobody did and nobody else ever wrote in the chat.
+        """
+        from pebble.core.auth import CHANNEL_GATEWAY
+
+        try:
+            owner = self._user_id or (get_storage().get_workstream(self._ws_id) or {}).get(
+                "user_id"
+            )  # a chat reopened for a watch does not know its owner
+        except Exception:
+            return False
+        if self._acting_user_id and not self._automatic:
+            if owner == self._acting_user_id == CHANNEL_GATEWAY:
+                return True  # the bots' own chat, whoever they pass a message on for
+            whose = self._acting_user_id if self.memory_user is None else self.memory_user
+            return bool(whose) and whose == owner
+        self._recompute_shared_state()
+        others = self._others_wrote or any(s != owner for s in self._known_senders)
+        return self._db_senders_loaded and not others
+
     def _may_change_general(self) -> bool:
         """General memories reach everybody: only for somebody with the right for it who
         wrote this turn in person, or on the command line without any login."""
@@ -7409,8 +7431,11 @@ class ChatSession:
         if not isinstance(content, str) or not content:
             return None
         # Sending somebody else's words again does not make them one's own.
-        if self.messages[last_user_idx].meta.extra.get("typed_by") != self.person_writing:
+        said = self.messages[last_user_idx].meta.extra
+        if said.get("typed_by") != self.person_writing:
             self.person_writing = ""
+        if said.get("sender") and said["sender"] != self._acting_user_id:
+            self.memory_user = ""  # two people: nobody's turn
         # Drop everything from (and including) the user message onward;
         # send() will re-append the user message.
         removed_count = len(self.messages) - last_user_idx
@@ -9150,9 +9175,13 @@ class ChatSession:
         cannot change the outcome.  Duck-typed: UIs without the attributes
         (CLI, test doubles) read as not auto-approved.
 
-        Blanket approval clears no ``every_time`` call, full access some."""
+        Blanket approval clears no ``every_time`` call, full access some.  Neither
+        counts in somebody else's turn."""
         every_time = any(it.get("every_time") for it in items or ())
-        if getattr(self.ui, "auto_approve", False) is True and not every_time:
+        others = any(it.get("others_turn") for it in items or ())
+        if getattr(self.ui, "never_asks", False) is True:
+            others = False
+        if getattr(self.ui, "auto_approve", False) is True and not every_time and not others:
             return True
         if not all(map(approval_mode.full_access_covers, items or ())):
             return False
@@ -10509,6 +10538,8 @@ class ChatSession:
         approval_name = str(item.get("approval_label") or name)
         if not item.get("error") and _forbidden(name, approval_name):
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
+        if item.get("needs_approval") and not self._owners_turn():
+            item["others_turn"] = True
         # For the judge, which gets what its own view of the tool leaves out.
         item["_call_args"] = item.get("_args")
         _complete_card(item)

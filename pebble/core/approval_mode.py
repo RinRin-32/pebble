@@ -80,8 +80,9 @@ def full_access_covers(item: dict[str, Any]) -> bool:
 
     Not for an ``every_time`` one, except on a Mac that asks for what is not
     routine itself (``mac_guards``), or if the tool says so (``unless_full_access``).
+    And only in the owner's own turn.
     """
-    return bool(
+    return not item.get("others_turn") and bool(
         not item.get("every_time") or item.get("mac_guards") or item.get("unless_full_access")
     )
 

@@ -553,6 +553,8 @@ class SessionUIBase:
         # dashboard detail, approve routing) use ``_approval_cycles``.
         self._pending_approval: dict[str, Any] | None = None
         self.auto_approve = False
+        # ``auto_approve`` comes from the server's ``skip_permissions``: for everybody.
+        self.never_asks = False
         self.auto_approve_tools: set[str] = set()
         # Smart Approvals (``judge.smart_approvals``): when enabled, a
         # tool call whose LLM intent verdict recommends ``approve`` with
@@ -1616,6 +1618,9 @@ class SessionUIBase:
         # ``every_time``: a click or keystroke on the owner's own computer.
         # Nothing set up beforehand answers for it, except a policy that denies.
         must_ask = has_budget_override or any(it.get("every_time") for it in items)
+        # What the chat's owner allowed beforehand does not count in a turn that is
+        # somebody else's (``ChatSession._owners_turn``).
+        others_turn = any(it.get("others_turn") for it in items)
         full_access_possible = not has_budget_override and all(
             map(approval_mode.full_access_covers, items)
         )
@@ -1714,7 +1719,7 @@ class SessionUIBase:
         # at the next gate stays effective even if ``__budget_override__`` ever
         # lands in ``auto_approve_tools`` (defensive — listings filter it out
         # today, but the worker can be configured by a skill template).
-        if pending and self.auto_approve_tools and not must_ask:
+        if pending and self.auto_approve_tools and not must_ask and not others_turn:
             pending_names = {
                 it.get("approval_label", "") or it.get("func_name", "")
                 for it in pending
@@ -1742,7 +1747,7 @@ class SessionUIBase:
         # from the pre-filter ``items`` list at the top of the function so a
         # policy/auto-approve pass that drained the override from ``pending``
         # cannot disarm this gate.
-        blanket_active = self.auto_approve and not must_ask
+        blanket_active = self.auto_approve and not must_ask and (self.never_asks or not others_turn)
 
         # Full access (an operator armed this workstream at runtime).  Read
         # from storage HERE, once per batch, rather than cached on the UI:
