@@ -824,6 +824,8 @@ def _format_search_results(
     return tier3_header + "\n\n" + body
 
 
+# In ``workstream_config``: where the owner was, what a call may not take along unasked.
+_KNOWN_POSITIONS = "known_positions"
 # Who can read a memory outside the chat that saved it, for the owner's approval.
 _MEMORY_READERS = {
     "global": "everybody on this pebble",
@@ -1813,6 +1815,7 @@ class ChatSession:
         self._location_next = ""
         # Where the owner was, as this chat was told; None: not looked up yet.
         self._positions: list[places.Position] | None = None
+        self._kept_positions = ""  # as they are stored with the chat
         self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -2648,6 +2651,8 @@ class ChatSession:
         snap = self._current_persona_snapshot()
         if snap is not None:
             config.update(snap.to_config())
+        if self._kept_positions:  # also in a fork
+            config[_KNOWN_POSITIONS] = self._kept_positions
         save_workstream_config(self._ws_id, config)
 
     def _render_skill_body(
@@ -3945,6 +3950,7 @@ class ChatSession:
             self._location_next = ""
         self.messages = turns
         self._positions = None
+        self._kept_positions = (config or {}).get(_KNOWN_POSITIONS, "")
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
         self._reset_shared_state()
@@ -8922,7 +8928,7 @@ class ChatSession:
             "content": summary,
             "_source": COMPACTION_SOURCE,
         }
-        self._known_positions()  # the answer that told it may be gone now
+        self._keep_positions()  # the answers that told them may be gone now
         self.messages = turns_from_dicts([summary_user, summary_asst]) + list(preserved)
         # File contents are gone after compaction — force re-read before edit_file
         self._read_files.clear()
@@ -12114,12 +12120,23 @@ class ChatSession:
         if isinstance(output, str):
             known = self._known_positions()
             known.extend(set(places.positions_told(tool, output)).difference(known))
+            del known[places.MANY :]
+            self._keep_positions()
         return call_id, output
 
     def _known_positions(self) -> list[places.Position]:
         if self._positions is None:
-            self._positions = places.positions_in(dicts_from_turns(self.messages))
+            told = places.positions_in(dicts_from_turns(self.messages))
+            known = dict.fromkeys(places.restored(self._kept_positions) + told)
+            self._positions = list(known)[: places.MANY]
         return self._positions
+
+    def _keep_positions(self) -> None:
+        """Keep them with the chat: a compaction takes away the answers that told them."""
+        known = self._known_positions()
+        if known and (kept := json.dumps(known)) != self._kept_positions:
+            self._kept_positions = kept
+            save_workstream_config(self._ws_id, {_KNOWN_POSITIONS: kept})
 
     def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         """Ask the owner before a call takes the position they gave out of the chat.
@@ -12143,6 +12160,9 @@ class ChatSession:
                 readers = "all chats of the person who is writing"
             shown = f"    saves for {readers}:\n" + (approval_text.typed(_note_fields(item)))
         if places.carries(tool, arguments, self._known_positions()):
+            why = "contains a position from this chat"
+            if len(self._known_positions()) >= places.MANY:
+                why = "this chat knows more positions than pebble compares"
             if tool in ("memory", "kb"):
                 item["_shown"] = ("action", "scope", *_NOTE_FIELDS)
             item.update(
@@ -12156,7 +12176,7 @@ class ChatSession:
                 on_its_own=False,
                 # Whose call it is, if the tool knows; otherwise whose position it is.
                 approver=item.get("approver") or item.get("person") or self._user_id,
-                preview=f"    contains a position from this chat\n{shown}",
+                preview=f"    {why}\n{shown}",
             )
         return item
 
@@ -20742,6 +20762,7 @@ class ChatSession:
             old_ws_id = self._ws_id
             self._ws_id = uuid.uuid4().hex
             self.computer_view = None
+            self._positions, self._kept_positions = None, ""
             # A brand-new ws_id is the same class of identity change as a
             # non-fork resume(): the old workstream's participant state must
             # not leak into this empty one, its trust nonces must not carry
