@@ -1702,7 +1702,10 @@ create, `200` on update.
 
 | Status | Condition                                              |
 |--------|--------------------------------------------------------|
-| 400    | Missing name, empty content, invalid type/scope, name too long, content too long |
+| 400    | Missing name, empty content, invalid type/scope, missing `scope_id`, name too long, content too long |
+| 403    | `scope_id` of another person                           |
+| 404    | No such workstream, or the caller may not open it      |
+| 503    | The database does not answer                           |
 
 ---
 

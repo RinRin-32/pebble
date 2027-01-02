@@ -20,7 +20,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 - **The memories API gives each person what they may see**: the general memories, their own,
   and those of a chat or project that they may open. This holds for listing, searching, saving
-  and deleting. Without a `scope` it lists the general ones and one's own.
+  and deleting. Without a `scope` it lists the general ones and one's own. An unknown chat is
+  now a 404 and not an empty list, a chat or project needs its `scope_id`, and the
+  `coordinator` scope is refused.
 - **An approval card that waits shows all that will run.** Every argument is there in full,
   also for MCP tools, sub-agents and watches, nothing is masked, and hidden characters are
   spelled out. A long text can be scrolled to its end, and the card says so. After the
