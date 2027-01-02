@@ -9,7 +9,6 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-import sqlalchemy as sa
 
 from pebble.core import file_access
 from pebble.core.preview import resolve_preview_kind
@@ -220,17 +219,15 @@ def test_the_turn_of_an_administrator(space: Path, administrator: str) -> None:
     assert not _may_read(chat, space)
 
 
-@pytest.mark.parametrize("written_back", [False, True])
-def test_an_administrator_where_somebody_else_wrote(space: Path, written_back: bool) -> None:
+@pytest.mark.parametrize("taken_back", [False, True])
+def test_an_administrator_where_somebody_else_wrote(space: Path, taken_back: bool) -> None:
     """Their words may ask for the file, and they would read the answer."""
     _administrator("alice")
-    _said(CHAT, "bob")
-    chat = _chat()
-    if written_back:  # taken back since
+    if taken_back:
         get_storage().save_workstream_config(CHAT, {"others_wrote": "1"})
-        with get_storage()._conn() as conn:
-            conn.execute(sa.text("DELETE FROM conversations"))
-            conn.commit()
+    else:
+        _said(CHAT, "bob")
+    chat = _chat()
     _turn(chat, "alice")
     assert not _may_read(chat, space)
 
