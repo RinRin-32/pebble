@@ -898,7 +898,7 @@ def _complete_card(item: dict[str, Any]) -> None:
     item["complete"] = True
 
 
-# In the chat's settings: somebody else than the owner has written here.
+# In the chat's settings: messages of somebody else than its owner were taken back.
 _OTHERS_WROTE = "others_wrote"
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
@@ -1647,6 +1647,7 @@ class ChatSession:
     voice_connections: int = 0
     _voice_prompted: bool = False
     _acting_user_id: str = ""
+    _others_wrote: bool = False  # see ``_note_others``
     _automatic: bool = False  # nobody wrote this turn: a watch or another nudge
     _text_person: str | None = ""  # whose memories are in the system text
     # The mid-turn interjection queue's cap — an ALIAS of the shared
@@ -4919,9 +4920,9 @@ class ChatSession:
             storage = get_storage()
             if storage is not None:
                 senders = {s for s in storage.list_message_senders(ws_id) if s}
-                if storage.load_workstream_config(ws_id).get(_OTHERS_WROTE):
-                    senders.add(_OTHERS_WROTE)  # their messages may have been taken back
+                others = bool(storage.load_workstream_config(ws_id).get(_OTHERS_WROTE))
                 if self._ws_id == ws_id:
+                    self._others_wrote = others
                     self._db_senders_loaded = True
                 return senders
             # No storage configured (ephemeral session): nothing to read, ever.
@@ -4977,9 +4978,6 @@ class ChatSession:
         self._known_senders |= senders
         if not self._shared_workstream:
             self._shared_workstream = any(s != owner for s in self._known_senders)
-            if self._shared_workstream:
-                with contextlib.suppress(Exception):
-                    save_workstream_config(ws_id_snapshot, {_OTHERS_WROTE: "1"})
         # Only clear dirty once the persisted-sender read has actually landed
         # (or was never needed): a transient storage error inside
         # _load_persisted_senders leaves _db_senders_loaded False, and clearing
@@ -6422,7 +6420,8 @@ class ChatSession:
         if self._acting_user_id and not self._automatic:
             return self._acting_user_id
         self._recompute_shared_state()
-        alone = self._db_senders_loaded and not self._shared_workstream
+        others = self._shared_workstream or self._others_wrote
+        alone = self._db_senders_loaded and not others
         return (self._user_id or "") if alone else ""
 
     def _may_change_general(self) -> bool:
@@ -7298,6 +7297,20 @@ class ChatSession:
             if m.role is Role.USER and m.source != COMPACTION_SOURCE
         ]
 
+    def _note_others(self) -> None:
+        """Before messages are deleted: keep with the chat that somebody else wrote in it.
+
+        "Somebody else" than the owner of the chat itself, which another pane may hold.
+        An automatic turn needs to know it (``_memory_person``).
+        """
+        try:
+            storage = get_storage()
+            owner = (storage.get_workstream(self._ws_id) or {}).get("user_id")
+            if owner and any(s != owner for s in storage.list_message_senders(self._ws_id) if s):
+                storage.save_workstream_config(self._ws_id, {_OTHERS_WROTE: "1"})
+        except Exception:
+            log.warning("others_wrote not kept for ws=%s", self._ws_id[:8], exc_info=True)
+
     def _persist_truncation(self, removed_count: int) -> None:
         """Mirror a rewind/retry tail-trim into storage, compaction-safe.
 
@@ -7329,6 +7342,7 @@ class ChatSession:
         # monotonic union/latch keep a departed sender "known" and the
         # workstream stuck "shared" forever after the only evidence of a
         # second participant is gone.
+        self._note_others()
         self._reset_shared_state()
         total = count_messages(self._ws_id)
         if total <= 0:
@@ -12140,7 +12154,8 @@ class ChatSession:
                 unless_full_access=approval_mode.full_access_covers(item),
                 routine=False,
                 on_its_own=False,
-                approver=self._user_id,
+                # Whose call it is, if the tool knows; otherwise whose position it is.
+                approver=item.get("approver") or item.get("person") or self._user_id,
                 preview=f"    contains a position from this chat\n{shown}",
             )
         return item

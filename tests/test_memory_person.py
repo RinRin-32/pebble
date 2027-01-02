@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -210,6 +211,42 @@ def test_an_automatic_turn_has_nobodys_if_somebody_else_wrote(
     assert session._memory_person() == "alice"
 
 
+@pytest.mark.parametrize("pane", ["alice", ""])
+def test_looking_at_a_chat_leaves_no_mark_on_it(chat: Any, pane: str) -> None:
+    """bob's chat, which only bob wrote in, held by alice's pane or a terminal without a login."""
+    other = "b2" * 16
+    get_storage().register_workstream(other, user_id="bob")
+    get_storage().save_message(other, "user", "hi", meta='{"sender": "bob"}')
+    get_storage().save_message(other, "assistant", "hello")
+    session = _open(user_id=pane)
+    for take_back in (False, True):
+        assert session.resume(other)
+        session._init_system_messages()
+        assert session._memory_person() == ""
+        if take_back:
+            assert session.rewind(1)
+        assert "others_wrote" not in get_storage().load_workstream_config(other)
+    get_storage().save_message(other, "user", "hi", meta='{"sender": "bob"}')
+    own = _open(ws_id=other, user_id="bob")
+    assert own.resume(other) and own._memory_person() == "bob"
+
+
+def test_no_mark_without_an_owner_or_an_answer(chat: Any, monkeypatch: Any) -> None:
+    store = get_storage()
+    store.register_workstream("b2" * 16)
+    store.save_message("b2" * 16, "user", "hi", meta='{"sender": "bob"}')
+    nobodys = _open(ws_id="b2" * 16, user_id="")
+    nobodys._note_others()
+    assert "others_wrote" not in store.load_workstream_config("b2" * 16)
+    _wrote("bob")
+    with monkeypatch.context() as down:
+        down.setattr(store, "get_workstream", lambda _id: 1 / 0)
+        chat._note_others()
+    assert "others_wrote" not in store.load_workstream_config(CHAT)
+    chat._note_others()
+    assert store.load_workstream_config(CHAT)["others_wrote"] == "1"
+
+
 def test_unsure_who_wrote_counts_as_shared(chat: Any, monkeypatch: Any) -> None:
     session = _open()
     monkeypatch.setattr(get_storage(), "list_message_senders", lambda _id: 1 / 0)
@@ -379,6 +416,25 @@ def test_the_card_says_whose_chats(chat: Any, monkeypatch: Any) -> None:
     for person, words in (("alice", "all your chats"), ("bob", "the person who is writing")):
         _turn(chat, person)
         assert words in chat._safe_prepare_tool(call)["preview"]
+
+
+@pytest.mark.parametrize(
+    ("person", "scope"), [("root", "global"), ("root", "user"), ("bob", "user"), ("alice", "user")]
+)
+def test_with_a_position_in_it_the_writer_is_asked_too(
+    chat: Any, monkeypatch: Any, person: str, scope: str
+) -> None:
+    monkeypatch.setattr(chat, "_known_positions", lambda: [(35.68124, 139.76712)])
+    args = {"action": "save", "name": "a", "content": "35.68124, 139.76712", "scope": scope}
+    call = {"id": "c1", "function": {"name": "memory", "arguments": json.dumps(args)}}
+    _turn(chat, person)
+    item = chat._safe_prepare_tool(call)
+    assert item["carries_position"] and item["approver"] == person
+    args = {"url": "https://example.org/?at=35.68124,139.76712", "question": "x"}
+    call = {"id": "c1", "function": {"name": "web_fetch", "arguments": json.dumps(args)}}
+    assert chat._safe_prepare_tool(call)["approver"] == "alice"  # whose position it is
+    item = {"func_name": "web_fetch", "execute": print, "approver": "root"}
+    assert chat._guard_position(item, call)["approver"] == "root"  # the tool knew
 
 
 def test_the_api_asks_for_the_right_too(api: Any, monkeypatch: Any) -> None:  # noqa: F811
