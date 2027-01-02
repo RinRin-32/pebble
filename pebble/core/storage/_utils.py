@@ -17,6 +17,7 @@ from pebble.core.attachments import AUDIO_MIME_TO_FORMAT, unreadable_placeholder
 from pebble.core.log import get_logger
 from pebble.core.storage._schema import (
     conversations,
+    structured_memories,
     workstream_attachments,
     workstream_config,
     workstream_overrides,
@@ -1391,3 +1392,15 @@ def repo_insert_values(repo: dict[str, Any], now: str) -> dict[str, Any]:
         "created": now,
         "updated": now,
     }
+
+
+def delete_bots_memories(conn: sa.Connection, ws_ids: list[str]) -> None:
+    """The memories that coordinators of the bots keep for themselves, with the coordinators."""
+    from pebble.core.auth import bots_coordinator_scope
+
+    conn.execute(
+        sa.delete(structured_memories).where(
+            structured_memories.c.scope == "coordinator",
+            structured_memories.c.scope_id.in_([bots_coordinator_scope(w) for w in ws_ids]),
+        )
+    )
