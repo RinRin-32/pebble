@@ -77,9 +77,26 @@ def test_only_a_service_says_for_whom_it_writes() -> None:
     assert writes_for(person, {"writer": "alice"}) is None
 
 
-@pytest.mark.parametrize(("second", "left"), [("alice", "alice"), ("bob", ""), ("", "")])
-def test_a_second_person_in_a_running_turn(chat: Any, second: str, left: str) -> None:
-    ws = Workstream(id=CHAT, name="x", user_id=CHANNEL_GATEWAY, ui=chat.ui, session=chat)
+def _write(ws: Any, writer: str | None, person: str = "") -> None:
+    attempt = _make_dispatch_attempt(
+        ws,
+        _config(ws),
+        ws.ui,
+        message="hi",
+        resolved_atts=[],
+        ordered_taken=[],
+        send_id="",
+        acting_uid=person or CHANNEL_GATEWAY,
+        person=person,
+        memory_user=writer,
+    )
+    assert attempt(ws.session)[0]
+
+
+@pytest.fixture
+def pane(chat: Any) -> Any:
+    """The chat on a node, where a turn runs until ``go`` is set."""
+    ws: Any = Workstream(id=CHAT, name="x", user_id=CHANNEL_GATEWAY, ui=chat.ui, session=chat)
     started, go = threading.Event(), threading.Event()
 
     def turn(*_: Any, **__: Any) -> None:
@@ -87,29 +104,53 @@ def test_a_second_person_in_a_running_turn(chat: Any, second: str, left: str) ->
         go.wait(5)
 
     chat.send = turn
-
-    def write(writer: str) -> None:
-        attempt = _make_dispatch_attempt(
-            ws,
-            _config(ws),
-            ws.ui,
-            message="hi",
-            resolved_atts=[],
-            ordered_taken=[],
-            send_id="",
-            acting_uid=CHANNEL_GATEWAY,
-            person="",
-            memory_user=writer,
-        )
-        assert attempt(chat)[0]
-
-    write("alice")
-    assert started.wait(5) and chat._memory_person() == "alice"
-    write(second)
-    assert chat._memory_person() == left
+    yield SimpleNamespace(ws=ws, chat=chat, started=started)
     go.set()
-    assert ws.worker_thread is not None
     ws.worker_thread.join(5)
+
+
+@pytest.mark.parametrize(("second", "left"), [("alice", "alice"), ("bob", ""), ("", "")])
+def test_a_second_person_in_a_running_turn(pane: Any, second: str, left: str) -> None:
+    _write(pane.ws, "alice")
+    assert pane.started.wait(5) and pane.chat._memory_person() == "alice"
+    _write(pane.ws, second)
+    assert pane.chat._memory_person() == left
+
+
+def test_a_second_person_before_the_turn_has_begun(pane: Any) -> None:
+    bind = pane.chat.bind_acting_user
+
+    def slowly(person: str) -> None:
+        _write(pane.ws, "bob")
+        bind(person)
+
+    pane.chat.bind_acting_user = slowly
+    _write(pane.ws, "alice")
+    assert pane.started.wait(5) and pane.chat._memory_person() == ""
+
+
+@pytest.mark.parametrize(
+    ("waiting", "writer", "person", "left"),
+    [
+        ("", "alice", "", ""),  # text from the bot that the last turn did not take
+        ("", None, "alice", ""),
+        ("alice", None, "alice", "alice"),
+    ],
+)
+def test_text_that_waited_goes_into_the_turn(
+    pane: Any, waiting: str, writer: str | None, person: str, left: str
+) -> None:
+    pane.chat.queue_message("left over", typed_by=waiting)
+    _write(pane.ws, writer, person)
+    assert pane.started.wait(5) and pane.chat._memory_person() == left
+
+
+def test_a_coordinator_of_the_bots_is_no_person_either(chat: Any) -> None:
+    """Its token is no service's: it writes to its chats as the bot itself."""
+    _turn(chat, None)
+    assert "-tea" not in _text(chat) + _tool(chat, action="list")
+    assert "scope=workstream" in _tool(chat, action="save", name="seat", content="window")
+    assert not look_up("seat", "user", CHANNEL_GATEWAY)
 
 
 def test_the_next_step_has_the_text_of_who_is_left(chat: Any, monkeypatch: Any) -> None:
@@ -158,3 +199,11 @@ def test_a_service_has_no_own_memories_in_the_api(api: Any) -> None:  # noqa: F8
     assert api.get("/m?scope=user", headers=head).status_code == 400
     assert api.post("/m", json={"name": "a", "content": "b"}, headers=head).status_code == 400
     assert api.delete("/m/bots", headers=head).status_code == 400
+
+
+def test_nor_has_a_coordinator_of_the_bots(api: Any) -> None:  # noqa: F811
+    save_structured_memory("bots", "a word", scope="user", scope_id=CHANNEL_GATEWAY)
+    head = {"x-person": CHANNEL_GATEWAY}
+    assert "bots" not in api.get("/m", headers=head).text
+    assert api.get("/m?scope=user", headers=head).status_code == 400
+    assert api.post("/m", json={"name": "a", "content": "b"}, headers=head).status_code == 400

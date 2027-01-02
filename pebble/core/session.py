@@ -6430,12 +6430,13 @@ class ChatSession:
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
         if self._acting_user_id and not self._automatic:
-            return self._acting_user_id if self.memory_user is None else self.memory_user
-        self._recompute_shared_state()
-        others = self._shared_workstream or self._others_wrote
-        alone = self._db_senders_loaded and not others
-        alone = alone and self._user_id != CHANNEL_GATEWAY  # which everybody there shares
-        return (self._user_id or "") if alone else ""
+            whose = self._acting_user_id if self.memory_user is None else self.memory_user
+        else:
+            self._recompute_shared_state()
+            others = self._shared_workstream or self._others_wrote
+            whose = (self._user_id or "") if self._db_senders_loaded and not others else ""
+        # The bots are not a person, also if a coordinator of theirs is the one who writes.
+        return "" if whose == CHANNEL_GATEWAY else whose
 
     def _may_change_general(self) -> bool:
         """General memories reach everybody: only for somebody with the right for it who

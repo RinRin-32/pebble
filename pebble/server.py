@@ -3204,10 +3204,13 @@ def _validate_scope_scope_id(
 
 
 def _memory_user(request: Request) -> str:
-    """Whose own memories the caller may use.  A service is nobody, so it has none."""
+    """Whose own memories the caller may use.  A service is nobody, so it has none, and
+    neither have the bots, whatever token is used in their name."""
+    from pebble.core.auth import CHANNEL_GATEWAY
     from pebble.core.web_helpers import is_service
 
-    return "" if is_service(request) else _auth_user_id(request)
+    caller = _auth_user_id(request)
+    return "" if is_service(request) or caller == CHANNEL_GATEWAY else caller
 
 
 def _resolve_user_scope_id(

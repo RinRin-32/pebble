@@ -22,8 +22,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   everybody who writes there.
 - **In a shared chat the agent works with the memories of whoever is writing**, not with those
   of the chat's owner. This holds for the memory tool and for what it is told at the start.
-- **Discord and Slack: the agent works with the memories of the author**, if they linked their
-  own account. Otherwise it keeps what it notes in that chat.
+- **Discord and Slack: the agent works with the memories of the author**, if they have a linked
+  pebble account. Otherwise it keeps what it notes in that chat.
 - **General memories are saved, changed and deleted only with the right `admin.memories`**, by
   the agent and through the API, and each change is in the audit log. The agent asks each time.
   Existing ones stay. In a chat only its owner saves through the API, or somebody with the right.

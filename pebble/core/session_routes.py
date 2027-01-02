@@ -4386,7 +4386,12 @@ def _make_dispatch_attempt(
                 if acting_uid and callable(bind):
                     bind(acting_uid)
                 session.person_writing = person
-                session.memory_user = memory_user
+                with ws._lock:  # as in ``_enqueue``
+                    # Text that still waits goes into this turn.
+                    waiting = list(getattr(session, "_queued_typed_by", {}).values())
+                    if memory_user is None:  # a person: what they typed themselves is fine
+                        waiting = [by for by in waiting if person and by != person]
+                    session.memory_user = "" if waiting else memory_user
                 session.send(message, **kwargs)
             except GenerationCancelled:
                 # Safety net — send() normally handles this internally.
