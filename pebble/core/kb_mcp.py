@@ -735,7 +735,8 @@ def build_server() -> Any:
             "Archive skills (or restore them with restore=true). Archiving is "
             "reversible by construction: the skill stops being shipped in bundles "
             "and stops costing context, but the row, its files and its whole event "
-            "history stay. Reports per name what actually changed, so a sweep that "
+            "history stay. Needs the 'skill_publish' capability, like publishing. "
+            "Reports per name what actually changed, so a sweep that "
             "matched nothing cannot look like one that worked."
         )
     )
@@ -746,11 +747,14 @@ def build_server() -> Any:
         denied = _denied("write")
         if denied:
             return denied
+        from pebble.core.access import can_publish_skills
         from pebble.core.janitor import archive_skills
 
         storage, _config = _storage_and_config()
         if storage is None:
             return {"ok": False, "error": "storage unavailable"}
+        if not can_publish_skills(storage, current_user()):
+            return {"ok": False, "error": "this needs the 'skill_publish' capability"}
         return archive_skills(
             storage,
             list(names or []),

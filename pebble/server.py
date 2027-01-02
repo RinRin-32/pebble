@@ -1831,6 +1831,13 @@ async def metrics_endpoint(request: Request) -> Response:
     mgr: SessionManager = request.app.state.workstreams
     wss = mgr.list_all()
     states = _count_ws_states(wss)
+    # No login is asked for here, so only the names everybody may read.
+    from pebble.core.auth import WorkstreamProjectVisibility
+
+    everybody = WorkstreamProjectVisibility("")
+    named = await asyncio.to_thread(
+        lambda: {ws.id for ws in wss if everybody.pane_visibility(ws) is True}
+    )
     ws_data = []
     for ws in wss:
         ui: WebUI = ws.ui  # type: ignore[assignment]
@@ -1838,7 +1845,7 @@ async def metrics_endpoint(request: Request) -> Response:
             ws_data.append(
                 {
                     "ws_id": ws.id,
-                    "name": ws.name,
+                    "name": ws.name if ws.id in named else "",
                     "prompt_tokens": ui._ws_prompt_tokens,
                     "completion_tokens": ui._ws_completion_tokens,
                     "messages": ui._ws_messages,
