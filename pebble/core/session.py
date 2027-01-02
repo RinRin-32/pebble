@@ -40,6 +40,7 @@ import httpx
 
 from pebble.core import (
     agenda,
+    agent_name,
     approval_mode,
     approval_text,
     auto_floor,
@@ -1825,6 +1826,7 @@ class ChatSession:
         # id hashes. Resolved lazily via storage; a handful of entries per ws.
         self._sender_name_cache: dict[str, str] = {}
         self._username = username
+        self._agent_name: str | None = None  # not read yet
         self._client_type = client_type
         # Whether the user is online to complete an in-flight OAuth
         # consent redirect.  WEB and CLI users are; CHAT (Discord /
@@ -4469,6 +4471,17 @@ class ChatSession:
         # and any skill as capability (see _exec_task), so the parent's applied
         # skill no longer leaks into the sub-agent base.
         self._agent_system_messages = list(new_system_messages)
+        # The name is for who reads this chat, so a sub-agent does not get it.
+        # Read once: the instructions stay as they are (and cached) when the
+        # person changes it.  A chat opened again has the new one.
+        if self._agent_name is None:
+            self._agent_name = agent_name.get(get_storage(), self._user_id or "")
+        if self._agent_name:
+            dev_parts += [
+                "",
+                agent_name.instruction(self._agent_name, shared=self._shared_workstream),
+            ]
+            new_system_messages[-1] = {"role": "system", "content": "\n".join(dev_parts)}
         # After that snapshot: a sub-agent's report is read by the parent, not spoken.
         if self._voice_prompted:
             from pebble.core.voice import VOICE_MODE_PROMPT

@@ -47,7 +47,7 @@ from pebble.console.coordinator_client import load_task_envelope
 from pebble.console.history import list_history, set_pin
 from pebble.console.metrics import ConsoleMetrics
 from pebble.console.router import ConsoleRouter
-from pebble.core import approval_mode
+from pebble.core import agent_name, approval_mode
 from pebble.core.access import AUTO_APPROVE_SETTING, NEEDS_FULL_ACCESS, may_auto_approve
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
@@ -15420,6 +15420,7 @@ def create_app(
                         approval_mode.default_handler,
                         methods=["GET", "PUT"],
                     ),
+                    Route("/api/agent-name", agent_name.handler, methods=["GET", "PUT"]),
                     Route(
                         "/api/route/workstreams/{ws_id}/cancel",
                         route_proxy,
