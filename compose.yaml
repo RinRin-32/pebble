@@ -220,6 +220,7 @@ services:
       PEBBLE_CONSOLE_URL: http://console:8090
       # For the Browser logins tab, see node-1.
       PEBBLE_BROWSER_URL: ${PEBBLE_BROWSER_URL:-}
+      PEBBLE_BROWSER_TOKEN: *browser-token
       # Hostnames this console answers to for the MCP mount.  The SDK's
       # DNS-rebinding check trusts only localhost otherwise, so a remote
       # client reaching a real name gets a bare 421.
