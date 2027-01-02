@@ -320,6 +320,7 @@ fields you do not know, and do not fail on a new type.
 | `connected` | `model`, `model_alias`, `project_name`, `skip_permissions` | first event of a plain stream |
 | `replay_truncated` | `lost_count`, `earliest_available_id` | too much was missed: read the transcript again |
 | `stream_overflow` | | you read too slowly, the server closes: reconnect with the last `id` |
+| `no_access` | | you may not read this chat any more, the server closes: do not connect again |
 | **Coordinators only** | | |
 | `child_ws_created` | `child_ws_id`, `parent_ws_id`, `node_id`, `name`, `title` | a child chat was made |
 | `child_ws_state` | `child_ws_id`, `parent_ws_id`, `node_id`, `state`, `tokens`, `activity_state` | |

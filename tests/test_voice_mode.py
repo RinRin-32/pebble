@@ -317,7 +317,7 @@ def node(tmp_db: Any) -> Iterator[Any]:
 
     registry, client = _registry()
     ui, session = _UI(), SimpleNamespace(voice_connections=0, model_alias="voice")
-    ws = SimpleNamespace(user_id="u1", project_id="", ui=ui, session=session)
+    ws = SimpleNamespace(id="ws-A", user_id="u1", project_id="", ui=ui, session=session)
     mgr = MagicMock()
     mgr.get.side_effect = lambda ws_id: ws if ws_id == "ws-A" else None
     mgr.list_all.return_value = []

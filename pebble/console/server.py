@@ -1061,9 +1061,7 @@ async def cluster_workstreams(request: Request) -> JSONResponse:
         page=page,
         per_page=per_page,
         extra_rows=extra_rows,
-        row_filter=lambda ws: visibility.ws_visible(
-            ws.get("project_id") or "", ws_owner=ws.get("user_id") or ""
-        ),
+        row_filter=lambda ws: visibility.row_visibility(ws) is True,
     )
     pages = math.ceil(total / per_page) if per_page > 0 else 0
     return JSONResponse(
@@ -1259,6 +1257,8 @@ async def _fetch_live_block(
     unexpected exception propagates to the caller's correlation-id
     handler; internal degradations stay silent.
     """
+    from pebble.core.auth import WorkstreamProjectVisibility
+
     row_node_id = row.get("node_id") or ""
     row_kind = WorkstreamKind.from_raw(row.get("kind"))
 
@@ -1322,6 +1322,11 @@ async def _fetch_live_block(
         return None
     for entry in payload.get("workstreams", []) or []:
         if isinstance(entry, dict) and entry.get("ws_id") == ws_id:
+            # What the pane shows belongs to the chat it holds.
+            visibility = WorkstreamProjectVisibility.for_request(request)
+            held = entry.get("held_ws_id")
+            if not await asyncio.to_thread(visibility.held_visibility, ws_id, held):
+                return None
             live = {k: entry.get(k) for k in _CLUSTER_WS_LIVE_KEYS if k in entry}
             # Derived field — kept in lockstep with
             # _coordinator_live_snapshot so both origins produce the
@@ -1601,11 +1606,7 @@ async def cluster_node_detail(request: Request) -> JSONResponse:
     visibility = WorkstreamProjectVisibility.for_request(request)
 
     def _filter_ws_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        return [
-            ws
-            for ws in rows
-            if visibility.ws_visible(ws.get("project_id") or "", ws_owner=ws.get("user_id") or "")
-        ]
+        return [ws for ws in rows if visibility.row_visibility(ws) is True]
 
     detail["workstreams"] = await asyncio.to_thread(_filter_ws_rows, detail.get("workstreams", []))
 
@@ -1660,11 +1661,10 @@ class _ClusterTenancyFilter:
     swallowed. A row whose project lookup fails transiently lands in
     ``_unresolved`` instead — suppressed but re-judged (rate-limited) on
     its later events, so a DB blip neither leaks a private workstream
-    nor pins a public one invisible until reconnect. Access changes
-    (membership grant/revoke) still take effect on reconnect — same
-    resolve-once precedent as session construction. The visibility
+    nor pins a public one invisible until reconnect. The visibility
     instance memoizes project rows, so the steady-state per-event cost
-    is a set lookup.
+    is a set lookup; access changes take effect when the stream makes a
+    new filter with :meth:`judged_again`, once a minute.
     """
 
     _RETRY_INTERVAL_S = 5.0
@@ -1678,24 +1678,46 @@ class _ClusterTenancyFilter:
         # see the same private-project filtering as any other user.
         self._bypass = bool(getattr(visibility, "bypass", False))
         self._hidden: set[str] = set()
-        # wid -> (project_id, ws_owner) awaiting a definitive verdict.
-        self._unresolved: dict[str, tuple[str, str]] = {}
+        # wid -> (project_id, ws_owner, held chat) awaiting a definitive verdict.
+        self._unresolved: dict[str, tuple[str, str, str]] = {}
+        self._shown: dict[str, tuple[str, str, str]] = {}
         self._retry_after: dict[str, float] = {}
 
     @staticmethod
     def _row_ws_id(ws: dict[str, Any]) -> str:
         return str(ws.get("ws_id") or ws.get("id") or "")
 
-    def _judge(self, wid: str, project_id: str, ws_owner: str) -> bool:
+    def suppressed(self) -> set[str]:
+        return self._hidden | self._unresolved.keys()
+
+    def judged_again(
+        self, visibility: Any, snap: dict[str, Any]
+    ) -> tuple[_ClusterTenancyFilter, dict[str, Any]]:
+        """A filter that has asked anew, and the snapshot as it lets it through."""
+        new = _ClusterTenancyFilter(visibility)
+        # Their closing may still be on its way, and is not for this person either.
+        new._hidden = self.suppressed()
+        return new, new.filter_snapshot(snap)
+
+    def _holds_another(self, event: dict[str, Any]) -> bool:
+        """Whether the pane has gone on with another chat since it was judged."""
+        known = self._shown.get(str(event.get("ws_id") or ""))
+        return bool(known and event.get("held_ws_id") and event["held_ws_id"] != known[2])
+
+    def _judge(self, wid: str, project_id: str, ws_owner: str, held: str) -> bool:
         """Tri-state check folded into the connection state.
 
         Undetermined (storage blip) suppresses the row/event but leaves
         it re-judgeable; definitive verdicts settle into shown/hidden.
         """
+        held = held or wid
         verdict = self._vis.ws_visibility(project_id, ws_owner=ws_owner)
+        if verdict and held != wid:
+            verdict = self._vis.held_visibility(wid, held)
+        self._shown.pop(wid, None)
         if verdict is None:
             if wid:
-                self._unresolved[wid] = (project_id, ws_owner)
+                self._unresolved[wid] = (project_id, ws_owner, held)
                 self._retry_after[wid] = time.monotonic() + self._RETRY_INTERVAL_S
             return False
         if wid:
@@ -1703,9 +1725,14 @@ class _ClusterTenancyFilter:
             self._retry_after.pop(wid, None)
             if verdict:
                 self._hidden.discard(wid)
+                self._shown[wid] = (project_id, ws_owner, held)
             else:
                 self._hidden.add(wid)
         return bool(verdict)
+
+    def _judge_row(self, wid: str, row: dict[str, Any]) -> bool:
+        words = (str(row.get(key) or "") for key in ("project_id", "user_id", "held_ws_id"))
+        return self._judge(wid, *words)
 
     def filter_snapshot(self, snap: dict[str, Any]) -> dict[str, Any]:
         """Drop invisible rows from every node list and re-derive the
@@ -1720,7 +1747,7 @@ class _ClusterTenancyFilter:
             kept: list[dict[str, Any]] = []
             for ws in node.get("workstreams", []):
                 wid = self._row_ws_id(ws)
-                if self._judge(wid, ws.get("project_id") or "", ws.get("user_id") or ""):
+                if self._judge_row(wid, ws):
                     kept.append(ws)
                     state = str(ws.get("state") or "idle")
                     states[state] = states.get(state, 0) + 1
@@ -1742,17 +1769,20 @@ class _ClusterTenancyFilter:
         etype = event.get("type")
         wid = str(event.get("ws_id") or "")
         if etype == "ws_created":
-            return self._judge(wid, event.get("project_id") or "", event.get("user_id") or "")
+            return self._judge_row(wid, event)
         if etype == "ws_closed" and wid:
             was_suppressed = wid in self._hidden or wid in self._unresolved
             self._hidden.discard(wid)
             self._unresolved.pop(wid, None)
             self._retry_after.pop(wid, None)
+            self._shown.pop(wid, None)
             return not was_suppressed
+        if self._holds_another(event):
+            project_id, owner, _ = self._shown[wid]
+            return self._judge(wid, project_id, owner, event["held_ws_id"])
         if wid and wid in self._unresolved:
             if time.monotonic() >= self._retry_after.get(wid, 0.0):
-                pid, owner = self._unresolved[wid]
-                return self._judge(wid, pid, owner)
+                return self._judge(wid, *self._unresolved[wid])
             return False
         return not (wid and wid in self._hidden)
 
@@ -1762,7 +1792,11 @@ class _ClusterTenancyFilter:
         if self._bypass:
             return False
         wid = str(event.get("ws_id") or "")
-        return event.get("type") == "ws_created" or wid in self._unresolved
+        return (
+            event.get("type") == "ws_created"
+            or wid in self._unresolved
+            or self._holds_another(event)
+        )
 
 
 async def cluster_snapshot(request: Request) -> JSONResponse:
@@ -1784,6 +1818,7 @@ async def cluster_snapshot(request: Request) -> JSONResponse:
 
 
 async def cluster_events_sse(request: Request) -> Response:
+    from pebble.core import web_helpers
     from pebble.core.auth import WorkstreamProjectVisibility
 
     err = _collector_scope_error(request)
@@ -1795,8 +1830,14 @@ async def cluster_events_sse(request: Request) -> Response:
     # Per-connection private-project tenancy — see _ClusterTenancyFilter.
     tenancy = _ClusterTenancyFilter(WorkstreamProjectVisibility.for_request(request))
 
+    def _judge_again() -> tuple[_ClusterTenancyFilter, dict[str, Any]]:
+        visibility = WorkstreamProjectVisibility.for_request(request)
+        return tenancy.judged_again(visibility, collector.get_snapshot())
+
     async def event_generator() -> AsyncGenerator[dict[str, str], None]:
+        nonlocal tenancy
         loop = asyncio.get_running_loop()
+        failed = False  # the last look at the database
         try:
             # Atomic snapshot+register — no event gap possible.
             snap = await loop.run_in_executor(
@@ -1807,8 +1848,20 @@ async def cluster_events_sse(request: Request) -> Response:
             # storage — never block the event loop on DB I/O.
             snap = await loop.run_in_executor(None, tenancy.filter_snapshot, snap)
             yield {"data": json.dumps(snap)}
+            next_look = time.monotonic() + web_helpers.RECHECK_SECONDS
 
             while True:
+                if time.monotonic() >= next_look:
+                    new, snap = await loop.run_in_executor(None, _judge_again)
+                    # One failed look changes nothing: ask once more after a few seconds.
+                    failed = bool(new._unresolved.keys() - tenancy._unresolved) and not failed
+                    wait = web_helpers.ASK_AGAIN_SECONDS if failed else web_helpers.RECHECK_SECONDS
+                    next_look = time.monotonic() + wait
+                    if not failed:
+                        changed = new.suppressed() != tenancy.suppressed()
+                        tenancy = new
+                        if changed:
+                            yield {"data": json.dumps({**snap, "type": "snapshot"})}
                 try:
                     event = await loop.run_in_executor(
                         None, functools.partial(client_queue.get, timeout=5)
