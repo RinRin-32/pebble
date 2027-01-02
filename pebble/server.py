@@ -3269,14 +3269,25 @@ def _memory_scope(
     return [(scope, scope_id)], None
 
 
-def _may_change_memory(request: Request, scope: str) -> JSONResponse | None:
-    """General memories reach everybody, so changing them needs the right for it."""
-    from pebble.core.auth import require_permission
+def _may_change_memory(request: Request, scope: str, scope_id: str) -> JSONResponse | None:
+    """General memories reach everybody, so changing them needs the right for it.
 
-    if scope != "global":
+    Those of a chat go into its instructions and nobody sees where they come from, so they
+    are its owner's, or of somebody with that right.
+    """
+    from pebble.core.auth import require_permission
+    from pebble.core.web_helpers import is_owner
+
+    if scope not in ("global", "workstream"):
         return None
     if require_permission(request, "admin.memories", allow_service_bypass=False) is None:
         return None
+    if scope == "workstream":
+        if is_owner(request, scope_id, request.app.state.workstreams):
+            return None
+        return JSONResponse(
+            {"error": "Only the owner of this chat can change its memories here"}, status_code=403
+        )
     return JSONResponse(
         {
             "error": "General memories reach everybody; changing them needs admin.memories."
@@ -3354,7 +3365,7 @@ async def save_memory(request: Request) -> JSONResponse:
     if err:
         return err
     ((scope, scope_id),) = scopes
-    err = _may_change_memory(request, scope)
+    err = _may_change_memory(request, scope, scope_id)
     if err:
         return err
     # The upsert RETURNINGs the full saved row, so no follow-up read is needed.
@@ -3415,7 +3426,7 @@ async def delete_memory_endpoint(request: Request) -> JSONResponse:
     if err:
         return err
     ((scope, scope_id),) = scopes
-    err = _may_change_memory(request, scope)
+    err = _may_change_memory(request, scope, scope_id)
     if err:
         return err
     row = get_structured_memory_by_name(name, scope, scope_id)

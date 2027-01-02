@@ -4662,6 +4662,7 @@ class TestMemoryToolAudit:
         forgot to populate ``scope_id`` for a scoped write."""
         _let_change_general_memories("user-1")
         session = _make_session(ws_id="ws-1", user_id="user-1")
+        session.person_writing = "user-1"
         item = session._prepare_memory(
             "call_1",
             {
@@ -5116,6 +5117,7 @@ class TestMemoryAccessTouch:
         ``test_composition_*`` tests."""
         _let_change_general_memories("user-1")
         session = self._empty_session()
+        session.person_writing = "user-1"
         item = session._prepare_memory(
             "call_1",
             {"action": "save", "name": "kafka_runbook", "content": "x", "scope": "global"},
@@ -5133,6 +5135,7 @@ class TestMemoryAccessTouch:
         ``_init_system_messages``), which the other memory tests stub out."""
         _let_change_general_memories("user-1")
         session = self._empty_session()
+        session.person_writing = "user-1"
         self._save("kafka_runbook", "restart the kafka broker pods")
         self._compose_turn(session, "restart kafka broker pods status")
         before = "\n".join(m["content"] for m in session.system_messages if m["role"] == "system")
@@ -5180,6 +5183,7 @@ class TestMemoryAccessTouch:
         from pebble.core.memory import get_structured_memory_by_name
 
         session = self._empty_session()
+        session.person_writing = "user-1"
         item = session._prepare_memory(
             "c1",
             {

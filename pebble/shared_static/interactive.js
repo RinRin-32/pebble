@@ -4820,7 +4820,7 @@ function approveBlockedFor(items) {
   const blocked = (items || []).some(
     (it) => it.needs_approval && it.approver && me && it.approver !== me,
   );
-  return blocked ? "Only the owner of this chat can approve this" : "";
+  return blocked ? "Only the person this is for can approve it" : "";
 }
 
 // The tools "Approve all" would stop asking about.  A click on the owner's own

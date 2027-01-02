@@ -43,9 +43,30 @@ def _text(session: Any) -> str:
     return str(session.system_messages) + str(session._agent_system_messages)
 
 
-def _turn(session: Any, person: str) -> None:
+def _turn(session: Any, person: str, typed: bool = True) -> None:
     session.bind_acting_user(person)
+    session.person_writing = person if typed else ""
     session._text_for_this_person()
+
+
+def _wrote(*people: str) -> None:
+    for person in people:
+        meta = f'{{"sender": "{person}"}}'
+        get_storage().save_message(CHAT, "user", "the drink one likes", meta=meta)
+        get_storage().save_message(CHAT, "assistant", "hello")
+
+
+def _many_memories() -> None:
+    for number in range(5):  # a word in every second memory would count for nothing
+        save_structured_memory(f"other_{number}", "something else", scope="global")
+
+
+def _watch_fires(session: Any, monkeypatch: Any) -> None:
+    """A turn nobody wrote, up to the call of the model."""
+    monkeypatch.setattr(session, "_refresh_model_from_registry", lambda: 1 / 0)
+    session.person_writing = ""
+    with pytest.raises(ZeroDivisionError):
+        session.send("", from_wake=True)
 
 
 def _tool(session: Any, **args: Any) -> str:
@@ -130,29 +151,94 @@ def test_sending_uses_the_text_of_the_sender(chat: Any, monkeypatch: Any) -> Non
     assert "bob-tea" in seen[-1] and "alice-tea" not in seen[-1]
 
 
-def test_a_turn_that_nobody_started(chat: Any) -> None:
-    """After a restart a watch goes on for whoever wrote last; a schedule is the owner's."""
-    store = get_storage()
-    assert chat._memory_person() == "alice"
-    for number in range(5):  # a word in every second memory would count for nothing
-        save_structured_memory(f"other_{number}", "something else", scope="global")
-    for person in ("alice", "bob"):
-        store.save_message(CHAT, "user", "the drink one likes", meta=f'{{"sender": "{person}"}}')
-        store.save_message(CHAT, "assistant", "hello")
+def test_an_automatic_turn_has_the_owners_if_the_chat_is_theirs_alone(
+    chat: Any, monkeypatch: Any
+) -> None:
+    _many_memories()
+    _wrote("alice")
+    _turn(chat, "alice")
     again = _open()
     assert again.resume(CHAT)
-    assert again._memory_person() == "bob"
-    assert "bob-tea" in _text(again) and "alice-tea" not in _text(again)
-    _turn(again, "alice")
-    assert "alice-tea" in _text(again) and "bob-tea" not in _text(again)
-    store.register_workstream("b2" * 16, user_id="alice")
-    copy = _open(ws_id="b2" * 16)
-    assert copy.resume(CHAT, fork=True)
-    assert "alice-tea" in _text(copy) and "bob-tea" not in _text(copy)
-    again = _open()
-    again.resume(CHAT)
-    again.handle_command("/new")
-    assert again._memory_person() == "alice"
+    for session in (chat, again):
+        _watch_fires(session, monkeypatch)
+        assert session._memory_person() == "alice"
+    assert "alice-tea" in _text(again)
+
+
+@pytest.mark.parametrize("last", ["alice", "bob"])
+@pytest.mark.parametrize("how", ["live", "restart", "compacted", "taken back", "copied"])
+def test_an_automatic_turn_has_nobodys_if_somebody_else_wrote(
+    chat: Any, monkeypatch: Any, how: str, last: str
+) -> None:
+    _many_memories()
+    _wrote("alice" if last == "bob" else "bob", last)
+    session = chat
+    if how == "live":
+        session.resume(CHAT)
+        _turn(session, last)
+        assert session._memory_person() == last
+    elif how == "restart":
+        session = _open()
+        session.resume(CHAT)
+    elif how == "compacted":
+        session = _open()
+        session.resume(CHAT)
+        session.messages = []
+        session._reset_shared_state()
+    elif how == "taken back":
+        session.resume(CHAT)
+        assert session.rewind(2) and not get_storage().list_message_senders(CHAT)
+        session = _open()
+        _wrote("alice")
+        session.resume(CHAT)
+    else:
+        get_storage().register_workstream("b2" * 16, user_id="alice")
+        session = _open(ws_id="b2" * 16)
+        session.resume(CHAT, fork=True)
+    _watch_fires(session, monkeypatch)
+    assert session._memory_person() == ""
+    assert "alice-tea" not in _text(session) and "bob-tea" not in _text(session)
+    answer = _tool(session, action="list")
+    assert "water" in answer and "-tea" not in answer
+    assert "Error" in _tool(session, action="list", scope="user")
+    # What it notes stays in this chat.
+    assert "scope=workstream" in _tool(session, action="save", name="a", content="b")
+    audit = get_storage().list_audit_events(action="memory.save", limit=1)
+    assert audit[0]["user_id"] == "alice"  # in whose name the chat runs
+    # A person who writes has their own again.
+    _turn(session, "alice")
+    assert session._memory_person() == "alice"
+
+
+def test_unsure_who_wrote_counts_as_shared(chat: Any, monkeypatch: Any) -> None:
+    session = _open()
+    monkeypatch.setattr(get_storage(), "list_message_senders", lambda _id: 1 / 0)
+    session.resume(CHAT)
+    session._reset_shared_state()
+    assert session._memory_person() == ""
+
+
+def test_the_next_chat_is_the_owners_again(chat: Any) -> None:
+    _wrote("bob")
+    session = _open()
+    session.resume(CHAT)
+    assert session._memory_person() == ""
+    session.handle_command("/new")
+    assert session._memory_person() == "alice"
+
+
+def test_a_text_made_while_the_person_changed_is_nobodys(chat: Any, monkeypatch: Any) -> None:
+    pick = chat._select_memory_candidates
+
+    def and_bob_writes(context: Any) -> Any:
+        chat.bind_acting_user("bob")
+        return pick(context)
+
+    with monkeypatch.context() as during:
+        during.setattr(chat, "_select_memory_candidates", and_bob_writes)
+        chat._init_system_messages()
+    _turn(chat, "alice")
+    assert "alice-tea" in _text(chat) and "bob-tea" not in _text(chat)
 
 
 def test_a_coordinator_keeps_its_own(chat: Any) -> None:
@@ -163,25 +249,122 @@ def test_a_coordinator_keeps_its_own(chat: Any) -> None:
 
 
 def test_general_memories_need_the_right(chat: Any) -> None:
-    _turn(chat, "bob")
-    answer = _tool(chat, action="save", name="rule", content="beer", scope="global")
-    assert "scope='user'" in answer
-    for args in ({"scope": "global"}, {}):
-        assert "administrator" in _tool(chat, action="delete", name="rule", **args)
-    assert "not found" in _tool(chat, action="delete", name="nothing")
+    general = {"action": "save", "name": "rule", "content": "beer", "scope": "global"}
+    for person, typed in (("bob", True), ("root", False)):  # root, but not in their own words
+        _turn(chat, person, typed)
+        assert "scope='user'" in _tool(chat, **general)
+        for args in ({"scope": "global"}, {}):
+            assert "administrator" in _tool(chat, action="delete", name="rule", **args)
+        assert "not found" in _tool(chat, action="delete", name="nothing")
+        assert "water" in _tool(chat, action="get", name="rule")
     assert look_up("rule")["content"] == "water for everybody"  # type: ignore[index]
-    assert "water" in _tool(chat, action="get", name="rule")
     _turn(chat, "root")  # in alice's chat: it goes by who is writing
-    assert "Updated" in _tool(chat, action="save", name="rule", content="tea", scope="global")
+    assert "Updated" in _tool(chat, **general)
     [entry] = get_storage().list_audit_events(action="memory.update", limit=5)
     assert entry["user_id"] == "root"
     assert "Deleted" in _tool(chat, action="delete", name="rule")
 
 
+def test_a_watch_changes_no_general_memory(chat: Any, monkeypatch: Any) -> None:
+    _wrote("root")
+    chat.resume(CHAT)
+    _turn(chat, "root")
+    _watch_fires(chat, monkeypatch)
+    answer = _tool(chat, action="save", name="rule", content="beer", scope="global")
+    assert "scope='workstream'" in answer
+    assert "administrator" in _tool(chat, action="delete", name="rule", scope="global")
+
+
+def _asks(item: dict[str, Any]) -> bool:
+    flags = [item.get(k) for k in ("needs_approval", "human_only", "every_time")]
+    assert flags in ([True] * 3, [False, None, None])
+    return flags[0] is True
+
+
+def test_a_general_memory_asks_its_person_each_time(chat: Any) -> None:
+    from pebble.core import approval_mode
+
+    _turn(chat, "root")
+    save = {"action": "save", "name": "rule", "content": "one\ntwo"}
+    item = chat._prepare_memory("c1", {**save, "scope": "global"})
+    assert _asks(item) and item["approver"] == "root"
+    assert "for everybody" in item["header"] and "everybody on this" in item["preview"]
+    assert not approval_mode.may_run_in_auto(item) and not approval_mode.full_access_covers(item)
+    chat.ui.auto_approve = True
+    assert not chat._batch_auto_approved([item])
+    assert chat._agent_call_asks(item) and not item["nobody_there"]  # from a sub-agent
+    assert _asks(
+        chat._prepare_memory("c1", {"action": "delete", "name": "rule", "scope": "global"})
+    )
+    # Without a scope: only if it is the general one that goes.
+    remove = {"action": "delete", "name": "rule"}
+    assert _asks(chat._prepare_memory("c1", remove))
+    own = chat._prepare_memory("c1", save)
+    assert not _asks(own)
+    chat._exec_memory(own)
+    item = chat._prepare_memory("c1", remove)
+    assert not _asks(item)
+    save_structured_memory("rule", "water", scope="global")
+    chat._exec_memory(item)
+    chat._exec_memory(item)  # its own is gone: the general one stays
+    assert look_up("rule") and not look_up("rule", "user", "root")
+
+
+def test_the_gate_asks_whatever_was_allowed_before(chat: Any, monkeypatch: Any) -> None:
+    import threading
+
+    from pebble.core.session_ui_base import SessionUIBase
+
+    _turn(chat, "root")
+    args = {"action": "save", "name": "rule", "content": "x", "scope": "global"}
+    for allowed in ("auto_approve", "auto_approve_tools"):
+        ui = SessionUIBase(ws_id=CHAT, user_id="alice")
+        setattr(ui, allowed, True if allowed == "auto_approve" else {"memory"})
+        asked: list[Any] = []
+        monkeypatch.setattr(
+            ui,
+            "_enqueue",
+            lambda e, asked=asked: asked.append(e) if "approv" in e["type"] else None,
+        )
+        answer: list[Any] = []
+        item = chat._prepare_memory("c1", args)
+        gate = threading.Thread(
+            target=lambda ui=ui, item=item, answer=answer: answer.append(ui.approve_tools([item])),
+            daemon=True,
+        )
+        gate.start()
+        gate.join(0.5)
+        assert gate.is_alive() and asked, allowed  # it waits for a person
+        ui.resolve_approval(False, None)
+        gate.join(5)
+        assert answer and answer[0][0] is False
+
+
+def test_the_terminal_asks_each_time_too(tmp_db: Any, monkeypatch: Any, capsys: Any) -> None:
+    from pebble.cli import TerminalUI
+
+    item = {"func_name": "memory", "header": "h", "needs_approval": True}
+    ui = TerminalUI()
+    monkeypatch.setattr("builtins.input", lambda *_: "n")
+    for setting in ({"auto_approve": True}, {"auto_approve_tools": {"memory"}}):
+        ui.auto_approve, ui.auto_approve_tools = False, set()
+        vars(ui).update(setting)
+        assert ui.approve_tools([dict(item)])[0]
+        assert not ui.approve_tools([{**item, "every_time": True}])[0]
+    ui.auto_approve_tools = set()
+    monkeypatch.setattr(
+        "pebble.core.policy.evaluate_tool_policies_batch", lambda *_: {"memory": "allow"}
+    )
+    assert ui.approve_tools([dict(item)])[0]
+    assert not ui.approve_tools([{**item, "every_time": True}])[0]
+
+
 def test_without_a_login_only_the_command_line_changes_general_ones(tmp_db: Any) -> None:
     args = {"action": "save", "name": "a", "content": "b"}
-    assert "scope=global" in _tool(_open(user_id="", node_id=None), **args)
-    assert "Error" in _tool(_open(user_id=""), **args)
+    item = _open(user_id="", node_id=None)._prepare_memory("c1", args)
+    assert item["scope"] == "global" and _asks(item) and not item["approver"]
+    assert "Error" in _tool(_open(user_id=""), **args, scope="global")
+    assert "scope=workstream" in _tool(_open(user_id=""), **args)
 
 
 def test_the_card_says_whose_chats(chat: Any, monkeypatch: Any) -> None:
@@ -224,3 +407,17 @@ def test_the_api_asks_for_the_right_too(api: Any, monkeypatch: Any) -> None:  # 
         ("root", "memory.delete"),
     }
     assert "a word" not in str(log)
+
+
+def test_through_the_api_a_chats_memories_are_its_owners(api: Any) -> None:  # noqa: F811
+    from tests.test_memory_access import OPEN
+
+    store = get_storage()
+    owner = store.get_workstream(OPEN)["user_id"]  # type: ignore[index]
+    note = {"name": "note", "content": "x", "scope": "workstream", "scope_id": OPEN}
+    where = f"/m/note?scope=workstream&scope_id={OPEN}"
+    for person, code in (("bob", 403), ("gateway", 403), (owner, 201), ("root", 200)):
+        head = {"x-person": person}
+        assert api.post("/m", json=note, headers=head).status_code == code, person
+    assert api.delete(where, headers={"x-person": "bob"}).status_code == 403
+    assert api.delete(where, headers={"x-person": owner}).status_code == 200

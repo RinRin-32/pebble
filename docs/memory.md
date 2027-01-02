@@ -40,9 +40,13 @@ In a shared workstream the `user` scope means whoever wrote the message that
 is being answered, not the owner of the workstream: the agent sees and saves
 that person's memories, and the system text changes with the person. What the
 agent then says stands in the chat, where the others can read it. A turn that
-nobody started goes by the person it is for: a watch and a turn that goes on
-after a restart by whoever wrote last, a schedule and a coordinator's child by
-the owner of the workstream.
+nobody wrote (a watch, a schedule, a coordinator's child) works with the
+memories of the owner, but with nobody's if somebody else ever wrote there.
+
+The agent changes a `global` memory only in a turn that somebody with
+`admin.memories` wrote themselves, and asks that person each time, also with
+"always allow", Auto and full access. Through the API only the owner of a
+workstream, or somebody with `admin.memories`, saves and deletes there.
 
 ### Coordinator scope
 

@@ -873,7 +873,7 @@ def make_approve_handler(
         approver = person_id(request)
         if approved and approvers - {approver}:
             return JSONResponse(
-                {"error": "Only the owner of this chat can approve this"}, status_code=403
+                {"error": "Only the person this is for can approve it"}, status_code=403
             )
         # The console lets a step on a device through only with a grant from here.
         granted: list[dict[str, Any]] = []

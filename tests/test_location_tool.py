@@ -319,14 +319,15 @@ def test_a_memory_of_it_asks_unless_it_is_for_this_chat(
     get_storage().assign_role("ann", "keeper")  # or "global" is refused
     save = {"action": "save", "name": "home", "content": "the user is at 35.6812, 139.7671"}
     save |= {"scope": scope} if scope else {}
-    assert not _prepare(session, "memory", **save)["needs_approval"]
+    general = scope == "global"  # which asks in any case
+    assert _prepare(session, "memory", **save)["needs_approval"] is general
     _run(session, **WHERE)
     item = _prepare(session, "memory", **save)
     assert item["needs_approval"] is asks and bool(item.get("every_time")) is asks
     if asks:
         assert says in item["preview"] and save["content"] in item["preview"]
     other = {**save, "content": "the user likes tea"}
-    assert not _prepare(session, "memory", **other)["needs_approval"]
+    assert _prepare(session, "memory", **other)["needs_approval"] is general
     find = {"action": "search", "query": "35.6812, 139.7671"}
     assert not _prepare(session, "memory", **find)["needs_approval"]
 

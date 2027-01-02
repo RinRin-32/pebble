@@ -898,6 +898,9 @@ def _complete_card(item: dict[str, Any]) -> None:
     item["complete"] = True
 
 
+# In the chat's settings: somebody else than the owner has written here.
+_OTHERS_WROTE = "others_wrote"
+
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
 # Single source of truth — every action validator imports this rather
 # than literal-listing the values, so adding a scope is a one-site
@@ -1644,9 +1647,8 @@ class ChatSession:
     voice_connections: int = 0
     _voice_prompted: bool = False
     _acting_user_id: str = ""
-    # Who wrote last in a chat that was loaded again, until somebody writes.
-    _last_writer: str = ""
-    _text_person: str = ""  # whose memories are in the system text
+    _automatic: bool = False  # nobody wrote this turn: a watch or another nudge
+    _text_person: str | None = ""  # whose memories are in the system text
     # The mid-turn interjection queue's cap — an ALIAS of the shared
     # per-workstream backpressure bound (see workstream.PENDING_SENDS_MAX):
     # the deferred-send list refuses at the same size, so busy-window and
@@ -3945,9 +3947,6 @@ class ChatSession:
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
         self._reset_shared_state()
-        if self._user_id and not fork:
-            writers = [t.meta.extra.get("sender") for t in turns if t.role is Role.USER]
-            self._last_writer = next((w for w in reversed(writers) if w), "")
         self._invalidate_memory_cache()
         self._read_files.clear()
         self._repeat_detector.clear()
@@ -4197,12 +4196,12 @@ class ChatSession:
         callbacks) never see a partially-built system message.
         """
         new_system_messages: list[dict[str, Any]] = []
-        person = self._memory_person()
 
         # Refresh shared-workstream state so it stays current (banner, the
         # declaration below, and _maybe_note_new_participant's "already known"
         # gate) before the developer message renders.
         self._recompute_shared_state()
+        person = self._memory_person()
 
         # -- Developer message --
         # Compose system message from modular components.  The name set
@@ -4506,8 +4505,11 @@ class ChatSession:
             new_system_messages.append({"role": "user", "content": skill_context})
         # Atomic swap — readers see either old or new, never partial
         self.system_messages = new_system_messages
-        self._text_person = person
-        self._texts = {person: (new_system_messages, self._agent_system_messages)}
+        # Made while the person changed: nobody's, so the next turn makes it again.
+        self._text_person = person if person == self._memory_person() else None
+        self._texts = {}
+        if self._text_person is not None:
+            self._texts[person] = (new_system_messages, self._agent_system_messages)
 
     def _full_messages(self) -> list[dict[str, Any]]:
         """System messages + conversation history as wire dicts.
@@ -4893,7 +4895,6 @@ class ChatSession:
         self._known_senders = set()
         self._db_senders_loaded = False
         self._senders_dirty = True
-        self._last_writer = ""
 
     def _load_persisted_senders(self) -> set[str]:
         """One-time full-history sender read for :meth:`_recompute_shared_state`.
@@ -4918,6 +4919,8 @@ class ChatSession:
             storage = get_storage()
             if storage is not None:
                 senders = {s for s in storage.list_message_senders(ws_id) if s}
+                if storage.load_workstream_config(ws_id).get(_OTHERS_WROTE):
+                    senders.add(_OTHERS_WROTE)  # their messages may have been taken back
                 if self._ws_id == ws_id:
                     self._db_senders_loaded = True
                 return senders
@@ -4974,6 +4977,9 @@ class ChatSession:
         self._known_senders |= senders
         if not self._shared_workstream:
             self._shared_workstream = any(s != owner for s in self._known_senders)
+            if self._shared_workstream:
+                with contextlib.suppress(Exception):
+                    save_workstream_config(ws_id_snapshot, {_OTHERS_WROTE: "1"})
         # Only clear dirty once the persisted-sender read has actually landed
         # (or was never needed): a transient storage error inside
         # _load_persisted_senders leaves _db_senders_loaded False, and clearing
@@ -6406,22 +6412,30 @@ class ChatSession:
     def _memory_person(self) -> str:
         """Whose memories the "user" scope means: the person whose turn it is.
 
-        An automatic turn (a watch, going on after a restart) is for whoever wrote last,
-        a schedule or a coordinator's child for the owner of the chat.  A coordinator has
-        no memories of a person; its own belong to its owner.
+        A turn that nobody wrote (a watch, a schedule, a coordinator's child, going on after
+        a restart) has the owner's, but only if nobody else ever wrote in the chat.  Else it
+        has nobody's: it may come from the one and be read or answered by the other.
+        A coordinator has no memories of a person; its own belong to its owner.
         """
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
-        return self._acting_user_id or self._last_writer or self._user_id or ""
+        if self._acting_user_id and not self._automatic:
+            return self._acting_user_id
+        self._recompute_shared_state()
+        alone = self._db_senders_loaded and not self._shared_workstream
+        return (self._user_id or "") if alone else ""
 
     def _may_change_general(self) -> bool:
-        """General memories reach everybody, so changing them needs the right for it."""
-        person = self._memory_person()
-        if not person:
-            return not self._node_id  # the command line, without any login
+        """General memories reach everybody: only for somebody with the right for it who
+        wrote this turn in person, or on the command line without any login."""
+        if not self._user_id and not self._acting_user_id:
+            return not self._node_id
         from pebble.core.auth import user_has_permission
 
-        return user_has_permission(person, "admin.memories")
+        person = self._memory_person()
+        return bool(person) and (
+            person == self.person_writing and user_has_permission(person, "admin.memories")
+        )
 
     def _text_for_this_person(self) -> None:
         """The system text has memories of the person in it.  When two people write in
@@ -6462,6 +6476,7 @@ class ChatSession:
         the identity at prepare time (see ``_prepare_mcp_tool``).
         """
         self.person_writing = ""  # the caller says so if it is one
+        self._automatic = False
         if not user_id or user_id == (self._acting_user_id or self._user_id):
             self._acting_user_id = self._acting_user_id or user_id
             return
@@ -6522,6 +6537,7 @@ class ChatSession:
         """
         if acting_user_id is not None:
             self.bind_acting_user(acting_user_id)
+        self._automatic = from_wake
         self._text_for_this_person()
         self._refresh_model_from_registry()
         if self._voice_prompted != (self.voice_connections > 0):
@@ -12544,11 +12560,21 @@ class ChatSession:
             }
         return None
 
-    @staticmethod
-    def _refuse_general(call_id: str, action: str) -> dict[str, Any]:
+    def _ask_for_general(self, item: dict[str, Any]) -> dict[str, Any]:
+        """A change that reaches everybody: the person who wrote says yes, in every mode."""
+        return item | {
+            "header": f"{item['header']} (for everybody)",
+            "preview": "    everybody on this pebble works with it",
+            "needs_approval": True,
+            "human_only": True,
+            "every_time": True,
+            "approver": item["person"],
+        }
+
+    def _refuse_general(self, call_id: str, action: str) -> dict[str, Any]:
         """Tell the model that a general memory is not theirs to change, and what to do."""
         instead = (
-            "Save it with scope='user' instead: then it is for this person alone."
+            f"Save it with scope='{self._default_memory_scope()}' instead."
             if action == "save"
             else "Tell the user that an administrator can delete it in the settings."
         )
@@ -12559,8 +12585,9 @@ class ChatSession:
             "preview": "",
             "needs_approval": False,
             "error": (
-                "Error: general memories (scope='global') reach everybody here, and the "
-                f"person you work for may not change them. {instead}"
+                "Error: general memories (scope='global') reach everybody here. Only somebody "
+                "with the right for it can change them, in a turn that they wrote themselves. "
+                f"{instead}"
             ),
         }
 
@@ -12577,7 +12604,8 @@ class ChatSession:
 
         Otherwise: coord sessions default to ``coordinator`` (the only scope
         they can write); interactive sessions default to ``user`` when the
-        session has an authenticated user, and ``global`` only when it does not.
+        turn has a person (see ``_memory_person``), otherwise to ``workstream``, and to
+        ``global`` only on the command line without a login.
 
         ``user`` rather than ``global`` because ``global`` is readable by every
         session on the instance — including, under a Discord ``/global-link``,
@@ -12593,7 +12621,7 @@ class ChatSession:
             return "coordinator"
         if self._memory_person():
             return "user"
-        return "global"
+        return "workstream" if self._node_id else "global"
 
     def _implicit_scope_walk(self) -> tuple[str, ...]:
         """Walk for memory(action='get'/'delete') with no explicit scope.
@@ -15733,9 +15761,6 @@ class ChatSession:
                     # (preserve the stored type on update / default on insert)
                     # rather than silently overwriting it with "general".
                     mem_type = None
-            # Default scope is kind-aware: coord sessions default to
-            # ``coordinator`` (their only writable scope); IC sessions
-            # default to ``global`` (matches pre-fix behaviour).
             default_scope = self._default_memory_scope()
             scope = (args.get("scope") or default_scope).strip().lower()
             if scope not in _VALID_MEMORY_SCOPES:
@@ -15758,7 +15783,7 @@ class ChatSession:
             if scope == "global" and not self._may_change_general():
                 return self._refuse_general(call_id, "save")
             scope_id = self._resolve_scope_id(scope)
-            return {
+            item = {
                 "call_id": call_id,
                 "func_name": "memory",
                 "person": self._memory_person(),
@@ -15774,6 +15799,7 @@ class ChatSession:
                 "scope": scope,
                 "scope_id": scope_id,
             }
+            return self._ask_for_general(item) if scope == "global" else item
 
         if action == "get":
             name = normalize_key((args.get("name") or args.get("key") or "").strip())
@@ -15884,10 +15910,16 @@ class ChatSession:
                     sid = self._resolve_scope_id(s)
                     if sid or s == "global":
                         scopes_to_try.append((s, sid))
-                if "global" in dict(scopes_to_try) and not self._may_change_general():
-                    scopes_to_try = [pair for pair in scopes_to_try if pair[0] != "global"]
-                    spare_general = True
-            return {
+                # The general one only if there is no narrower one, as it is asked about.
+                own = [pair for pair in scopes_to_try if pair[0] != "global"]
+                if own != scopes_to_try:
+                    found = any(get_structured_memory_by_name(name, *pair) for pair in own)
+                    spare_general = not found and not self._may_change_general()
+                    if found or spare_general:
+                        scopes_to_try = own
+                    elif get_structured_memory_by_name(name, "global", ""):
+                        scopes_to_try = [("global", "")]
+            item = {
                 "call_id": call_id,
                 "func_name": "memory",
                 "person": self._memory_person(),
@@ -15900,6 +15932,7 @@ class ChatSession:
                 "name": name,
                 "scopes_to_try": scopes_to_try,
             }
+            return self._ask_for_general(item) if scopes_to_try == [("global", "")] else item
 
         if action == "search":
             query = (args.get("query") or "").strip()
@@ -17155,7 +17188,7 @@ class ChatSession:
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
-        asks = bool(item["carries_data"] or item.get("carries_position"))
+        asks = bool(item["carries_data"] or item.get("every_time"))
         item["nobody_there"] = asks and not self._somebody_there()
         return asks
 
@@ -17944,7 +17977,7 @@ class ChatSession:
                     scope=row["scope"],
                     scope_id=row["scope_id"],
                     mem_type=row["type"],
-                    person=item["person"],
+                    person=item["person"] or self._user_id,
                 )
                 verb = "Updated" if was_update else "Saved"
                 msg = f"{verb} memory '{row['name']}' (type={row['type']}, scope={row['scope']})"
@@ -18010,7 +18043,7 @@ class ChatSession:
                         scope=deleted_scope,
                         scope_id=deleted_scope_id,
                         mem_type=deleted.get("type", ""),
-                        person=item["person"],
+                        person=item["person"] or self._user_id,
                     )
                     msg = f"Deleted memory '{item['name']}' (scope={deleted_scope})"
                     self._report_tool_result(call_id, "memory", msg)
