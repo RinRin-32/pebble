@@ -3140,7 +3140,7 @@ def make_list_handler(cfg: SessionEndpointConfig) -> Handler:
                 persona = raw_persona if isinstance(raw_persona, str) else ""
                 # Private-project tenancy — drop rows the requester may
                 # not see (same predicate as the saved list).
-                if not visibility.ws_visible(project_id, ws_owner=ws.user_id or ""):
+                if visibility.pane_visibility(ws) is not True:
                     continue
                 title = titles.get(ws.id) or ws.name
                 rows.append(

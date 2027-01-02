@@ -494,7 +494,7 @@ def may_still_read(request: Request, ws_id: str, mgr: Any) -> bool | None:
     visibility = WorkstreamProjectVisibility.for_request(request, storage=storage)
     ws = mgr.get(ws_id)
     if ws is not None:
-        return visibility.ws_visibility(ws.project_id, ws_owner=ws.user_id or "")
+        return visibility.pane_visibility(ws)
     row = storage.get_workstream(ws_id)
     if row is None:
         return False
@@ -575,17 +575,12 @@ def resolve_workstream_owner(
     from pebble.core.auth import WorkstreamProjectVisibility
 
     caller = auth_user_id(request)
-    owner: str | None = None
-    project_id = ""
-
-    if mgr is not None:
-        ws_mem = mgr.get(ws_id)
-        if ws_mem is not None:
-            owner = ws_mem.user_id or ""
-            raw_pid = getattr(ws_mem, "project_id", "")
-            project_id = raw_pid if isinstance(raw_pid, str) else ""
-
-    if owner is None:
+    visibility = WorkstreamProjectVisibility.for_request(request)
+    ws_mem = mgr.get(ws_id) if mgr is not None else None
+    if ws_mem is not None:
+        owner = ws_mem.user_id or ""
+        visible = visibility.pane_visibility(ws_mem) is True
+    else:
         # Not in memory — storage resolves persisted-but-not-loaded rows.
         from pebble.core.memory import get_workstream_row
 
@@ -593,15 +588,13 @@ def resolve_workstream_owner(
         if row is None:
             return "", _JSONResponse({"error": not_found_label}, status_code=404)
         owner = row.get("user_id") or ""
-        project_id = row.get("project_id") or ""
+        visible = visibility.ws_visible(row.get("project_id"), ws_owner=owner)
 
-    if project_id:
-        visibility = WorkstreamProjectVisibility.for_request(request)
-        if not visibility.ws_visible(project_id, ws_owner=owner):
-            return "", _JSONResponse(
-                {"error": "Forbidden: workstream belongs to a private project"},
-                status_code=403,
-            )
+    if not visible:
+        return "", _JSONResponse(
+            {"error": "Forbidden: workstream belongs to a private project"},
+            status_code=403,
+        )
 
     return owner or caller, None
 

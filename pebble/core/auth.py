@@ -439,6 +439,29 @@ class WorkstreamProjectVisibility:
         """
         return self.ws_visibility(project_id, ws_owner=ws_owner) is True
 
+    def pane_visibility(self, ws: Any) -> bool | None:
+        """Whether a loaded chat is open to this person, in the words of ws_visibility.
+
+        After /resume its session holds another chat than its own.  Then both have to be
+        open, each by its own project, also when that project became private later.
+        """
+        project_id = getattr(ws, "project_id", "")
+        project_id = project_id if isinstance(project_id, str) else ""
+        verdict = self.ws_visibility(project_id, ws_owner=ws.user_id or "")
+        held = getattr(getattr(ws, "session", None), "ws_id", "")
+        if verdict is not True or self._bypass or not isinstance(held, str) or not held:
+            return verdict
+        if held == ws.id:
+            return verdict
+        try:
+            row = self._resolve_storage().get_workstream(held)
+        except Exception:
+            log.warning("workstream held-chat check undetermined ws=%s", held[:8])
+            return None
+        if row is None:
+            return False  # deleted: nobody can say any more to whom it was open
+        return self.ws_visibility(row.get("project_id"), ws_owner=row.get("user_id") or "")
+
 
 def ensure_project_attachable(
     user_id: str,

@@ -1163,11 +1163,7 @@ async def dashboard(request: Request) -> JSONResponse:
     visibility = WorkstreamProjectVisibility.for_request(request)
 
     def _visible_wss() -> list[Workstream]:
-        return [
-            ws
-            for ws in mgr.list_all()
-            if visibility.ws_visible(getattr(ws, "project_id", "") or "", ws_owner=ws.user_id or "")
-        ]
+        return [ws for ws in mgr.list_all() if visibility.pane_visibility(ws) is True]
 
     wss = await asyncio.to_thread(_visible_wss)
     total_tokens = 0

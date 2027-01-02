@@ -160,6 +160,43 @@ def test_a_chat_that_is_not_loaded_is_looked_up(chat: Any) -> None:
     assert may("alice", "b2" * 16) is False
 
 
+def test_a_pane_that_goes_on_with_another_chat(chat: Any, monkeypatch: Any) -> None:
+    """Bob went on with a chat of an open project in his pane; then it becomes private."""
+    store = get_storage()
+    held = "b2" * 16
+    store.register_workstream(held, user_id="alice", project_id="p1")
+    store.update_project("p1", visibility="public")
+    chat.user_id, chat.project_id = "bob", ""
+    chat.session.ws_id = held
+    mgr = SimpleNamespace(get=lambda ws_id: chat, list_all=lambda: [chat])
+
+    def may(person: str, *more: str) -> tuple[bool | None, bool]:
+        request = _request(person, ("read", *more))
+        _, refused = web_helpers.resolve_workstream_owner(
+            request, CHAT, mgr=mgr, not_found_label="no"
+        )
+        return web_helpers.may_still_read(request, CHAT, mgr), refused is None
+
+    assert may("bob") == may("alice") == (True, True)
+    seen, ended = _watch(chat, "bob", lambda: store.update_project("p1", visibility="private"))
+    assert ended and seen[-1]["type"] == "no_access"
+    assert may("bob") == (False, False)
+    assert may("alice") == may("carol") == may("gateway", "service") == (True, True)
+    # The pane's own project counts as before, whatever the pane holds.
+    store.create_project("p2", "Other", "bob", visibility="private")
+    chat.project_id = "p2"
+    assert may("carol") == (False, False)
+    chat.project_id = ""
+    look = store.get_workstream
+    monkeypatch.setattr(store, "get_workstream", lambda ws_id: 1 / 0)
+    assert may("alice") == (None, False)
+    monkeypatch.setattr(store, "get_workstream", look)
+    store.delete_workstream(held)
+    assert may("alice") == (False, False)
+    chat.session.ws_id = CHAT
+    assert may("bob") == (True, True)
+
+
 @pytest.mark.parametrize("answer", [False, None])
 def test_voice_ends_too(
     voice_node: Any,  # noqa: F811
