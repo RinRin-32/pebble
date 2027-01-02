@@ -2511,6 +2511,12 @@
             "default": null,
             "description": "Explicit list of attachment ids to inject into this turn. When omitted, any pending attachments for the caller on this workstream are auto-consumed. An empty list disables auto-consumption for this send.",
             "title": "Attachment Ids"
+          },
+          "writer": {
+            "default": "",
+            "description": "Only from a service such as the Discord and Slack bots: the user for whom it passes the message on. The agent works with their memories, or with nobody's.",
+            "title": "Writer",
+            "type": "string"
           }
         },
         "required": [

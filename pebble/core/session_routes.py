@@ -1700,13 +1700,14 @@ def make_retry_handler(
         # re-send dispatches (the per-kind ``dispatch_retry`` closure
         # calls ``send()`` without identity kwargs). getattr-guarded so
         # per-kind session stubs without the method keep working.
-        from pebble.core.web_helpers import auth_user_id, person_id
+        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
 
         acting_uid = auth_user_id(request)
         bind_acting = getattr(session, "bind_acting_user", None)
         if acting_uid and callable(bind_acting):
             bind_acting(acting_uid)
         session.person_writing = person_id(request)
+        session.memory_user = writes_for(request, None)
 
         retry_msg = session.retry()
 
@@ -1967,6 +1968,8 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
 
         from sse_starlette import EventSourceResponse
 
+        from pebble.core.web_helpers import until_no_access
+
         if cfg.permission_gate is not None:
             err = cfg.permission_gate(request)
             if err is not None:
@@ -2110,6 +2113,7 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
 
             _metrics.record_sse_connect()
             loop = asyncio.get_running_loop()
+            no_access = asyncio.create_task(until_no_access(request, ws_id, mgr))
 
             def _format_event(event: dict[str, Any]) -> dict[str, str]:
                 """Strip internal plumbing fields, attach SSE ``id:`` if present.
@@ -2312,6 +2316,12 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                 while True:
                     if await request.is_disconnected():
                         return
+                    if no_access.done():
+                        # After a "no" the page stops; if the database did not answer it
+                        # connects again, and the check at the start decides.
+                        if no_access.result() is False:
+                            yield {"data": json.dumps({"type": "no_access", "ws_id": ws_id})}
+                        return
                     if getattr(client_queue, "poisoned", False):
                         # The queue overflowed: it latched ``poisoned``
                         # at the FIRST rejected put, freezing its
@@ -2362,6 +2372,8 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                         )
                     except queue.Empty:
                         continue  # ping keeps the connection alive
+                    if no_access.done():
+                        continue
                     if event.get("type") == "ws_closed":
                         return
                     seq = event.get("_seq")
@@ -2369,6 +2381,7 @@ def make_events_handler(cfg: SessionEndpointConfig) -> Handler:
                         continue
                     yield _format_event(event)
             finally:
+                no_access.cancel()
                 _metrics.record_sse_disconnect()
                 unregister(client_queue)
 
@@ -3171,7 +3184,7 @@ def make_list_handler(cfg: SessionEndpointConfig) -> Handler:
                 persona = raw_persona if isinstance(raw_persona, str) else ""
                 # Private-project tenancy — drop rows the requester may
                 # not see (same predicate as the saved list).
-                if not visibility.ws_visible(project_id, ws_owner=ws.user_id or ""):
+                if visibility.pane_visibility(ws) is not True:
                     continue
                 title = titles.get(ws.id) or ws.name
                 rows.append(
@@ -4277,6 +4290,7 @@ def _make_dispatch_attempt(
     send_id: str,
     acting_uid: str,
     person: str,
+    memory_user: str | None = None,
     defer_fidelity: bool = False,
 ) -> Callable[[ChatSession], tuple[bool, dict[str, Any]]]:
     """Build one atomic queue-or-spawn attempt bound to ONE session capture.
@@ -4361,6 +4375,8 @@ def _make_dispatch_attempt(
             if not person:
                 # From here on the turn is no longer only what its writer asked.
                 session.person_writing = ""
+                if memory_user != session.memory_user:
+                    session.memory_user = ""  # the rest answers two people: nobody's
             queue_outcome["cleaned"] = cleaned
             queue_outcome["priority"] = priority
             queue_outcome["msg_id"] = msg_id
@@ -4382,6 +4398,12 @@ def _make_dispatch_attempt(
                 if acting_uid and callable(bind):
                     bind(acting_uid)
                 session.person_writing = person
+                with ws._lock:  # as in ``_enqueue``
+                    # Text that still waits goes into this turn.
+                    waiting = list(getattr(session, "_queued_typed_by", {}).values())
+                    if memory_user is None:  # a person: what they typed themselves is fine
+                        waiting = [by for by in waiting if person and by != person]
+                    session.memory_user = "" if waiting else memory_user
                 session.send(message, **kwargs)
             except GenerationCancelled:
                 # Safety net — send() normally handles this internally.
@@ -4698,7 +4720,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
     import uuid
 
     from pebble.core.tool_advisory import parse_priority
-    from pebble.core.web_helpers import auth_user_id, person_id, read_json_or_400
+    from pebble.core.web_helpers import auth_user_id, person_id, read_json_or_400, writes_for
 
     async def send(request: Request) -> Response:
         if cfg.permission_gate is not None:
@@ -4740,6 +4762,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
         # switch); the next fresh turn rebinds.
         acting_uid = auth_user_id(request)
         person = person_id(request)
+        memory_user = writes_for(request, body)
 
         # ----- Attachment resolution (from the per-node upload buffer) -----
         send_id = ""
@@ -4885,6 +4908,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
                         send_id=pending_msg_id,
                         acting_uid=acting_uid,
                         person=person,
+                        memory_user=memory_user,
                         defer_fidelity=True,
                     ),
                 )
@@ -4982,6 +5006,7 @@ def make_send_handler(cfg: SessionEndpointConfig) -> Handler:
             send_id=send_id,
             acting_uid=acting_uid,
             person=person,
+            memory_user=memory_user,
         )
         session_now = ws.session
         if session_now is None:

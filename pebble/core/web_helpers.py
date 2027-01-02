@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -450,6 +451,24 @@ def person_id(request: Request) -> str:
     return auth_user_id(request)
 
 
+def is_service(request: Request) -> bool:
+    """Whether pebble's own machinery asks, such as the Discord and Slack bots."""
+    auth = getattr(getattr(request, "state", None), "auth_result", None)
+    return "service" in (getattr(auth, "scopes", None) or ())
+
+
+def writes_for(request: Request, body: Any) -> str | None:
+    """Whom a service passes a message on for: ``""`` if it does not say.
+
+    None if it is no service: then the person is whoever asks.  The bots name only an
+    account that its author linked themselves, never that of a whole server.
+    """
+    if not is_service(request):
+        return None
+    writer = body.get("writer") if isinstance(body, dict) else None
+    return writer.strip() if isinstance(writer, str) else ""
+
+
 def signed_in_person(request: Request) -> str:
     """The user's id when they signed in as themselves, else ``""``.
 
@@ -479,6 +498,57 @@ def is_owner(request: HTTPConnection, ws_id: str, mgr: Any) -> bool:
     return bool(owner) and owner == person_id(request)  # type: ignore[arg-type]
 
 
+# A connection that stays open asks this often whether the person may still read the chat.
+RECHECK_SECONDS = 60.0
+ASK_AGAIN_SECONDS = 5.0  # so that one failed look at the database ends nothing
+
+
+def may_still_read(request: Request, ws_id: str, mgr: Any) -> bool | None:
+    """The project check of ``resolve_workstream_owner``; None if the database does not
+    answer."""
+    from pebble.core.auth import WorkstreamProjectVisibility
+    from pebble.core.storage import get_storage
+
+    storage = getattr(request.app.state, "auth_storage", None) or get_storage()
+    visibility = WorkstreamProjectVisibility.for_request(request, storage=storage)
+    ws = mgr.get(ws_id)
+    if ws is not None:
+        return visibility.pane_visibility(ws)
+    row = storage.get_workstream(ws_id)
+    if row is None:
+        return False
+    return visibility.ws_visibility(row.get("project_id"), ws_owner=row.get("user_id") or "")
+
+
+async def until_no_access(request: Request, ws_id: str, mgr: Any) -> bool | None:
+    """Return once the person may not read the chat any more (False), or once it could not
+    be found out twice in a row (None)."""
+
+    async def ask() -> bool | None:
+        try:
+            return await asyncio.to_thread(may_still_read, request, ws_id, mgr)
+        except Exception:
+            log.warning("access.recheck_failed ws=%s", ws_id[:8], exc_info=True)
+            return None
+
+    while True:
+        await asyncio.sleep(RECHECK_SECONDS)
+        answer = await ask()
+        if answer is None:
+            await asyncio.sleep(ASK_AGAIN_SECONDS)
+            answer = await ask()
+        if answer is not True:
+            return answer
+
+
+def _not_now() -> JSONResponse:
+    from starlette.responses import JSONResponse as _JSONResponse
+
+    return _JSONResponse(
+        {"error": "The database does not answer. Try again in a moment."}, status_code=503
+    )
+
+
 def resolve_workstream_owner(
     request: Request,
     ws_id: str,
@@ -505,23 +575,12 @@ def resolve_workstream_owner(
     trust its cached ``user_id`` / ``project_id`` instead of
     round-tripping storage for the ROW — but note the project gate
     itself may still hit storage (one memoized ``get_project`` +
-    membership lookup when the row names a project), and it fails
-    CLOSED: a project-attached workstream 403s when that lookup fails
-    rather than risking a leak. That is a deliberate trade — a DB
-    outage already degrades sends/persistence, and failing open on a
-    private-tenancy check is the worse failure. Project-less
+    membership lookup when the row names a project). Project-less
     workstreams keep the zero-storage fast path.
 
-    Failure-mode map, precisely: which error a storage outage produces
-    depends on where it strikes. The ROW lookup is fail-soft
-    (:func:`pebble.core.memory.get_workstream_row` degrades an
-    exception to ``None``), so a storage-path row fetch that fails
-    surfaces as this function's 404 — pre-existing behaviour shared
-    with the old owner lookup. Only once a row IS resolved (from the
-    manager or storage) does the project gate run, and THAT failure is
-    the fail-closed 403 above. In-memory workstreams therefore 403 on
-    a project-gate blip; not-loaded ones typically 404 at the row
-    fetch first.
+    A storage failure, for the row or for the project gate, lets nobody
+    in, but it is no refusal: the answer is a 503, so that a client comes
+    back. It takes a 403 or 404 for final.
 
     ``not_found_label`` is the message body the 404 carries — the
     interactive surface uses "Workstream not found"; coord uses
@@ -532,33 +591,32 @@ def resolve_workstream_owner(
     from pebble.core.auth import WorkstreamProjectVisibility
 
     caller = auth_user_id(request)
-    owner: str | None = None
-    project_id = ""
-
-    if mgr is not None:
-        ws_mem = mgr.get(ws_id)
-        if ws_mem is not None:
-            owner = ws_mem.user_id or ""
-            raw_pid = getattr(ws_mem, "project_id", "")
-            project_id = raw_pid if isinstance(raw_pid, str) else ""
-
-    if owner is None:
+    visibility = WorkstreamProjectVisibility.for_request(request)
+    ws_mem = mgr.get(ws_id) if mgr is not None else None
+    if ws_mem is not None:
+        owner = ws_mem.user_id or ""
+        visible = visibility.pane_visibility(ws_mem)
+    else:
         # Not in memory — storage resolves persisted-but-not-loaded rows.
-        from pebble.core.memory import get_workstream_row
+        from pebble.core.storage import get_storage
 
-        row = get_workstream_row(ws_id)
+        try:
+            row = get_storage().get_workstream(ws_id)
+        except Exception:
+            log.warning("access.lookup_failed ws=%s", ws_id[:8], exc_info=True)
+            return "", _not_now()
         if row is None:
             return "", _JSONResponse({"error": not_found_label}, status_code=404)
         owner = row.get("user_id") or ""
-        project_id = row.get("project_id") or ""
+        visible = visibility.ws_visibility(row.get("project_id"), ws_owner=owner)
 
-    if project_id:
-        visibility = WorkstreamProjectVisibility.for_request(request)
-        if not visibility.ws_visible(project_id, ws_owner=owner):
-            return "", _JSONResponse(
-                {"error": "Forbidden: workstream belongs to a private project"},
-                status_code=403,
-            )
+    if visible is None:
+        return "", _not_now()
+    if not visible:
+        return "", _JSONResponse(
+            {"error": "Forbidden: workstream belongs to a private project"},
+            status_code=403,
+        )
 
     return owner or caller, None
 

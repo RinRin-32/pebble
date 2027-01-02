@@ -43,6 +43,11 @@ agent then says stands in the chat, where the others can read it. A turn that
 nobody wrote (a watch, a schedule, a coordinator's child) works with the
 memories of the owner, but with nobody's if somebody else ever wrote there.
 
+Discord and Slack: the agent works with the memories of the author if they
+are linked to a pebble account (`/link`, or by an administrator), otherwise
+with nobody's. What it notes then stays in that chat. The account that a server links for everybody does not
+count. If a second person writes while a turn runs, the rest of it has nobody's.
+
 The agent changes a `global` memory only in a turn that somebody with
 `admin.memories` wrote themselves, and asks that person each time, also with
 "always allow", Auto and full access. Through the API only the owner of a

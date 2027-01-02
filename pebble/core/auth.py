@@ -298,6 +298,10 @@ def user_can_access_project(
     return acc.can_write if write else acc.can_read
 
 
+#: The Discord and Slack bots write and own chats under this name.  It is not a person.
+CHANNEL_GATEWAY = "channel-gateway"
+
+
 class WorkstreamProjectVisibility:
     """Per-request memoized visibility predicate for project-scoped workstreams.
 
@@ -441,6 +445,39 @@ class WorkstreamProjectVisibility:
         than leaking on a blip.
         """
         return self.ws_visibility(project_id, ws_owner=ws_owner) is True
+
+    def pane_visibility(self, ws: Any) -> bool | None:
+        """Whether a loaded chat is open to this person, in the words of ws_visibility."""
+        project_id = getattr(ws, "project_id", "")
+        return self.row_visibility(
+            {
+                "ws_id": ws.id,
+                "project_id": project_id if isinstance(project_id, str) else "",
+                "user_id": ws.user_id,
+                "held_ws_id": getattr(getattr(ws, "session", None), "ws_id", ""),
+            }
+        )
+
+    def row_visibility(self, row: dict[str, Any]) -> bool | None:
+        """The same for a row of a list, as a node reports it."""
+        verdict = self.ws_visibility(row.get("project_id"), ws_owner=row.get("user_id") or "")
+        if verdict is not True:
+            return verdict
+        return self.held_visibility(row.get("ws_id") or row.get("id"), row.get("held_ws_id"))
+
+    def held_visibility(self, ws_id: Any, held: Any) -> bool | None:
+        """After /resume a pane holds another chat than its own.  Then that one has to be
+        open too, by its own project, also when the project became private later."""
+        if self._bypass or not isinstance(held, str) or held in ("", ws_id):
+            return True
+        try:
+            row = self._resolve_storage().get_workstream(held)
+        except Exception:
+            log.warning("workstream held-chat check undetermined ws=%s", held[:8])
+            return None
+        if row is None:
+            return False  # deleted: nobody can say any more to whom it was open
+        return self.ws_visibility(row.get("project_id"), ws_owner=row.get("user_id") or "")
 
 
 def ensure_project_attachable(

@@ -22,10 +22,19 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **Discord and Slack: the card of a call that only one person may approve has no "Approve"
   button any more**, because pebble does not take that yes from a bot. It says to approve it
   in pebble.
+- **Open connections notice when access ends.** The live stream of a chat, voice mode and the
+  view of the browser ask every minute whether the person may still read the chat, and end if
+  not. The page says so.
+  The overview of the cluster looks again every minute too. A pane that has gone on with
+  another chat (`/resume`) is open to those who may read both.
+  While the database does not answer, opening a chat gives a 503 and not a 403 or 404, so that
+  apps come back. `/new` then starts no new chat.
 - **Only the owner of a chat changes its `/instructions` and its `/skill`.** They hold for
   everybody who writes there.
 - **In a shared chat the agent works with the memories of whoever is writing**, not with those
   of the chat's owner. This holds for the memory tool and for what it is told at the start.
+- **Discord and Slack: the agent works with the memories of the author**, if they have a linked
+  pebble account. Otherwise it keeps what it notes in that chat.
 - **General memories are saved, changed and deleted only with the right `admin.memories`**, by
   the agent and through the API, and each change is in the audit log. The agent asks each time.
   Existing ones stay. In a chat only its owner saves through the API, or somebody with the right.

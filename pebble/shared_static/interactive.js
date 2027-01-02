@@ -195,6 +195,8 @@ const INTERACTIVE_DEFAULT_HOST = {
   // EventSource (re)opened — the dual of onStreamError.  The console pane host
   // uses it to reset its terminal-failure counter (see createInteractivePane).
   onStreamOpen() {},
+  // The server ended the stream because the person may not read the chat any more.
+  onNoAccess() {},
   // Where the ``--skip-permissions`` banner lands (standalone: #ui-header).
   warningTarget(pane) {
     return pane.messagesEl;
@@ -2350,6 +2352,13 @@ class Pane {
         // ring buffer.  Count the close: a persistently slow consumer
         // trips the degraded catch-up instead of churning reconnects.
         this._noteStreamOverflow();
+        break;
+
+      case "no_access":
+        this.disconnectSSE();
+        this._host.onNoAccess();
+        this.statusBarEl.classList.add("ws-sb-disconnected");
+        this._sbTokens.textContent = "This chat is no longer open to you";
         break;
     }
   }
@@ -5253,6 +5262,9 @@ function createInteractivePane(root, wsId, opts) {
     // counter so unrelated future blips get a fresh allowance.
     onStreamOpen() {
       failCount = 0;
+    },
+    onNoAccess() {
+      giveUp();
     },
     // The --skip-permissions banner lands in the pane's own slim header.
     warningTarget(pane) {

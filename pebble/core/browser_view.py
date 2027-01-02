@@ -36,7 +36,7 @@ MAX_FRAME_SIDE = 4096  # pixels; a small file can hold a picture that fills the 
 MAX_PER_USER = 8  # views at once, on this node
 # The page reconnects after this, and with that login and access to the chat
 # are checked again.
-WATCH_SECONDS = 120.0
+WATCH_SECONDS = 60.0
 RENEW_SECONDS = 5.0  # for the page to close its end, so nothing typed is lost
 ACK = '{"type":"ack"}'
 
