@@ -21,6 +21,7 @@
 // renderMarkdown, the sanctioned renderer.js lane.  All queries root-scoped.
 
 import { ShellPane } from "./pane.js";
+import { agentName } from "./agent_name.js";
 import { authFetch } from "./auth.js";
 import { redactCredentials } from "./redact_credentials.js";
 import { renderMarkdown, postRenderMarkdown } from "./renderer.js";
@@ -234,7 +235,7 @@ export function createPreviewPane(extra, hostApi) {
       make(
         "div",
         "preview-empty",
-        "Nothing previewed yet — ask the assistant to show a page, file, image, or data table.",
+        `Nothing previewed yet — ask ${agentName() || "the assistant"} to show a page, file, image, or data table.`,
       ),
     );
   };

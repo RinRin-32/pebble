@@ -421,6 +421,9 @@ textarea.set-input {
 .set-part-gap {
   margin-bottom: 16px;
 }
+.set-after-note {
+  margin-top: 18px;
+}
 .set-card + .set-card {
   margin-top: 16px;
 }

@@ -5112,7 +5112,9 @@ def create_app(
         )
     )
     # Ask / Auto / Full access, the choice at the message box.
-    from pebble.core import approval_mode
+    from pebble.core import agent_name, approval_mode
+
+    v1_routes.append(Route("/api/agent-name", agent_name.handler, methods=["GET", "PUT"]))
 
     def _never_asks(request: Request, ws_id: str) -> bool:
         ws = request.app.state.workstreams.get(ws_id)

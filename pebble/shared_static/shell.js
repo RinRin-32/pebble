@@ -26,6 +26,7 @@
 import { PaneManager, ShellPane, openPopupMenu } from "./pane.js";
 import { mountRail, followRights, glyph, setRowBadge } from "./rail.js";
 import { authFetch } from "./auth.js";
+import { followAgentName } from "./agent_name.js";
 // The interactive pane is a real ES module beside us in /shared (step 5a) — the
 // shell imports it directly, and it exists in every deployment.  The coordinator
 // pane lives at an absolute /static path that only the CONSOLE serves, so it is
@@ -1380,6 +1381,8 @@ async function mountShell() {
       refreshUser();
     });
   }
+
+  followAgentName(authFetch); // before the boot, which signs in
 
   // Hand off to the legacy boot (login + Tier-1 stream) now that the shell and
   // its status DOM exist.
