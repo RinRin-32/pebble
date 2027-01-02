@@ -18,6 +18,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **`notify` asks before a message goes to anybody but the person whose turn it is.** To their
+  own linked accounts it goes out as before. A new chat can only be told to report to one's own
+  accounts, except by somebody with the right for schedules.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
   stored under the bots' own name stays, unused.

@@ -6425,10 +6425,14 @@ class ChatSession:
         A service is nobody, but it can say for whom it passes a message on.
         A coordinator has no memories of a person; its own belong to its owner.
         """
-        from pebble.core.auth import CHANNEL_GATEWAY
-
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
+        return self._turn_person()
+
+    def _turn_person(self) -> str:
+        """Whose turn it is, also in a coordinator.  ``""`` if that is nobody or not sure."""
+        from pebble.core.auth import CHANNEL_GATEWAY
+
         if self._acting_user_id and not self._automatic:
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
         else:
@@ -10503,7 +10507,7 @@ class ChatSession:
 
     def _prepare_guarded(self, tc: dict[str, Any]) -> dict[str, Any]:
         """Prepare a call, for the chat and its sub-agents, with the checks for every tool."""
-        item = self._guard_position(self._prepare_tool(tc), tc)
+        item = self._guard_notify(self._guard_position(self._prepare_tool(tc), tc))
         # The gate only looks at calls that ask, and only at the name they ask with.
         name = tc["function"]["name"].strip()
         approval_name = str(item.get("approval_label") or name)
@@ -17242,7 +17246,7 @@ class ChatSession:
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
-        asks = bool(item["carries_data"] or item.get("every_time"))
+        asks = bool(item["carries_data"] or item.get("every_time") or item.get("to_others"))
         item["nobody_there"] = asks and not self._somebody_there()
         return asks
 
@@ -18336,6 +18340,28 @@ class ChatSession:
             "channel_id": channel_id,
             "title": title,
         }
+
+    def _guard_notify(self, item: dict[str, Any]) -> dict[str, Any]:
+        """Ask before a message goes to anybody but the person whose turn it is."""
+        if item.get("func_name") != "notify" or item.get("error"):
+            return item
+        from pebble.core.access import is_own_account
+
+        try:
+            own = is_own_account(
+                get_storage(),
+                self._turn_person(),
+                username=item["username"],
+                channel_type=item["channel_type"],
+                channel_id=item["channel_id"],
+            )
+        except Exception:
+            log.warning("notify.account_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            own = False
+        if not own:
+            item["needs_approval"] = item["to_others"] = True
+            item["preview"] = ""  # the card then shows the whole message
+        return item
 
     _NOTIFY_MAX_RETRIES = 2
     _NOTIFY_RETRY_DELAYS = (1.0, 3.0)

@@ -122,7 +122,7 @@ Each item's `execute` callable is invoked:
 - `search` -- grep-style search, no side effects
 - `memory` -- structured persistent memory (save/search/delete/list)
 - `recall` -- searches conversation history
-- `notify` -- sends notifications to linked channels (time-sensitive, auto-approved for urgency)
+- `notify` -- sends notifications to the linked accounts of the person whose turn it is; asks for anybody else
 
 **Requires user confirmation** (write operations, network access, side effects):
 - `bash` -- arbitrary command execution

@@ -322,6 +322,15 @@ Two modes:
 - **Direct** — provide `channel_type` + `channel_id` to target a
   specific platform channel or user DM.
 
+A message to the linked accounts of the person whose turn it is goes out without
+asking. Anybody else, and any channel, is asked about first. A turn that nobody
+wrote, such as a schedule or a watch, counts as the owner's if nobody else ever
+wrote in the chat. To let a message through to others without asking, add a tool
+policy that allows `notify`; it then holds for everybody.
+
+`notify_targets` of a new chat follows the same rule: own linked accounts, or the
+right `admin.schedules`. Schedules keep the targets they were saved with.
+
 ### Delivery Flow
 
 Notifications use direct HTTP for low latency. The server calls the channel

@@ -2531,9 +2531,24 @@ async def _interactive_create_validate_request(
     notify_targets_raw = body.get("notify_targets", "[]")
     if isinstance(notify_targets_raw, list):
         notify_targets_raw = json.dumps(notify_targets_raw)
-    _, nt_err = _validate_notify_targets(notify_targets_raw)
+    targets, nt_err = _validate_notify_targets(notify_targets_raw)
     if nt_err:
         return JSONResponse({"error": nt_err}, status_code=400)
+    # Whoever makes schedules sets there who is told, and the scheduler passes it on.
+    from pebble.core.access import is_own_account
+    from pebble.core.auth import require_permission
+    from pebble.core.storage import get_storage
+
+    if targets != "[]" and require_permission(request, "admin.schedules") is not None:
+        for target in json.loads(targets):
+            to = target.get("channel_id") or target["user_id"]
+            if not is_own_account(
+                get_storage(), uid, channel_type=target["channel_type"], channel_id=to
+            ):
+                return JSONResponse(
+                    {"error": "Only your own linked accounts can be told when a chat is done"},
+                    status_code=403,
+                )
     return None
 
 
