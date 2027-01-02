@@ -164,6 +164,7 @@ def url_has_userinfo(url: str) -> bool:
     """Whether *url* carries credentials in its authority.
 
     ``https://user:token@host/path`` and ``https://token@host/path`` both do.
+    ``ssh://git@host/path`` does not: a user name, and ssh logs in with a key.
     Parsed rather than pattern-matched on "@": a path or query can contain one
     (``https://host/a@b``), and treating that as a credential would refuse
     legitimate URLs.  Only the authority — between ``://`` and the first
@@ -175,10 +176,11 @@ def url_has_userinfo(url: str) -> bool:
     text = (url or "").strip()
     if "://" not in text:
         return False
-    authority = text.split("://", 1)[1]
+    scheme, authority = text.split("://", 1)
     for sep in ("/", "?", "#"):
         authority = authority.split(sep, 1)[0]
-    return "@" in authority
+    login, at, _ = authority.rpartition("@")
+    return bool(at) and (scheme.lower() != "ssh" or ":" in login)
 
 
 #: Every env var that can hand git or gh a credential.
@@ -222,6 +224,13 @@ def identity_env(cred: ResolvedCredential, base: dict[str, str] | None = None) -
         }
     )
     return env
+
+
+def without_computers_login(env: dict[str, str]) -> dict[str, str]:
+    """*env*, but git finds no login of the computer itself: no helper such as a keychain
+    (often named in the system's settings), no address with a token, no ``~/.netrc``."""
+    nothing = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": os.devnull}
+    return {**env, **nothing}
 
 
 def redact_credential(text: str, cred: ResolvedCredential) -> str:

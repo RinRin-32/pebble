@@ -21,7 +21,9 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 - **A chat gets a repository only if the login of the person who asks can fetch it.** Starting
   from the older copy on the server, when that fails, is left to administrators. `bind_repo`
   lists the repositories one has registered oneself, for administrators all, and takes only
-  `https://` and ssh addresses.
+  `https://` and ssh addresses. On a computer with a git login of
+  its own, such as an ssh key or a keychain, `bind_repo` and `publish_work` use it for
+  administrators only; commands and coding agents can still reach it.
 - **A chat is deleted for good only by its owner or an administrator**, and only the owner takes
   back messages that somebody else wrote, or sends them again. Everybody still does it with
   their own. The page says
@@ -34,7 +36,7 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   `diff_file` and `open_preview` open the chat's checkout, the files of its skill and what the
   chat wrote itself without asking, as before. For any other place the card shows the real
   path. Nothing changes for an administrator alone in a chat and on the command line, except that
-  logins, keys and `/proc` are not opened for anybody. See `docs/tools.md`.
+  logins, keys, pebble's own settings and `/proc` are not opened for anybody. See `docs/tools.md`.
 - **What the owner of a chat allowed beforehand counts only in their own turns.** Full access,
   "Always" and skills that approve by themselves do not answer for what somebody else writes in
   the chat, nor for a watch in a chat where somebody else wrote: pebble asks. "Always" clicked

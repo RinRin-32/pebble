@@ -129,7 +129,7 @@ Each item's `execute` callable is invoked:
 |---|---|
 | The chat's checkout (`/workspace/ws/<chat>`), the files of its skill, files it wrote itself with `write_file` | opens |
 | Everything else: other chats, the rest of `/workspace`, home folders, `/tmp`, `/etc` | asks, the card shows the real path. Opens for an administrator (`admin.users`) in a chat of their own where nobody else ever wrote, and on the command line without a login |
-| `~/.ssh`, the logins of the coding agents and similar, `/proc`, `/sys`, `/dev`, and a search through `/` | never |
+| `~/.ssh`, the logins of the coding agents and similar, pebble's own settings, `/proc`, `/sys`, `/dev`, and a search through `/` | never |
 
 A file the chat wrote counts by its path: a link in its place, or a folder, asks.
 What already answers questions beforehand (Auto, "Always", full access, a tool

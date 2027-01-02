@@ -247,7 +247,7 @@ class TestWhatTheAddressAllows:
 
     def test_other_hosts_get_no_proxy(self) -> None:
         with git_access(CRED, "https://example.com/rin/private.git") as access:
-            assert "GIT_CONFIG_GLOBAL" not in access.env
+            assert access.env["GIT_CONFIG_GLOBAL"] == os.devnull
             assert TOKEN not in access.env.values()
 
     def test_only_this_computer_can_reach_it(self) -> None:

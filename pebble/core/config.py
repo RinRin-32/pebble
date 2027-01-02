@@ -60,6 +60,10 @@ def _resolve_config_path() -> Path:
     return _default_config_path()
 
 
+def settings_file() -> Path:
+    return _resolve_config_path()
+
+
 def set_config_path(path: str) -> None:
     """Override the config file path.
 

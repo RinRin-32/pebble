@@ -293,3 +293,25 @@ def test_a_link_in_the_place_of_the_checkout(space: Path) -> None:
     own.rename(space / "gone")
     own.symlink_to(space / "ws" / OTHER)
     assert _posture(_call(chat, "read_file", own / "notes.txt")) == "asks"
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_the_settings_of_pebble(space: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
+    """Not for an administrator either; the file named for this start counts too."""
+    named = space / "elsewhere" / "my.toml"
+    named.parent.mkdir()
+    (named.parent / "link.toml").symlink_to(named)
+    monkeypatch.setattr("pebble.core.config._config_path", None)
+    _administrator("alice")
+    chat = _chat()
+    assert _posture(_call(chat, tool, named)) == "opens"
+    monkeypatch.setenv("PEBBLE_CONFIG", str(named.parent / "link.toml"))
+    for file in (
+        "~/.config/pebble/config.toml",
+        "~/.config/turnstone/client.toml",
+        "/etc/pebble/config.toml",
+        "/etc/turnstone",
+        named,
+        named.parent / "link.toml",
+    ):
+        assert _posture(_call(chat, tool, file)) == "never", file

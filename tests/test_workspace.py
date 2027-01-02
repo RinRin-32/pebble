@@ -467,7 +467,7 @@ class TestActingUserCredential:
     def test_no_user_falls_back_to_the_instance_env(self) -> None:
         from pebble.core.workspace import _git_cred, acting_user
 
-        with acting_user(""):
+        with acting_user("", computers_login=True):  # at the machine itself
             assert _git_cred.get() is None  # _git() then uses the instance's
 
     def test_context_is_reset_afterwards(self, monkeypatch: pytest.MonkeyPatch) -> None:

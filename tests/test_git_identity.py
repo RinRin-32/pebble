@@ -79,7 +79,7 @@ class TestUrlUserinfo:
             "https://x-access-token:ghp_abc@github.com/o/r.git",
             "https://ghp_abc@github.com/o/r.git",
             "http://user:pw@example.com/r.git",
-            "ssh://git@github.com/o/r.git",
+            "ssh://git:pw@github.com/o/r.git",
         ],
     )
     def test_credential_bearing_urls_are_detected(self, url: str) -> None:
@@ -93,6 +93,7 @@ class TestUrlUserinfo:
             "https://github.com/search?q=a@b",  # @ in the QUERY
             "https://github.com/o/r.git#frag@ment",
             "",
+            "ssh://git@github.com/o/r.git",  # a user name, no secret
             "git@github.com:o/r.git",  # scp syntax carries no userinfo to strip
         ],
     )

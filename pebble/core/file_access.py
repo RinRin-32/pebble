@@ -2,7 +2,7 @@
 
 Commands of every chat run as one user on one disk.  ``read_file``, ``search``,
 ``diff_file`` and ``open_preview`` therefore ask for what is outside the chat's own
-folders, and never open logins and keys.  It always goes by the real path, with
+folders, and never open logins, keys and pebble's own settings.  It always goes by the real path, with
 links resolved.
 """
 
@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import os
 from typing import TYPE_CHECKING
+
+from pebble.core.config import settings_file
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -39,6 +41,9 @@ _IN_HOME = (
     ".gemini",
     "Library/Keychains",
     "Library/Cookies",
+    # pebble's own settings, which may hold the login of its database.
+    ".config/pebble",
+    ".config/turnstone",
 )
 #: Other processes, devices, and the keys of the machine.
 _ANYWHERE = (
@@ -51,6 +56,8 @@ _ANYWHERE = (
     "/etc/gshadow",
     "/etc/sudoers",
     "/etc/ssl/private",
+    "/etc/pebble",
+    "/etc/turnstone",
 )
 
 REFUSED = "logins, keys and other processes are not read with this tool"
@@ -68,7 +75,8 @@ def never(real: str) -> str:
     home = os.path.realpath(os.path.expanduser("~"))
     # Some disks do not tell upper from lower case.
     places = [os.path.join(home, name) for name in _IN_HOME]
-    places += [spelt for name in _ANYWHERE for spelt in (name, os.path.realpath(name))]
+    elsewhere = (*_ANYWHERE, str(settings_file()))
+    places += [spelt for name in elsewhere for spelt in (name, os.path.realpath(name))]
     low = real.lower()
     return REFUSED if any(_inside(low, place.lower()) for place in places) else ""
 

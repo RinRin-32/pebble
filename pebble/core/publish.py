@@ -53,9 +53,19 @@ def _run(
     timeout: int = _TIMEOUT,
     push_to: str = "",
     branch: str = "",
+    computers_login: bool = False,
 ) -> str:
     """Run git.  It may push *branch* to *push_to* with *cred*, nothing else."""
-    with git_access(cred, push_to, push=bool(branch), only_branch=branch) as access:
+    # Local work needs no login, but the computer's settings, such as filters for big files.
+    local = not push_to
+    with git_access(
+        cred,
+        push_to,
+        push=bool(branch),
+        only_branch=branch,
+        computers_login=computers_login or local,
+        local=local,
+    ) as access:
         proc = subprocess.run(  # noqa: S603 - fixed binaries, list args, no shell
             args,
             cwd=str(cwd),
@@ -89,10 +99,16 @@ def pending_changes(cwd: Path, cred: ResolvedCredential) -> str:
     return _run(["git", "status", "--porcelain"], cwd=cwd, cred=cred)
 
 
-def commit_all(cwd: Path, cred: ResolvedCredential, message: str) -> str:
-    """Stage and commit everything in the worktree. Returns the short sha."""
+def commit_all(
+    cwd: Path, cred: ResolvedCredential, message: str, *, computers_login: bool = False
+) -> str:
+    """Stage and commit everything in the worktree. Returns the short sha.
+
+    The signature of the computer, if it signs commits, goes with *computers_login*.
+    """
     _run(["git", "add", "-A"], cwd=cwd, cred=cred)
-    _run(["git", "commit", "-m", message], cwd=cwd, cred=cred)
+    unsigned = [] if computers_login else ["-c", "commit.gpgSign=false"]
+    _run(["git", *unsigned, "commit", "-m", message], cwd=cwd, cred=cred)
     return _run(["git", "rev-parse", "--short", "HEAD"], cwd=cwd, cred=cred)
 
 
@@ -108,12 +124,25 @@ def _refuse_proxy_address(cwd: Path, cred: ResolvedCredential, branch: str) -> N
         )
 
 
-def push_branch(cwd: Path, cred: ResolvedCredential, branch: str, repo_url: str) -> str:
+def push_branch(
+    cwd: Path,
+    cred: ResolvedCredential,
+    branch: str,
+    repo_url: str,
+    *,
+    computers_login: bool = False,
+) -> str:
     """Push *branch*, and nothing else, to *repo_url*, the registered address.
 
     Not to ``origin``: agents can edit its address, also the one only for
-    pushing.  Hooks are off, they are files agents can write.
+    pushing.  Hooks are off, they are files agents can write.  If *cred* is not for that
+    address, git would go with the login of the computer, so *computers_login* has to allow it.
     """
+    if not computers_login and not repo_base(repo_url, cred.host):
+        raise PublishError(
+            f"the git login used here is for https://{cred.host}, and this repository is not "
+            "there. Only an administrator can push with the login of the computer pebble runs on"
+        )
     _refuse_proxy_address(cwd, cred, branch)
     if _run(["git", "rev-parse", "--is-shallow-repository"], cwd=cwd, cred=cred) == "true":
         raise PublishError(
@@ -136,6 +165,7 @@ def push_branch(cwd: Path, cred: ResolvedCredential, branch: str, repo_url: str)
         cred=cred,
         push_to=repo_url,
         branch=branch,
+        computers_login=computers_login,
     )
 
 
