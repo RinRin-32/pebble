@@ -1407,7 +1407,9 @@ masked as `404`.
 
 ### `POST /v1/api/workstreams/{ws_id}/delete`
 
-Permanently delete a saved workstream and all its messages from storage.
+Permanently delete a saved workstream and all its messages from storage. Only for
+the owner of the chat (also through a coordinator of theirs) and for holders of
+`admin.users`; everybody else gets a `403`.
 
 **Path parameters:**
 

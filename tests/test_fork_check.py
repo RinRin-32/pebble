@@ -328,7 +328,10 @@ def test_the_delete_command_needs_it_too(node: Any, name: str) -> None:
     assert len(get_storage().load_messages(CHAT)) == 2
     _, other, _ = _command(node, "bob", f"/delete {MISSING}")
     assert told == [other[0].replace(MISSING, name)]
+    # A member may read it, but only its owner deletes it.
     _command(node, "carol", f"/delete {name}")
+    assert len(get_storage().load_messages(CHAT)) == 2
+    _command(node, "alice", f"/delete {name}")
     assert get_storage().get_workstream(CHAT) is None
 
 

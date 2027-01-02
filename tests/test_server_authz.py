@@ -478,21 +478,18 @@ def _register_ws(storage: Any, ws_id: str, owner: str) -> None:
 
 
 class TestCrossTenantDelete:
-    def test_any_caller_can_delete(self, app_client):
-        # Trusted-team model: scope auth gates the endpoint, not
-        # row-level ownership.  ``user_id`` stays on audit + storage
-        # metadata.
+    def test_nobody_else_can_delete(self, app_client):
+        # More in test_delete_and_rewind.py.
         from pebble.core.storage import get_storage
 
         client, _mgr = app_client
-        storage = get_storage()
-        assert storage is not None
-        _register_ws(storage, "ws-victim", "victim-user")
+        _register_ws(get_storage(), "ws-victim", "victim-user")
         resp = client.post(
             "/v1/api/workstreams/ws-victim/delete",
             headers=_auth("attacker-user"),
         )
-        assert resp.status_code == 200
+        assert resp.status_code == 403
+        assert get_storage().get_workstream("ws-victim") is not None
 
     def test_owner_delete_records_audit(self, app_client):
         from pebble.core.storage import get_storage

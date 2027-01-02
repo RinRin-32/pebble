@@ -46,6 +46,7 @@ from pebble.core import (
     auto_floor,
     computer,
     fence,
+    file_access,
     places,
 )
 from pebble.core.attachment_buffer import get_attachment_buffer
@@ -868,6 +869,9 @@ def _note_fields(item: dict[str, Any]) -> str:
 # elements and calendars may be shortened, so these cards are not marked ``complete``.
 _OWN_CARD = frozenset({"browser", *CAPABILITIES})
 
+#: They open a file without asking if it is the chat's own (``file_access``).
+_READS_FILES = frozenset({"read_file", "search", "diff_file", "open_preview"})
+
 
 def _complete_card(item: dict[str, Any]) -> None:
     """A card that waits for a person leaves out nothing of the call.
@@ -902,6 +906,8 @@ def _complete_card(item: dict[str, Any]) -> None:
 
 # In the chat's settings: messages of somebody else than its owner were taken back.
 _OTHERS_WROTE = "others_wrote"
+#: Whom a person set as a target when the chat was made; in its settings (``_guard_notify``).
+REPORT_TO = "report_to"
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
 # Single source of truth — every action validator imports this rather
@@ -1922,6 +1928,9 @@ class ChatSession:
         self._apply_persona_snapshot(persona_snapshot)
         self._title_generated = False
         self._read_files: set[str] = set()
+        # Files this chat wrote, by their real path then.  Only compared as they stand here:
+        # a link in the place of one leads to another file.
+        self._written: set[str] = set()
         # Session-monotonic run counter for sub-agent id minting (see
         # ``_run_agent``): the parent call id alone can repeat across runs (a
         # local provider reuses per-response ids for the PARENT task_agent
@@ -6425,10 +6434,14 @@ class ChatSession:
         A service is nobody, but it can say for whom it passes a message on.
         A coordinator has no memories of a person; its own belong to its owner.
         """
-        from pebble.core.auth import CHANNEL_GATEWAY
-
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
+        return self._turn_person()
+
+    def _turn_person(self) -> str:
+        """Whose turn it is, also in a coordinator.  ``""`` if that is nobody or not sure."""
+        from pebble.core.auth import CHANNEL_GATEWAY
+
         if self._acting_user_id and not self._automatic:
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
         else:
@@ -6437,6 +6450,52 @@ class ChatSession:
             whose = (self._user_id or "") if self._db_senders_loaded and not others else ""
         # The bots are not a person, also if a coordinator of theirs is the one who writes.
         return "" if whose == CHANNEL_GATEWAY else whose
+
+    def _pane_owner(self) -> str:
+        """Who owns the pane, and with it what was allowed here beforehand."""
+        # A chat reopened for a watch does not know its owner.
+        row = {} if self._user_id else get_storage().get_workstream(self._ws_id) or {}
+        return self._user_id or row.get("user_id") or ""
+
+    def owns_pane(self, person: str) -> bool:
+        """Whether what *person* allows for good counts for the owner's turns."""
+        try:
+            return self._pane_owner() == person
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+
+    def _owners_turn(self) -> bool:
+        """Whether what the owner allowed beforehand counts in this turn.
+
+        Only if they wrote it, or if nobody did and nobody else ever wrote in the chat.
+        """
+        from pebble.core.auth import CHANNEL_GATEWAY
+
+        try:
+            owner = self._pane_owner()
+        except Exception:
+            return False
+        if self._acting_user_id and not self._automatic:
+            if owner == self._acting_user_id == CHANNEL_GATEWAY:
+                return True  # the bots' own chat, whoever they pass a message on for
+            whose = self._acting_user_id if self.memory_user is None else self.memory_user
+            return bool(whose) and whose == owner
+        return self._only_this_one_wrote(owner)
+
+    def _only_this_one_wrote(self, owner: str) -> bool:
+        """Whether nobody but *owner* ever wrote in the chat.  No if that is not sure."""
+        self._recompute_shared_state()
+        others = self._others_wrote or any(s != owner for s in self._known_senders)
+        return self._db_senders_loaded and not others
+
+    def _person_or_owner(self) -> str:
+        """Whose turn it is for a question to a person, also in a chat reopened for a watch."""
+        person = self._turn_person()
+        try:
+            return person or (self._pane_owner() if self._owners_turn() else "")
+        except Exception:
+            return ""
 
     def _may_change_general(self) -> bool:
         """General memories reach everybody: only for somebody with the right for it who
@@ -7373,6 +7432,16 @@ class ChatSession:
             return
         delete_messages_after(self._ws_id, max(floor, total - removed_count))
 
+    def may_rewind(self, n: int, person: str) -> bool:
+        """Whether *person* may take the last *n* turns back: the owner of the chat always,
+        others as long as they wrote all of them."""
+        if self._belongs_to(person):
+            return True
+        cut = (self._find_turn_boundaries() or [len(self.messages)])[-n:][0]
+        return all(
+            m.meta.extra.get("sender") == person for m in self.messages[cut:] if m.role is Role.USER
+        )
+
     def rewind(self, n: int) -> int:
         """Drop the last *n* complete turns from the conversation.
 
@@ -7409,8 +7478,11 @@ class ChatSession:
         if not isinstance(content, str) or not content:
             return None
         # Sending somebody else's words again does not make them one's own.
-        if self.messages[last_user_idx].meta.extra.get("typed_by") != self.person_writing:
+        said = self.messages[last_user_idx].meta.extra
+        if said.get("typed_by") != self.person_writing:
             self.person_writing = ""
+        if said.get("sender") and said["sender"] != self._acting_user_id:
+            self.memory_user = ""  # two people: nobody's turn
         # Drop everything from (and including) the user message onward;
         # send() will re-append the user message.
         removed_count = len(self.messages) - last_user_idx
@@ -9150,9 +9222,13 @@ class ChatSession:
         cannot change the outcome.  Duck-typed: UIs without the attributes
         (CLI, test doubles) read as not auto-approved.
 
-        Blanket approval clears no ``every_time`` call, full access some."""
+        Blanket approval clears no ``every_time`` call, full access some.  Neither
+        counts in somebody else's turn."""
         every_time = any(it.get("every_time") for it in items or ())
-        if getattr(self.ui, "auto_approve", False) is True and not every_time:
+        others = any(it.get("others_turn") for it in items or ())
+        if getattr(self.ui, "never_asks", False) is True:
+            others = False
+        if getattr(self.ui, "auto_approve", False) is True and not every_time and not others:
             return True
         if not all(map(approval_mode.full_access_covers, items or ())):
             return False
@@ -9279,8 +9355,9 @@ class ChatSession:
                     "edits": self._project_edits_for_judge(it.get("edits") or [], arg_budget),
                     "replace_all": bool(it.get("replace_all")),
                 }
-            elif name == "read_file":
-                it["func_args"] = {"path": it.get("path", "")}
+            elif name in _READS_FILES:
+                names = ("path", "path_a", "path_b", "url", "pattern", "outside")
+                it["func_args"] = {n: it[n] for n in names if it.get(n)}
             elif name == "web_fetch":
                 it["func_args"] = {"url": it.get("url", ""), "question": it.get("question", "")}
             elif name in ("browser", *CAPABILITIES):
@@ -10503,12 +10580,16 @@ class ChatSession:
 
     def _prepare_guarded(self, tc: dict[str, Any]) -> dict[str, Any]:
         """Prepare a call, for the chat and its sub-agents, with the checks for every tool."""
-        item = self._guard_position(self._prepare_tool(tc), tc)
+        item = self._guard_paths(self._guard_position(self._prepare_tool(tc), tc))
+        item = self._guard_notify(item)
         # The gate only looks at calls that ask, and only at the name they ask with.
         name = tc["function"]["name"].strip()
         approval_name = str(item.get("approval_label") or name)
         if not item.get("error") and _forbidden(name, approval_name):
             item["error"] = f"Blocked by tool policy (pattern match for '{approval_name}')"
+        if item.get("needs_approval") and not self._owners_turn():
+            item["others_turn"] = True
+            item["turn_of"] = self._turn_person()  # for what they allowed themselves
         # For the judge, which gets what its own view of the tool leaves out.
         item["_call_args"] = item.get("_args")
         _complete_card(item)
@@ -10950,6 +11031,65 @@ class ChatSession:
         base = self._workspace_cwd()
         return os.path.join(base, expanded) if base else expanded
 
+    def _reads_everywhere(self) -> bool:
+        """Whether an administrator, who controls the machine anyway, is alone in a chat of
+        their own, or it is the command line without any login.
+
+        Alone, since somebody else's words may have asked for the file, and they would read
+        what is said about it.
+        """
+        if not (self._user_id or self._acting_user_id or self._node_id):
+            return True
+        from pebble.core.auth import user_has_permission
+
+        owner = self._person_or_owner()
+        return (
+            user_has_permission(owner, "admin.users")
+            and self._belongs_to(owner)
+            and self._only_this_one_wrote(owner)
+        )
+
+    def _own_folders(self) -> list[str]:
+        """What the reading tools open without asking for everybody: the chat's checkout
+        and the files of its skill.  And what it wrote itself (``_written``)."""
+        return [self._workspace_cwd() or "", self._skill_resources_dir or ""]
+
+    def _guard_paths(self, item: dict[str, Any]) -> dict[str, Any]:
+        """Ask before a file outside the chat's own folders is read, and say where it is."""
+        names = [n for n in ("path", "path_a", "path_b") if item.get(n)]
+        if item.get("func_name") not in _READS_FILES or item.get("error") or not names:
+            return item
+        real = {n: os.path.realpath(item[n]) for n in names}
+        for path in real.values():
+            if why := file_access.never(path):
+                item["error"] = f"Error: {path}: {why}"
+                self._current_read_files.discard(path)
+                return item
+        folders = self._own_folders()
+        outside = [
+            path
+            for path in real.values()
+            if path not in self._written and not file_access.own(path, folders)
+        ]
+        if outside and not self._reads_everywhere():
+            item["needs_approval"] = True
+            item["outside"] = outside  # the judge is shown where it is too
+            rows = "\n".join(f"    {path}" for path in outside)
+            item["preview"] = f"    Outside this chat's own folder:\n{rows}"
+            item["_shown"] = ()
+        execute = item["execute"]
+
+        def still_there(ready: dict[str, Any]) -> Any:
+            # A link may have been changed while the card was waiting.
+            if any(os.path.realpath(ready[n]) != path for n, path in real.items()):
+                msg = "Error: the file is not where it was when this was checked. Try again."
+                self._report_tool_result(ready["call_id"], ready["func_name"], msg, is_error=True)
+                return ready["call_id"], msg
+            return execute(ready)
+
+        item["execute"] = still_there
+        return item
+
     def _prepare_read_file(self, call_id: str, args: dict[str, Any]) -> dict[str, Any]:
         path = self._ws_path(args.get("path", ""))
         if not path:
@@ -11085,8 +11225,8 @@ class ChatSession:
         except (ValueError, TypeError):
             ctx = 3
         ctx = max(0, min(ctx, 20))
-        path_a = os.path.expanduser(path_a)
-        path_b = os.path.expanduser(path_b) if path_b else ""
+        path_a = self._ws_path(path_a)
+        path_b = self._ws_path(path_b)
         if path_b:
             header = f"\u2699 diff_file: {path_a} vs {path_b}"
         else:
@@ -11569,7 +11709,7 @@ class ChatSession:
             {
                 "needs_approval": False,
                 "target_kind": "path",
-                "path": os.path.expanduser(target),
+                "path": self._ws_path(target),
             }
         )
         return item
@@ -13764,10 +13904,11 @@ class ChatSession:
         header = f"\u2699 send_to_workstream {ws_id}: {preview_line}"
         preview_body = f"{DIM}{textwrap.indent(approval_text.shown(message), '    ')}{RESET}"
         # Trust only relaxes own-subtree sends; foreign ws_ids always
-        # prompt for approval even under trust.
+        # prompt for approval even under trust.  And only in the owner's turns: the child
+        # takes the message for the owner's.
         needs_approval = True
         trust_auto_approved = False
-        if self._trust_send and self._coord_client._is_own_subtree(ws_id):
+        if self._trust_send and self._coord_client._is_own_subtree(ws_id) and self._owners_turn():
             needs_approval = False
             trust_auto_approved = True
         return {
@@ -17242,7 +17383,8 @@ class ChatSession:
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
-        asks = bool(item["carries_data"] or item.get("every_time"))
+        marks = ("carries_data", "every_time", "outside", "to_others")
+        asks = any(item.get(mark) for mark in marks)
         item["nobody_there"] = asks and not self._somebody_there()
         return asks
 
@@ -18336,6 +18478,44 @@ class ChatSession:
             "channel_id": channel_id,
             "title": title,
         }
+
+    def _told_to_report_to(self, item: dict[str, Any], person: str) -> bool:
+        """Whether *person* set this account or channel as the target when the chat was
+        made, as for a schedule.  It counts in the owner's turns."""
+        if not item["channel_id"] or not person or person != self._pane_owner():
+            return False
+        kept = get_storage().load_workstream_config(self._ws_id).get(REPORT_TO) or "[]"
+        return any(
+            to.get("channel_type") == item["channel_type"]
+            and (to.get("channel_id") or to.get("user_id")) == item["channel_id"]
+            for to in json.loads(kept)
+        )
+
+    def _guard_notify(self, item: dict[str, Any]) -> dict[str, Any]:
+        """Ask before a message goes to anybody but the person whose turn it is, or to a
+        target that they set for this chat themselves."""
+        if item.get("func_name") != "notify" or item.get("error"):
+            return item
+        from pebble.core.access import is_own_account
+
+        try:
+            person = self._person_or_owner()
+            own = self._told_to_report_to(item, person) or is_own_account(
+                get_storage(),
+                person,
+                username=item["username"],
+                channel_type=item["channel_type"],
+                channel_id=item["channel_id"],
+            )
+        except Exception:
+            log.warning("notify.account_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            own = False
+        if not own:
+            item["needs_approval"] = item["to_others"] = True
+            # The card then shows the whole message, after what was said about a position.
+            first = str(item["preview"]).split("\n", 1)[0]
+            item["preview"] = first if item.get("carries_position") else ""
+        return item
 
     _NOTIFY_MAX_RETRIES = 2
     _NOTIFY_RETRY_DELAYS = (1.0, 3.0)
@@ -19899,6 +20079,8 @@ class ChatSession:
             os.makedirs(os.path.dirname(resolved) or ".", exist_ok=True)
             with open(resolved, "a" if is_append else "w") as f:
                 f.write(content)
+            if not is_append:
+                self._written.add(resolved)
             self._current_read_files.add(resolved)
             verb = "Appended" if is_append else "Wrote"
             msg = f"{verb} {len(content)} chars to {path}"
@@ -20705,6 +20887,7 @@ class ChatSession:
         find_chat: Callable[[str], str | None] | None = None,
         list_chats: Callable[[int], list[Any]] | None = None,
         may_create: Callable[[str, str], bool] | None = None,
+        may_delete: Callable[[str], bool] | None = None,
         pane: tuple[str, str] | None = None,
         reader: str | None = None,
         answer: Callable[[str], None] | None = None,
@@ -20713,7 +20896,8 @@ class ChatSession:
 
         *find_chat* turns the name of another chat into its id, or raises ValueError with
         what to tell the person; *list_chats* gives the latest.  *may_create* says whether
-        a person may create a chat in a project, and *pane* is the project and owner of the
+        a person may create a chat in a project, *may_delete* whether they may delete the
+        chat with this id, and *pane* is the project and owner of the
         chat the command is given in, which /resume does not change.  *reader* is who gives
         the command (empty: a search finds only what everybody may read), and *answer* gets
         what only they may see.  A server passes them all, so that the commands allow
@@ -20933,6 +21117,10 @@ class ChatSession:
                     self.ui.on_info(f"Workstream not found: {arg.strip()}")
                 elif target_id == self._ws_id:
                     self.ui.on_info("Cannot delete the active workstream.")
+                elif may_delete is not None and not may_delete(target_id):
+                    from pebble.core.access import NOT_YOURS_TO_DELETE
+
+                    answer(NOT_YOURS_TO_DELETE)
                 elif delete_workstream(target_id):
                     self.ui.on_info(f"Deleted workstream {arg.strip()}")
                 else:

@@ -1831,6 +1831,13 @@ async def metrics_endpoint(request: Request) -> Response:
     mgr: SessionManager = request.app.state.workstreams
     wss = mgr.list_all()
     states = _count_ws_states(wss)
+    # No login is asked for here, so only the names everybody may read.
+    from pebble.core.auth import WorkstreamProjectVisibility
+
+    everybody = WorkstreamProjectVisibility("")
+    named = await asyncio.to_thread(
+        lambda: {ws.id for ws in wss if everybody.pane_visibility(ws) is True}
+    )
     ws_data = []
     for ws in wss:
         ui: WebUI = ws.ui  # type: ignore[assignment]
@@ -1838,7 +1845,7 @@ async def metrics_endpoint(request: Request) -> Response:
             ws_data.append(
                 {
                     "ws_id": ws.id,
-                    "name": ws.name,
+                    "name": ws.name if ws.id in named else "",
                     "prompt_tokens": ui._ws_prompt_tokens,
                     "completion_tokens": ui._ws_completion_tokens,
                     "messages": ui._ws_messages,
@@ -1974,7 +1981,11 @@ async def command(request: Request) -> JSONResponse:
 
         from pebble.core import session_worker
         from pebble.core.auth import WorkstreamProjectVisibility, ensure_project_attachable
-        from pebble.core.web_helpers import readable_workstream, readable_workstreams
+        from pebble.core.web_helpers import (
+            may_delete_chat,
+            readable_workstream,
+            readable_workstreams,
+        )
 
         session = ws.session
         cmd_ui = ui
@@ -2153,6 +2164,7 @@ async def command(request: Request) -> JSONResponse:
                     may_create=lambda person, project_id: (
                         ensure_project_attachable(person, project_id) is None
                     ),
+                    may_delete=lambda target: may_delete_chat(request, target),
                     pane=(ws.project_id or "", ws.user_id or ""),
                     reader=_auth_user_id(request),
                     answer=answers.append,
@@ -2531,9 +2543,24 @@ async def _interactive_create_validate_request(
     notify_targets_raw = body.get("notify_targets", "[]")
     if isinstance(notify_targets_raw, list):
         notify_targets_raw = json.dumps(notify_targets_raw)
-    _, nt_err = _validate_notify_targets(notify_targets_raw)
+    targets, nt_err = _validate_notify_targets(notify_targets_raw)
     if nt_err:
         return JSONResponse({"error": nt_err}, status_code=400)
+    # Whoever makes schedules sets there who is told, and the scheduler passes it on.
+    from pebble.core.access import is_own_account
+    from pebble.core.auth import require_permission
+    from pebble.core.storage import get_storage
+
+    if targets != "[]" and require_permission(request, "admin.schedules") is not None:
+        for target in json.loads(targets):
+            to = target.get("channel_id") or target["user_id"]
+            if not is_own_account(
+                get_storage(), uid, channel_type=target["channel_type"], channel_id=to
+            ):
+                return JSONResponse(
+                    {"error": "Only your own linked accounts can be told when a chat is done"},
+                    status_code=403,
+                )
     return None
 
 
@@ -2652,6 +2679,7 @@ async def _interactive_create_post_install(
     skip: bool = request.app.state.skip_permissions
     if skip or body.get("auto_approve", False):
         ws.ui.auto_approve = True
+        ws.ui.never_asks = skip
     runner = getattr(request.app.state, "watch_runner", None)
     if runner and ws.session:
         ws.session.set_watch_runner(runner, wake_fn=_watch_fire_wake_fn(ws))
@@ -2752,6 +2780,11 @@ async def _interactive_create_post_install(
     if isinstance(notify_targets_raw, list):
         notify_targets_raw = json.dumps(notify_targets_raw)
     nt_str, _ = _validate_notify_targets(notify_targets_raw)
+    if nt_str != "[]":  # the agent may write there too; not for targets from a skill
+        from pebble.core.memory import save_workstream_config
+        from pebble.core.session import REPORT_TO
+
+        save_workstream_config(ws.id, {REPORT_TO: nt_str})
     if nt_str == "[]" and skill_data:
         skill_notify = skill_data.get("notify_on_complete", "[]")
         if skill_notify and skill_notify != "{}" and skill_notify != "[]":
@@ -2997,6 +3030,7 @@ async def delete_workstream_endpoint(request: Request) -> JSONResponse:
     from pebble.core.audit import record_audit
     from pebble.core.log import get_logger
     from pebble.core.memory import delete_workstream
+    from pebble.core.web_helpers import may_delete_chat
 
     log = get_logger(__name__)
     ws_id = request.path_params.get("ws_id", "")
@@ -3027,6 +3061,10 @@ async def delete_workstream_endpoint(request: Request) -> JSONResponse:
         # deliberately NOT in the audit detail — display names can be
         # long / operator-noisy and aren't needed for forensic recall
         # (ws_id + kind + parent are enough).
+        if not may_delete_chat(request, ws_id):
+            from pebble.core.access import NOT_YOURS_TO_DELETE
+
+            return JSONResponse({"error": NOT_YOURS_TO_DELETE}, status_code=403)
         if storage is not None:
             row = storage.get_workstream(ws_id) or {}
             kind = row.get("kind", "")
@@ -6043,7 +6081,7 @@ def main() -> None:
         if not isinstance(ws.ui, WebUI):
             raise TypeError(f"Expected WebUI, got {type(ws.ui).__name__}")
         if args.skip_permissions or config_store.get("tools.skip_permissions"):
-            ws.ui.auto_approve = True
+            ws.ui.auto_approve = ws.ui.never_asks = True
         assert ws.session is not None
         if not ws.session.resume(target_id):
             log.error("Workstream '%s' has no messages.", args.resume)

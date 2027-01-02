@@ -1112,10 +1112,13 @@ function executeDeleteWs() {
   const url = "/v1/api/workstreams/" + encodeURIComponent(wsId) + "/delete";
 
   authFetch(url, { method: "POST" })
-    .then(function (r) {
-      if (!r.ok)
-        throw new Error("Failed to delete workstream (HTTP " + r.status + ")");
-      return r.json();
+    .then(async function (r) {
+      if (r.ok) return r.json();
+      const said = await r.json().catch(() => null);
+      throw new Error(
+        (said && said.error) ||
+          "Failed to delete workstream (HTTP " + r.status + ")",
+      );
     })
     .then(function () {
       window.TurnstoneHatch.setBusy(dlg, false);

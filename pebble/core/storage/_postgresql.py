@@ -151,6 +151,9 @@ from pebble.core.storage._utils import (
     build_attachments_by_msg as _build_attachments_by_msg,
 )
 from pebble.core.storage._utils import (
+    delete_bots_memories as _delete_bots_memories,
+)
+from pebble.core.storage._utils import (
     escape_like as _escape_like,
 )
 from pebble.core.storage._utils import (
@@ -761,6 +764,7 @@ class PostgreSQLBackend:
                 chunk_size = 10_000
                 for i in range(0, len(orphan_ids), chunk_size):
                     chunk = orphan_ids[i : i + chunk_size]
+                    _delete_bots_memories(conn, chunk)
                     conn.execute(
                         sa.delete(workstream_config).where(workstream_config.c.ws_id.in_(chunk))
                     )
@@ -785,6 +789,7 @@ class PostgreSQLBackend:
                     chunk_size = 10_000
                     for i in range(0, len(stale_ids), chunk_size):
                         chunk = stale_ids[i : i + chunk_size]
+                        _delete_bots_memories(conn, chunk)
                         conn.execute(
                             sa.delete(conversations).where(conversations.c.ws_id.in_(chunk))
                         )
@@ -1067,8 +1072,6 @@ class PostgreSQLBackend:
             conn.commit()
 
     def delete_workstream(self, ws_id: str) -> bool:
-        from pebble.core.auth import bots_coordinator_scope
-
         with self._conn() as conn:
             # Refcount GC over every referenced blob (content-addressed ids are
             # global, so a deduped blob may be shared with another workstream —
@@ -1098,14 +1101,7 @@ class PostgreSQLBackend:
                 .where(workstreams.c.parent_ws_id == ws_id)
                 .values(parent_ws_id=None)
             )
-            conn.execute(
-                sa.delete(structured_memories).where(
-                    sa.and_(
-                        structured_memories.c.scope == "coordinator",
-                        structured_memories.c.scope_id == bots_coordinator_scope(ws_id),
-                    )
-                )
-            )
+            _delete_bots_memories(conn, [ws_id])
             result = conn.execute(sa.delete(workstreams).where(workstreams.c.ws_id == ws_id))
             conn.commit()
             return result.rowcount > 0

@@ -220,6 +220,9 @@ def can_grant_full_access(storage: _AccessStore, user_id: str) -> bool:
 #: ``full_access``.  On unless an administrator switched it off.
 AUTO_APPROVE_SETTING = "tools.auto_approve_requires_full_access"
 
+#: What somebody is told who may not delete a chat for good (``web_helpers.may_delete_chat``).
+NOT_YOURS_TO_DELETE = "Only the owner of the chat or an administrator can delete it"
+
 #: What somebody without the right is told.
 NEEDS_FULL_ACCESS = (
     "A chat that approves every step by itself (auto_approve) needs the extra right "
@@ -258,3 +261,14 @@ def can_use_instance_push(storage: _AccessStore, user_id: str) -> bool:
         return CAPABILITY_CODE_PUSH in set(storage.list_user_capabilities(user_id))
     except Exception:
         return False
+
+
+def is_own_account(
+    storage: Any, person: str, *, username: str = "", channel_type: str = "", channel_id: str = ""
+) -> bool:
+    """Whether a message to *username*, or to this account on Discord or Slack, reaches
+    only *person*, who may be ``""`` for nobody.  Raises if the database does not answer."""
+    if username:
+        return bool((storage.get_user_by_username(username) or {}).get("user_id") == person)
+    link = storage.get_channel_user(channel_type, channel_id) or {}
+    return bool(link.get("user_id") == person)

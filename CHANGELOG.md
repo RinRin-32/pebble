@@ -22,6 +22,26 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   from the older copy on the server, when that fails, is left to administrators. `bind_repo`
   lists the repositories one has registered oneself, for administrators all, and takes only
   `https://` and ssh addresses.
+- **A chat is deleted for good only by its owner or an administrator**, and only the owner takes
+  back messages that somebody else wrote, or sends them again. Everybody still does it with
+  their own. The page says
+  why if it does not work.
+- **`notify` asks before a message goes to anybody but the person whose turn it is.** To their
+  own linked accounts it goes out as before, and so it does to the targets set in a schedule.
+  A new chat can only be told to report to one's own
+  accounts, except by somebody with the right for schedules.
+- **The tools that read files ask outside the chat's own folder.** `read_file`, `search`,
+  `diff_file` and `open_preview` open the chat's checkout, the files of its skill and what the
+  chat wrote itself without asking, as before. For any other place the card shows the real
+  path. Nothing changes for an administrator alone in a chat and on the command line, except that
+  logins, keys and `/proc` are not opened for anybody. See `docs/tools.md`.
+- **What the owner of a chat allowed beforehand counts only in their own turns.** Full access,
+  "Always" and skills that approve by themselves do not answer for what somebody else writes in
+  the chat, nor for a watch in a chat where somebody else wrote: pebble asks. "Always" clicked
+  by somebody else counts for that person's own turns.
+- **Archiving and restoring skills needs the right to publish them,** or an administrator.
+- **`/metrics` names only chats that everybody may read.** Those in a private project are there
+  with their id and without a name.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is
   stored under the bots' own name stays, unused.
