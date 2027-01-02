@@ -53,6 +53,8 @@ for a turn that nobody wrote, such as a watch, in a chat where somebody else eve
 wrote, and for somebody else's message that is sent again. A chat where only the
 owner writes works as always, schedules and watches included.
 
+- **A coordinator's trust** (sending to its own children without asking) counts only in
+  the owner's turns too.
 - **Auto** has the same idea built in: it goes by the owner's own words.
 - **Not affected:** tool policies, Smart Approvals, and a server started with
   `--skip-permissions` (or `tools.skip_permissions`), since they hold for everybody.

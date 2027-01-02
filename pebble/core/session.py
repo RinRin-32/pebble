@@ -6477,6 +6477,10 @@ class ChatSession:
                 return True  # the bots' own chat, whoever they pass a message on for
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
             return bool(whose) and whose == owner
+        return self._only_this_one_wrote(owner)
+
+    def _only_this_one_wrote(self, owner: str) -> bool:
+        """Whether nobody but *owner* ever wrote in the chat.  No if that is not sure."""
         self._recompute_shared_state()
         others = self._others_wrote or any(s != owner for s in self._known_senders)
         return self._db_senders_loaded and not others
@@ -13873,10 +13877,11 @@ class ChatSession:
         header = f"\u2699 send_to_workstream {ws_id}: {preview_line}"
         preview_body = f"{DIM}{textwrap.indent(approval_text.shown(message), '    ')}{RESET}"
         # Trust only relaxes own-subtree sends; foreign ws_ids always
-        # prompt for approval even under trust.
+        # prompt for approval even under trust.  And only in the owner's turns: the child
+        # takes the message for the owner's.
         needs_approval = True
         trust_auto_approved = False
-        if self._trust_send and self._coord_client._is_own_subtree(ws_id):
+        if self._trust_send and self._coord_client._is_own_subtree(ws_id) and self._owners_turn():
             needs_approval = False
             trust_auto_approved = True
         return {
