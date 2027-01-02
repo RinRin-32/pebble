@@ -11,8 +11,6 @@ import pytest
 
 from pebble.channels._formatter import IN_PEBBLE, NEEDS_LINK
 from pebble.channels._routing import PolicyVerdict
-from pebble.channels.discord.bot import TurnstoneBot
-from pebble.channels.discord.cog import MessageCog
 from pebble.channels.slack.bot import TurnstoneSlackBot
 from pebble.core.auth import CHANNEL_GATEWAY, hash_token
 from pebble.core.storage import get_storage
@@ -38,6 +36,9 @@ def test_a_link_needs_a_token_that_still_counts(
         asyncio.run(bot._handle_link("C1", "1", "word"))
         found = store.get_channel_user("slack", "1")
     else:
+        pytest.importorskip("discord")
+        from pebble.channels.discord.cog import MessageCog
+
         cog: Any = MessageCog.__new__(MessageCog)
         cog.ts = SimpleNamespace(storage=store)
         cog._allow_link_attempt = lambda _id: True
@@ -68,6 +69,9 @@ CARDS = [
 @pytest.mark.parametrize("child", [False, True])
 @pytest.mark.parametrize(("items", "says"), CARDS)
 def test_the_discord_card(items: list[dict[str, Any]], says: str, child: bool) -> None:
+    pytest.importorskip("discord")
+    from pebble.channels.discord.bot import TurnstoneBot
+
     bot: Any = SimpleNamespace(
         router=SimpleNamespace(
             send_approval=AsyncMock(),
