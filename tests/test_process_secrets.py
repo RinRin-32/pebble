@@ -366,7 +366,7 @@ class TestPublishWork:
         )
         monkeypatch.setattr(publish, "current_branch", lambda *_: self.branch)
         monkeypatch.setattr(publish, "pending_changes", lambda *_: "")
-        monkeypatch.setattr(publish, "push_branch", lambda *a: self.pushed.append(a[2:]))
+        monkeypatch.setattr(publish, "push_branch", lambda *a, **_more: self.pushed.append(a[2:]))
         return _make_session()
 
     def test_the_card_names_the_branch(self, session: Any) -> None:

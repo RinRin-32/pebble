@@ -249,7 +249,7 @@ class TestPushFromMirrorWorktree:
         )
 
         cred = ResolvedCredential(token="", host="github.com", login="", source="none")
-        push_branch(wt, cred, "pebble/x", str(origin))
+        push_branch(wt, cred, "pebble/x", str(origin), computers_login=True)
 
         assert git("--git-dir", str(origin), "rev-parse", "pebble/x") == git(
             "rev-parse", "HEAD", cwd=wt

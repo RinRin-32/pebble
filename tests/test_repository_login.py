@@ -9,13 +9,14 @@ import json
 import os
 import subprocess
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 import pytest
 
-from pebble.core import git_identity, workspace
+from pebble.core import git_identity, git_proxy, publish, workspace
 from pebble.core.env import scrubbed_env
 from pebble.core.git_identity import ResolvedCredential
 from pebble.core.git_proxy import GitAccess
@@ -24,7 +25,6 @@ from tests._session_helpers import make_session
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 URL = "https://example.com/team/plans.git"
 
@@ -133,6 +133,8 @@ NO_ADDRESSES = [
     "ext::https://github.com/o/r.git",
     "--upload-pack=id",
     "https://",
+    "https://github.com:443/o/r",
+    "https://github.com:0443/o/r.git",
     "https:///workspace/ws/a1",
     "https://-x/o/r",
     "ssh://-oProxyCommand=id/r",
@@ -286,3 +288,70 @@ def test_nobody_is_not_the_instance(tmp_db: Any, monkeypatch: pytest.MonkeyPatch
         with workspace.acting_user("", get_storage(), computers_login=allowed):
             workspace._git("--version")
     assert used == ["", "instance"]
+
+
+ELSEWHERE = [
+    "https://git.example/o/r.git",
+    "git@github.com:o/r.git",
+    "ssh://git@github.com/o/r.git",
+    "https://github.com:443/o/r",  # bound before this was refused
+]
+
+
+@pytest.mark.parametrize("url", ["https://github.com/o/r.git", *ELSEWHERE])
+@pytest.mark.parametrize("person", ["bob", "root"])
+def test_publishing_with_the_login_of_the_computer(
+    remote: dict[str, bool], monkeypatch: pytest.MonkeyPatch, url: str, person: str
+) -> None:
+    """Only an administrator pushes to where their own login does not count."""
+    get_storage().create_repo({"repo_id": "p1", "name": "p", "git_url": url, "created_by": "root"})
+    said, ws_id = _bind("root", repo="plans")
+    get_storage().save_workstream_config(ws_id, {"repo_id": "p1"})
+    chat = make_session(user_id=person, node_id="n1", ws_id=ws_id)
+    chat.ui = MagicMock()
+    own = ResolvedCredential("token", "github.com", person, "user")
+    monkeypatch.setattr(chat, "_publish_credential", lambda: own)
+    monkeypatch.setattr(workspace, "check_worktree", lambda *_args: None)
+    pushed: list[tuple[str, bool]] = []
+    real = git_proxy.git_access
+
+    @contextlib.contextmanager
+    def access(cred: Any, repo_url: str, **more: Any) -> Iterator[GitAccess]:
+        if repo_url:
+            pushed.append((repo_url, more["computers_login"]))
+            raise publish.PublishError("stop here")
+        with real(cred, repo_url, **more) as given:
+            yield given
+
+    monkeypatch.setattr(publish, "git_access", access)
+    call = {"id": "c1", "function": {"name": "publish_work", "arguments": '{"action": "push"}'}}
+    item = chat._prepare_tool(call)
+    said = item["execute"](item)[1]
+    goes = person == "root" or url not in ELSEWHERE
+    assert pushed == ([(url, person == "root")] if goes else []), said
+    assert ("stop here" if goes else "Only an administrator") in said
+
+
+@pytest.mark.parametrize("where", ["global", "xdg", "system", "netrc", "askpass"])
+def test_whoever_forgets_to_say_gets_none(tmp_db: Any, asked_for_a_login: Any, where: str) -> None:
+    asked_for_a_login.knows(where)
+    own = ResolvedCredential("token", "github.com", "bob", "user")
+    with git_proxy.git_access(own, asked_for_a_login.url, push=True) as access:
+        subprocess.run(
+            ["git", "ls-remote", asked_for_a_login.url], env=access.env, capture_output=True
+        )
+    assert not asked_for_a_login.came
+
+
+def test_committing_keeps_the_settings_of_the_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A filter for big files is one of them."""
+    seen: list[dict[str, Any]] = []
+
+    @contextlib.contextmanager
+    def access(_cred: Any, _url: str, **more: Any) -> Iterator[GitAccess]:
+        seen.append(more)
+        yield GitAccess(dict(os.environ), str)
+
+    monkeypatch.setattr(publish, "git_access", access)
+    publish._run(["git", "--version"], cwd=Path("."), cred=ResolvedCredential("", "", "", "none"))
+    assert seen[0]["computers_login"] is True

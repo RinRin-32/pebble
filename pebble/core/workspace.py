@@ -315,13 +315,16 @@ def separate_all_mirrors() -> None:
 
 
 #: https://host/path, ssh://name@host/path or name@host:path.  Nothing that git takes for a folder
-#: on this machine, an option or another program (``ext::``).
+#: on this machine, an option or another program (``ext::``).  Not with ``:443``: the login for
+#: a host goes by its name alone.
 _REPO_ADDRESS = re.compile(
-    r"(?:https://|ssh://(?:[A-Za-z0-9_][\w.-]*@)?)[A-Za-z0-9][\w.-]*(?::\d+)?/[^\s\\]+"
+    r"(?:https://|ssh://(?:[A-Za-z0-9_][\w.-]*@)?)[A-Za-z0-9][\w.-]*(?::(?!0*443/)\d+)?/[^\s\\]+"
     r"|[A-Za-z0-9_][\w.-]*@[A-Za-z0-9][\w.-]*:[^\s\\:-][^\s\\]*",
     re.ASCII,
 )
-NOT_AN_ADDRESS = "only https:// and ssh addresses of a repository can be bound"
+NOT_AN_ADDRESS = (
+    "only https:// and ssh addresses of a repository can be bound, without the usual port 443"
+)
 NOT_BY_SSH = (
     "an ssh address is fetched with the key of the computer pebble runs on, which is for "
     "administrators. Use the https:// address, which goes with your own login"

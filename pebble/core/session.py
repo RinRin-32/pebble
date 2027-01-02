@@ -19469,7 +19469,13 @@ class ChatSession:
                         "and a commit needs a message describing them."
                     )
                 sha = publish.commit_all(cwd, cred, message)
-            publish.push_branch(cwd, cred, branch, item["repo_url"])
+            publish.push_branch(
+                cwd,
+                cred,
+                branch,
+                item["repo_url"],
+                computers_login=self._controls_the_computer(),
+            )
         except Exception as exc:
             return _fail(f"Error publishing: {exc}")
 
@@ -19716,7 +19722,10 @@ class ChatSession:
             log.debug("dispatch.full_access_unreadable", exc_info=True)
 
         def _run(model: str) -> AgentResult:
-            with git_access(_cred, _repo_url, push=True, base_env=agent_cli_env()) as access:
+            # The agent needs the computer's home: its own login is there.
+            with git_access(
+                _cred, _repo_url, push=True, base_env=agent_cli_env(), computers_login=True
+            ) as access:
                 return run_agent(
                     adapter,
                     item["task"] + _GH_NOTE,
