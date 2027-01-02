@@ -135,6 +135,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Added
 
+- **Give your agent a name**, in the settings under General. Your chats show it above answers,
+  in the message box, while it thinks and in voice mode, on all your devices, and the agent
+  answers to it. Everybody sees their own. Approvals, rights and logs never use it, and pebble
+  itself stays pebble. Apps can read and set it: `/v1/api/agent-name`.
 - **Projects and personas in the settings.** A page for each project with its people and what
   is in it, and one for each persona with its text and what it may use; the old pages are gone.
   Members with the right to change projects can rename one now. Before, the page also sent who

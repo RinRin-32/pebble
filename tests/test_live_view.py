@@ -45,6 +45,7 @@ globalThis.fetch = async (url) => { const own = String(url).endsWith("/computer"
   const a = (own && answers.shift()) || { status: 404 };
   return { status: a.status || 200, ok: !a.status, headers: { get: () => null }, json: async () => a }; };
 const L = await import("%(live)s");
+const { setAgentName } = await import(new URL("agent_name.js", "%(live)s").href);
 const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height });
 let area = box(0, 40, 1000, 700), cards = [], side = "shown", sides = [], stopped = 0;
 const el = (rect) => { const e = new FakeElement("div"); e.getBoundingClientRect = typeof rect === "function" ? rect : () => rect; return e; };
@@ -291,6 +292,18 @@ w.stopFrom.disabled = true; stops.forEach((s) => s()); w.stopBtn.click(); eq(sto
 w.release(); eq([w.pane.contains(w.root), w.pane.contains(w.backBtn)], [false, false], "gone with the chat");
 """,
             id="stop",
+        ),
+        pytest.param(
+            """
+globalThis.Event = class { constructor(type) { this.type = type; } };
+doc.documentElement = { toggleAttribute() {}, style: { setProperty() {} } };
+doc.querySelectorAll = () => [w.stopBtn].filter((b) => b.hasAttribute("data-names-agent"));
+const w = make(), says = () => [w.stopBtn.getAttribute("aria-label"), w.stopBtn.title];
+eq(says(), ["Stop the agent", "Stop the agent"], "without a name");
+setAgentName("Mika"); eq(says(), ["Stop Mika", "Stop Mika"], "a name that comes later");
+setAgentName(""); eq(says(), ["Stop the agent", "Stop the agent"], "and goes again");
+""",
+            id="the agent's name on stop",
         ),
     ],
 )

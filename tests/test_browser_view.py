@@ -695,8 +695,10 @@ def test_the_token_is_set_up_with_the_installation(tmp_path: Path) -> None:
 
     root = SHARED.parent.parent
     services = yaml.safe_load((root / "compose.yaml").read_text(encoding="utf-8"))["services"]
-    both = [services[n]["environment"]["PEBBLE_BROWSER_TOKEN"] for n in ("node-1", "browser")]
-    assert both == ["${PEBBLE_BROWSER_TOKEN:-}"] * 2
+    # The console asks for the saved logins itself.
+    need = ("node-1", "console", "browser")
+    tokens = [services[n]["environment"]["PEBBLE_BROWSER_TOKEN"] for n in need]
+    assert tokens == ["${PEBBLE_BROWSER_TOKEN:-}"] * 3
     script = (root / "run.sh").read_text(encoding="utf-8").replace('\nmain "$@"', "")
     ports = "pick_caddy_port() { echo 1; }; pick_pg_port() { echo 2; }"
     subprocess.run(
@@ -1057,7 +1059,7 @@ def test_the_console_relays_as_the_user(container: Any) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_marks_land_on_the_picture_or_nowhere(tmp_path: Path) -> None:
-    for name in ("browser_view", "browser_input", "redact_credentials"):
+    for name in ("browser_view", "browser_input", "redact_credentials", "agent_name"):
         shutil.copy(SHARED / f"{name}.js", tmp_path / f"{name}.js")
     (tmp_path / "package.json").write_text('{"type":"module"}')
     code = f"""
