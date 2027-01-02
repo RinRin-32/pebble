@@ -7,12 +7,12 @@ from typing import Any
 
 import pytest
 
-from pebble.core.auth import CHANNEL_GATEWAY
+from pebble.core.auth import CHANNEL_GATEWAY, JWT_AUD_SERVER, create_jwt
 from pebble.core.storage import get_storage
 from pebble.core.workstream import WorkstreamKind
 from tests.test_memory_person import _open, _turn, _watch_fires, _wrote
 from tests.test_memory_person import chat as _chat
-from tests.test_server_authz import _auth
+from tests.test_server_authz import _TEST_JWT_SECRET, _auth, _FakeSession
 from tests.test_server_authz import app_client as _app_client
 
 chat, app_client = _chat, _app_client  # fixtures; the chat is alice's
@@ -137,7 +137,15 @@ def test_a_target_set_by_a_person(app_client: Any, monkeypatch: Any) -> None:
         {"channel_type": "discord", "user_id": "8"},
     ]
     body = {"name": "x", "user_id": "alice", "notify_targets": targets}
-    made = client.post("/v1/api/workstreams/new", json=body, headers=SCHEDULER).json()["ws_id"]
+    token = create_jwt(  # as the console's scheduler
+        "scheduler",
+        frozenset({"read", "write", "service"}),
+        "console",
+        _TEST_JWT_SECRET,
+        audience=JWT_AUD_SERVER,
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    made = client.post("/v1/api/workstreams/new", json=body, headers=headers).json()["ws_id"]
     session = _open(ws_id=made)
     assert not _asks(session, **_account("7")) and not _asks(session, **_account("8"))
     assert _asks(session, **_account("9"))
@@ -159,8 +167,15 @@ def _wrote_in(ws_id: str, person: str) -> None:
     get_storage().save_message(ws_id, "user", "hi", meta=json.dumps({"sender": person}))
 
 
-def test_a_target_of_a_skill_asks(app_client: Any) -> None:
-    client, _mgr = app_client
+def test_a_target_of_a_skill_asks(app_client: Any, monkeypatch: Any) -> None:
+    monkeypatch.setattr(_FakeSession, "_save_config", lambda _self: None, raising=False)
+    client, mgr = app_client
     _people()
-    made = client.post("/v1/api/workstreams/new", json={"name": "x"}, headers=MAKER)
-    assert "report_to" not in get_storage().load_workstream_config(made.json()["ws_id"])
+    told = '[{"channel_type": "discord", "channel_id": "7"}]'
+    get_storage().create_prompt_template(
+        "t1", "s", "general", "text", "[]", False, "", "alice", notify_on_complete=told
+    )
+    body = {"name": "x", "skill": "s"}
+    made = client.post("/v1/api/workstreams/new", json=body, headers=MAKER).json()["ws_id"]
+    assert mgr.get(made).notify_targets == told  # told when it is done, as before
+    assert _asks(_open(ws_id=made), **_account("7"))
