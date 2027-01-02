@@ -6430,10 +6430,14 @@ class ChatSession:
         A service is nobody, but it can say for whom it passes a message on.
         A coordinator has no memories of a person; its own belong to its owner.
         """
-        from pebble.core.auth import CHANNEL_GATEWAY
-
         if self._kind == WorkstreamKind.COORDINATOR:
             return self._user_id or ""
+        return self._turn_person()
+
+    def _turn_person(self) -> str:
+        """Whose turn it is, also in a coordinator.  ``""`` if that is nobody or not sure."""
+        from pebble.core.auth import CHANNEL_GATEWAY
+
         if self._acting_user_id and not self._automatic:
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
         else:
@@ -10956,13 +10960,20 @@ class ChatSession:
         base = self._workspace_cwd()
         return os.path.join(base, expanded) if base else expanded
 
+    def _reads_everywhere(self) -> bool:
+        """Whether this is the turn of an administrator, who controls the machine anyway, or
+        the command line without any login."""
+        if not self._user_id and not self._acting_user_id:
+            return not self._node_id
+        from pebble.core.auth import user_has_permission
+
+        person = self._person_or_owner()
+        return bool(person) and user_has_permission(person, "admin.users")
+
     def _own_folders(self) -> list[str]:
-        """What the reading tools open without asking: the chat's checkout, the files of
-        its skill, and what it wrote itself.  On the command line also the current folder."""
-        found = [self._workspace_cwd() or "", self._skill_resources_dir or "", *self._written]
-        if not self._node_id and not self._user_id:
-            found.append(os.getcwd())
-        return found
+        """What the reading tools open without asking for everybody: the chat's checkout,
+        the files of its skill, and what it wrote itself."""
+        return [self._workspace_cwd() or "", self._skill_resources_dir or "", *self._written]
 
     def _guard_paths(self, item: dict[str, Any]) -> dict[str, Any]:
         """Ask before a file outside the chat's own folders is read, and say where it is."""
@@ -10977,7 +10988,7 @@ class ChatSession:
                 return item
         folders = self._own_folders()
         outside = [path for path in real.values() if not file_access.own(path, folders)]
-        if outside:
+        if outside and not self._reads_everywhere():
             item["needs_approval"] = True
             item["outside"] = outside  # the judge is shown where it is too
             rows = "\n".join(f"    {path}" for path in outside)
