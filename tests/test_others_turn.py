@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 from typing import Any
 
 import pytest
@@ -11,6 +13,7 @@ from pebble.core import full_access
 from pebble.core.auth import CHANNEL_GATEWAY
 from pebble.core.session_ui_base import SessionUIBase
 from pebble.core.storage import get_storage
+from pebble.core.workstream import WorkstreamKind
 from tests.test_memory_person import CHAT, _open, _turn, _watch_fires, _wrote
 from tests.test_memory_person import chat as _chat
 from tests.test_server_authz import _auth
@@ -234,3 +237,46 @@ def test_whose_pane_it_is(chat: Any, monkeypatch: Any) -> None:
     shell = _open(user_id="")
     monkeypatch.setattr(type(get_storage()), "get_workstream", lambda *_a: 1 / 0)
     assert not shell.owns_pane("alice") and not shell.owns_pane("")
+
+
+@pytest.mark.parametrize("how", ALLOWED)
+def test_through_a_coordinator_to_its_child(app_client: Any, monkeypatch: Any, how: str) -> None:
+    """Trust sends the owner's words on without asking, and the child takes them for theirs."""
+    client, mgr = app_client
+    child = mgr.create(user_id="alice", name="child")
+    child.ui, child.session = _allow(how, child.id), _open(ws_id=child.id)
+    child.session.ui = child.ui
+    ran: list[bool] = []
+
+    def send(_message: str, **_more: Any) -> None:
+        ran.append(child.ui.approve_tools([_call(child.session)])[0])
+
+    child.session.send = send
+
+    class Client:
+        def _is_own_subtree(self, ws_id: str) -> bool:
+            return ws_id == child.id
+
+        def emit_audit(self, *_a: Any) -> None:
+            pass
+
+        def send(self, ws_id: str, message: str) -> dict[str, Any]:
+            url, count = f"/v1/api/workstreams/{ws_id}/send", len(ran)
+            got = client.post(url, json={"message": message}, headers=_auth("alice"))
+            assert got.status_code == 200, got.text
+            until = time.monotonic() + 5
+            while len(ran) == count and time.monotonic() < until:
+                time.sleep(0.01)
+            return {"status": "ok"}
+
+    coordinator = _open(ws_id="c0" * 16, kind=WorkstreamKind.COORDINATOR, coord_client=Client())
+    coordinator.ui = SessionUIBase(ws_id="c0" * 16, user_id="alice")
+    coordinator.set_trust_send(True)
+    args = json.dumps({"ws_id": child.id, "message": "go on"})
+    call = {"id": "c9", "function": {"name": "send_to_workstream", "arguments": args}}
+    for person, ran_then in (("alice", [True]), ("bob", [True]), ("alice", [True, True])):
+        _turn(coordinator, person)
+        item = coordinator._prepare_guarded(call)
+        if coordinator.ui.approve_tools([item])[0]:
+            item["execute"](item)
+        assert ran == ran_then, person

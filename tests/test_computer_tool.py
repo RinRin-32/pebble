@@ -515,7 +515,8 @@ def test_only_the_owner_can_say_yes(
     gate.start()
     while ui.find_approval_cycle() is None:
         pass
-    ws = SimpleNamespace(ui=ui)
+    session = SimpleNamespace(owns_pane=lambda person: person == "ann")
+    ws = SimpleNamespace(ui=ui, session=session)
     cfg = SessionEndpointConfig(
         permission_gate=None,
         manager_lookup=lambda request: (SimpleNamespace(get=lambda ws_id: ws), None),  # type: ignore[arg-type,return-value]
@@ -538,7 +539,8 @@ def test_only_the_owner_can_say_yes(
     try:
         response = asyncio.run(make_approve_handler(cfg)(request))
         assert response.status_code == status
-        assert ui.auto_approve_tools == ({"bash"} if item else set())
+        assert not ui.auto_approve_tools  # "Always" of bob is for his own turns
+        assert ui.always_by == ({"bob": {"bash"}} if item else {})
     finally:
         ui.resolve_all_approvals(False)
         gate.join(5)

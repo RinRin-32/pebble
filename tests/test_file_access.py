@@ -9,6 +9,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import sqlalchemy as sa
 
 from pebble.core import file_access
 from pebble.core.preview import resolve_preview_kind
@@ -203,15 +204,46 @@ def _may_read(session: Any, space: Path) -> bool:
     return _posture(_call(session, "read_file", space / "shared.txt")) == "opens"
 
 
+def _said(ws_id: str, person: str) -> None:
+    get_storage().save_message(ws_id, "user", "hi", meta=json.dumps({"sender": person}))
+
+
 @pytest.mark.parametrize("administrator", ["alice", "bob"])
 def test_the_turn_of_an_administrator(space: Path, administrator: str) -> None:
     _administrator(administrator)
     chat = _chat()
-    assert _may_read(chat, space) is (administrator == "alice")  # nobody wrote: the owner's
-    for person in ("bob", "alice", "bob"):
-        _turn(chat, person)
-        assert _may_read(chat, space) is (person == administrator), person
-    chat.memory_user = ""  # a second person has joined in
+    alone = administrator == "alice"  # whose chat it is
+    assert _may_read(chat, space) is alone  # nobody wrote: the owner's
+    _turn(chat, "alice")
+    assert _may_read(chat, space) is alone
+    _turn(chat, "bob")
+    assert not _may_read(chat, space)
+
+
+@pytest.mark.parametrize("written_back", [False, True])
+def test_an_administrator_where_somebody_else_wrote(space: Path, written_back: bool) -> None:
+    """Their words may ask for the file, and they would read the answer."""
+    _administrator("alice")
+    _said(CHAT, "bob")
+    chat = _chat()
+    if written_back:  # taken back since
+        get_storage().save_workstream_config(CHAT, {"others_wrote": "1"})
+        with get_storage()._conn() as conn:
+            conn.execute(sa.text("DELETE FROM conversations"))
+            conn.commit()
+    _turn(chat, "alice")
+    assert not _may_read(chat, space)
+
+
+def test_an_administrator_in_a_chat_of_somebody_else(space: Path) -> None:
+    """Also brought into their own pane, and with only their own words in it."""
+    _administrator("alice")
+    get_storage().register_workstream(OTHER, user_id="bob")
+    _said(OTHER, "alice")
+    chat = _chat()
+    _turn(chat, "alice")
+    assert _may_read(chat, space) and chat.resume(OTHER)
+    _turn(chat, "alice")
     assert not _may_read(chat, space)
 
 
@@ -232,3 +264,35 @@ def test_a_watch_of_an_administrator(
         chat._reset_shared_state()
     _watch_fires(chat, monkeypatch)
     assert _may_read(chat, space) is not others
+
+
+def _write(chat: Any, path: Path) -> None:
+    args = {"path": str(path), "content": "one\n"}
+    call = {"id": "c1", "function": {"name": "write_file", "arguments": json.dumps(args)}}
+    item = chat._prepare_guarded(call)
+    item["execute"](item)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_link_in_the_place_of_a_written_file(space: Path, tool: str) -> None:
+    chat, note = _chat(), space / "note.txt"
+    theirs = space / "ws" / OTHER
+    for target in (theirs / "notes.txt", theirs):
+        _write(chat, note)
+        assert _posture(_call(chat, tool, note)) == "opens"
+        note.unlink()
+        note.symlink_to(target)
+        for path in (note, target, theirs / "notes.txt"):
+            assert _posture(_call(chat, tool, path)) == "asks", path
+        note.unlink()
+    note.mkdir()  # nor a folder in its place
+    (note / "more.txt").write_text("words\n")
+    assert _posture(_call(chat, tool, note / "more.txt")) == "asks"
+
+
+def test_a_link_in_the_place_of_the_checkout(space: Path) -> None:
+    chat, own = _chat(), space / "ws" / CHAT
+    assert _posture(_call(chat, "read_file", own / "notes.txt")) == "opens"
+    own.rename(space / "gone")
+    own.symlink_to(space / "ws" / OTHER)
+    assert _posture(_call(chat, "read_file", own / "notes.txt")) == "asks"

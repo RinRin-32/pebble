@@ -1928,7 +1928,9 @@ class ChatSession:
         self._apply_persona_snapshot(persona_snapshot)
         self._title_generated = False
         self._read_files: set[str] = set()
-        self._written: set[str] = set()  # files this chat wrote, by their real path
+        # Files this chat wrote, by their real path then.  Only compared as they stand here:
+        # a link in the place of one leads to another file.
+        self._written: set[str] = set()
         # Session-monotonic run counter for sub-agent id minting (see
         # ``_run_agent``): the parent call id alone can repeat across runs (a
         # local provider reuses per-response ids for the PARENT task_agent
@@ -6479,6 +6481,10 @@ class ChatSession:
                 return True  # the bots' own chat, whoever they pass a message on for
             whose = self._acting_user_id if self.memory_user is None else self.memory_user
             return bool(whose) and whose == owner
+        return self._only_this_one_wrote(owner)
+
+    def _only_this_one_wrote(self, owner: str) -> bool:
+        """Whether nobody but *owner* ever wrote in the chat.  No if that is not sure."""
         self._recompute_shared_state()
         others = self._others_wrote or any(s != owner for s in self._known_senders)
         return self._db_senders_loaded and not others
@@ -11016,19 +11022,27 @@ class ChatSession:
         return os.path.join(base, expanded) if base else expanded
 
     def _reads_everywhere(self) -> bool:
-        """Whether this is the turn of an administrator, who controls the machine anyway, or
-        the command line without any login."""
+        """Whether an administrator, who controls the machine anyway, is alone in a chat of
+        their own, or it is the command line without any login.
+
+        Alone, since somebody else's words may have asked for the file, and they would read
+        what is said about it.
+        """
         if not (self._user_id or self._acting_user_id or self._node_id):
             return True
         from pebble.core.auth import user_has_permission
 
-        person = self._person_or_owner()
-        return bool(person) and user_has_permission(person, "admin.users")
+        owner = self._person_or_owner()
+        return (
+            user_has_permission(owner, "admin.users")
+            and self._belongs_to(owner)
+            and self._only_this_one_wrote(owner)
+        )
 
     def _own_folders(self) -> list[str]:
-        """What the reading tools open without asking for everybody: the chat's checkout,
-        the files of its skill, and what it wrote itself."""
-        return [self._workspace_cwd() or "", self._skill_resources_dir or "", *self._written]
+        """What the reading tools open without asking for everybody: the chat's checkout
+        and the files of its skill.  And what it wrote itself (``_written``)."""
+        return [self._workspace_cwd() or "", self._skill_resources_dir or ""]
 
     def _guard_paths(self, item: dict[str, Any]) -> dict[str, Any]:
         """Ask before a file outside the chat's own folders is read, and say where it is."""
@@ -11042,7 +11056,11 @@ class ChatSession:
                 self._current_read_files.discard(path)
                 return item
         folders = self._own_folders()
-        outside = [path for path in real.values() if not file_access.own(path, folders)]
+        outside = [
+            path
+            for path in real.values()
+            if path not in self._written and not file_access.own(path, folders)
+        ]
         if outside and not self._reads_everywhere():
             item["needs_approval"] = True
             item["outside"] = outside  # the judge is shown where it is too
@@ -13876,10 +13894,11 @@ class ChatSession:
         header = f"\u2699 send_to_workstream {ws_id}: {preview_line}"
         preview_body = f"{DIM}{textwrap.indent(approval_text.shown(message), '    ')}{RESET}"
         # Trust only relaxes own-subtree sends; foreign ws_ids always
-        # prompt for approval even under trust.
+        # prompt for approval even under trust.  And only in the owner's turns: the child
+        # takes the message for the owner's.
         needs_approval = True
         trust_auto_approved = False
-        if self._trust_send and self._coord_client._is_own_subtree(ws_id):
+        if self._trust_send and self._coord_client._is_own_subtree(ws_id) and self._owners_turn():
             needs_approval = False
             trust_auto_approved = True
         return {
