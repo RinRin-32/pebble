@@ -28,13 +28,25 @@ Each memory has three dimensions:
 
 | Scope         | Visibility                                                      |
 |---------------|-----------------------------------------------------------------|
-| `global`      | Visible to all workstreams and users                            |
+| `global`      | Visible to all workstreams and users; saving and deleting needs the right `admin.memories` |
 | `workstream`  | Visible only within the originating workstream                  |
-| `user`        | Follows the authenticated user across workstreams               |
+| `user`        | The person whose turn it is, in all workstreams                 |
 | `coordinator` | Coordinator sessions only; follows the user across coordinators |
 
 A memory's identity is the tuple `(name, scope, scope_id)`. Saving a memory
 with the same identity upserts -- updating content while preserving the ID.
+
+In a shared workstream the `user` scope means whoever wrote the message that
+is being answered, not the owner of the workstream: the agent sees and saves
+that person's memories, and the system text changes with the person. What the
+agent then says stands in the chat, where the others can read it. A turn that
+nobody wrote (a watch, a schedule, a coordinator's child) works with the
+memories of the owner, but with nobody's if somebody else ever wrote there.
+
+The agent changes a `global` memory only in a turn that somebody with
+`admin.memories` wrote themselves, and asks that person each time, also with
+"always allow", Auto and full access. Through the API only the owner of a
+workstream, or somebody with `admin.memories`, saves and deletes there.
 
 ### Coordinator scope
 
@@ -130,7 +142,7 @@ Store or update a memory.
 | `content`     | yes      | --          | Memory content (max `max_content` chars) |
 | `description` | no       | `""`        | Short description for relevance matching |
 | `type`        | no       | `"project"` | One of: user, project, feedback, reference |
-| `scope`       | no       | `"global"`  | One of: global, workstream, user         |
+| `scope`       | no       | project or `"user"` | One of: global, workstream, user, project. The default is the attached project if it can be written |
 
 ### search
 
@@ -167,7 +179,7 @@ Remove a memory by name.
 | Parameter  | Required | Default    | Description              |
 |------------|----------|------------|--------------------------|
 | `name`     | yes      | --         | Memory name to delete    |
-| `scope`    | no       | `"global"` | Scope of the memory      |
+| `scope`    | no       | all        | Without it the narrowest match: workstream, user, then global if the person may |
 
 ### list
 
@@ -261,7 +273,7 @@ Save or upsert a structured memory.
 | `content`    | string | yes      | --          | Memory content (max 65536 chars)     |
 | `description`| string | no       | `""`        | Short description for search ranking |
 | `type`       | string | no       | `"project"` | One of: user, project, feedback, reference |
-| `scope`      | string | no       | `"global"`  | One of: global, workstream, user     |
+| `scope`      | string | no       | `"user"`    | One of: global, workstream, user. `global` needs `admin.memories` |
 | `scope_id`   | string | no       | `""`        | Scope qualifier (auto-resolved for user scope) |
 
 **Response (created):** `201`
@@ -353,7 +365,7 @@ Delete a memory by name and scope.
 
 | Parameter  | Type   | Required | Default    | Description         |
 |------------|--------|----------|------------|---------------------|
-| `scope`    | string | no       | `"global"` | Scope of the memory |
+| `scope`    | string | no       | `"user"`   | Scope of the memory. `global` needs `admin.memories` |
 | `scope_id` | string | no       | `""`       | Scope qualifier     |
 
 **Response (success):** `200`
@@ -504,7 +516,6 @@ with TurnstoneServer("http://localhost:8080", token="tok_xxx") as client:
         "All endpoints use /v1/ prefix. JSON responses.",
         description="API design patterns",
         mem_type="project",
-        scope="global",
     )
     print(mem.memory_id)
 
@@ -517,7 +528,7 @@ with TurnstoneServer("http://localhost:8080", token="tok_xxx") as client:
     all_mems = client.list_memories(mem_type="feedback", limit=50)
 
     # Delete a memory
-    client.delete_memory("api_conventions", scope="global")
+    client.delete_memory("api_conventions")
 ```
 
 Console admin SDK:
@@ -555,7 +566,6 @@ const mem = await client.saveMemory({
   content: "All endpoints use /v1/ prefix. JSON responses.",
   description: "API design patterns",
   type: "project",
-  scope: "global",
 });
 
 // Search memories
@@ -569,7 +579,7 @@ const results = await client.searchMemories({
 const all = await client.listMemories({ type: "feedback", limit: 50 });
 
 // Delete a memory
-await client.deleteMemory("api_conventions", { scope: "global" });
+await client.deleteMemory("api_conventions");
 ```
 
 Console admin SDK:

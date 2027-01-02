@@ -135,6 +135,11 @@ def format_approval_request(items: list[dict[str, Any]]) -> tuple[str, bool]:
     return "\n".join(lines), whole
 
 
+def only_a_person(items: list[dict[str, Any]]) -> bool:
+    """Whether nothing set up beforehand may say yes: a bot then always shows the card."""
+    return any(item.get("every_time") for item in items)
+
+
 def _tool_name(item: dict[str, Any]) -> str:
     name = item.get("func_name") or item.get("approval_label")
     # Fallback: nested function.name (SDK / older format)

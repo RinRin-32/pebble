@@ -23,6 +23,16 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   not. The page says so.
   The overview of the cluster looks again every minute too. A pane that has gone on with
   another chat (`/resume`) is open to those who may read both.
+- **Only the owner of a chat changes its `/instructions` and its `/skill`.** They hold for
+  everybody who writes there.
+- **In a shared chat the agent works with the memories of whoever is writing**, not with those
+  of the chat's owner. This holds for the memory tool and for what it is told at the start.
+- **General memories are saved, changed and deleted only with the right `admin.memories`**, by
+  the agent and through the API, and each change is in the audit log. The agent asks each time.
+  Existing ones stay. In a chat only its owner saves through the API, or somebody with the right.
+  The API and both SDKs now save and delete for the person themselves if no `scope` is given;
+  before, that was `global`. An older Python SDK sends `global` by itself and then gets a 403
+  without the right: give it `scope="user"`.
 - **The memories API gives each person what they may see**: the general memories, their own,
   and those of a chat or project that they may open. This holds for listing, searching, saving
   and deleting. Without a `scope` it lists the general ones and one's own. An unknown chat is
@@ -41,6 +51,12 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
   pebble. The safety check gets the same arguments as the person. Apps can tell such a card
   by `complete: true` on its items. The card of a file change also says when the
   line break at the end is added, removed or missing.
+- **The Discord and Slack bots show the card of a call that only a person may approve**, such
+  as a click on your Mac, also with `--auto-approve`, a tool on their own list or a policy
+  that allows it.
+- **A chat keeps the positions it was told with its own data**, and a copy of it does too. So
+  it asks before it sends one on, however long the chat gets.
+- **Database errors in the log come without the values that were to be saved.**
 - **Starting a chat that approves every step (`auto_approve`) needs the extra right "Turn on
   full access".** Without it the answer is 403. **Check after the update:** schedules with
   "Auto-approve tool calls" stop running until the person who made them has the right (the

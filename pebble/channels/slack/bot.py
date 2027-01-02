@@ -35,7 +35,12 @@ from slack_bolt.async_app import AsyncApp
 from slack_sdk.web.async_client import AsyncWebClient
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
-from pebble.channels._formatter import TOO_LONG_TO_SHOW, chunk_message, whole_call
+from pebble.channels._formatter import (
+    TOO_LONG_TO_SHOW,
+    chunk_message,
+    only_a_person,
+    whole_call,
+)
 from pebble.channels._routing import (
     ChannelRouter,
     get_cycle_entry,
@@ -1111,7 +1116,7 @@ class TurnstoneSlackBot:
                 text=f"_Tool blocked by admin policy: {denied}_",
             )
             policy_handled = True
-        elif verdict.kind == "allow":
+        elif verdict.kind == "allow" and not only_a_person(event.items):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await self._client.chat_postMessage(
                 channel=slack_channel,
@@ -1120,9 +1125,13 @@ class TurnstoneSlackBot:
             )
             policy_handled = True
 
-        if not policy_handled and (
-            self._should_auto_approve(event)
-            or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+        if (
+            not policy_handled
+            and not only_a_person(event.items)
+            and (
+                self._should_auto_approve(event)
+                or (self.config.auto_approve and await self.router.auto_approves(ws_id))
+            )
         ):
             await self.router.send_approval(ws_id, cycle_id, approved=True)
             await self._client.chat_postMessage(

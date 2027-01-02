@@ -34,7 +34,10 @@ class _Login(BaseHTTPMiddleware):
         person = request.headers.get("x-person", "")
         scopes = {"read", "write"} | ({"service"} if person == "gateway" else set())
         request.state.auth_result = AuthResult(
-            user_id=person, scopes=frozenset(scopes), token_source="test", permissions=frozenset()
+            user_id=person,
+            scopes=frozenset(scopes),
+            token_source="test",
+            permissions=frozenset({"admin.memories"} if person == "root" else ()),
         )
         return await call_next(request)
 
@@ -54,17 +57,17 @@ def client(tmp_db: Any) -> TestClient:
     store.register_workstream(OPEN, user_id="alice")
     for number, (name, (scope, scope_id)) in enumerate(PLACES.items()):
         store.create_structured_memory(f"m{number}", name, "", "general", scope, scope_id, "a word")
-    return TestClient(
-        Starlette(
-            routes=[
-                Route("/m", list_memories),
-                Route("/m", save_memory, methods=["POST"]),
-                Route("/m/search", search_memories, methods=["POST"]),
-                Route("/m/{name}", delete_memory_endpoint, methods=["DELETE"]),
-            ],
-            middleware=[Middleware(_Login)],
-        )
+    app = Starlette(
+        routes=[
+            Route("/m", list_memories),
+            Route("/m", save_memory, methods=["POST"]),
+            Route("/m/search", search_memories, methods=["POST"]),
+            Route("/m/{name}", delete_memory_endpoint, methods=["DELETE"]),
+        ],
+        middleware=[Middleware(_Login)],
     )
+    app.state.workstreams = MagicMock(get=lambda _ws_id: None)  # no chat is loaded
+    return TestClient(app)
 
 
 def _read(client: TestClient, how: str, person: str, scope: str = "", scope_id: str = "") -> Any:
@@ -126,16 +129,20 @@ def test_not_there_and_not_allowed_look_the_same(client: TestClient) -> None:
         assert said[0].content == said[1].content
 
 
-@pytest.mark.parametrize("person", ["alice", "carol", "bob", "gateway", ""])
-def test_saving_and_deleting_in_a_chat(client: TestClient, person: str) -> None:
+@pytest.mark.parametrize(
+    ("person", "code"),
+    # carol may read the chat, but only its owner changes what it remembers.
+    [("alice", 201), ("carol", 403), ("bob", 404), ("gateway", 404), ("", 404)],
+)
+def test_saving_and_deleting_in_a_chat(client: TestClient, person: str, code: int) -> None:
     store = get_storage()
-    may = person in ("alice", "carol")
+    may = code == 201
     head = {"x-person": person}
     body = {"name": "new", "content": "x", "scope": "workstream", "scope_id": CLOSED}
-    assert client.post("/m", json=body, headers=head).status_code == (201 if may else 404)
+    assert client.post("/m", json=body, headers=head).status_code == code
     assert bool(store.get_structured_memory_by_name("new", "workstream", CLOSED)) is may
     path = f"/m/closed_chat?scope=workstream&scope_id={CLOSED}"
-    assert client.delete(path, headers=head).status_code == (200 if may else 404)
+    assert client.delete(path, headers=head).status_code == (200 if may else code)
     left = store.get_structured_memory_by_name("closed_chat", "workstream", CLOSED)
     assert bool(left) is not may
 
@@ -150,13 +157,15 @@ def test_nobody_saves_or_deletes_for_a_project_or_another_person(client: TestCli
     assert get_storage().get_structured_memory_by_name("alices", "user", "alice")
 
 
-def test_what_everybody_shares_still_works(client: TestClient) -> None:
+def test_what_everybody_shares_and_ones_own(client: TestClient) -> None:
+    head = {"x-person": "root"}
+    shared = {"name": "new", "content": "x", "scope": "global"}
+    assert client.post("/m", json=shared, headers=head).status_code == 201
+    assert client.delete("/m/new?scope=global", headers=head).status_code == 200
     head = {"x-person": "bob"}
-    assert client.post("/m", json={"name": "new", "content": "x"}, headers=head).status_code == 201
     own = {"name": "mine", "content": "x", "scope": "user"}
     assert client.post("/m", json=own, headers=head).json()["scope_id"] == "bob"
     assert client.delete("/m/mine?scope=user", headers=head).status_code == 200
-    assert client.delete("/m/new", headers=head).status_code == 200
 
 
 @pytest.mark.parametrize("look", ["get_workstream", "get_project"])

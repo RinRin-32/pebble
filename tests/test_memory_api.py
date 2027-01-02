@@ -188,7 +188,7 @@ class TestServerSaveMemory:
         assert data["name"] == "my_key"
         assert data["content"] == "my content"
         assert data["type"] == "general"
-        assert data["scope"] == "global"
+        assert (data["scope"], data["scope_id"]) == ("user", "test-user")
 
     def test_upsert(self, server_client):
         server_client.post(
@@ -386,7 +386,7 @@ class TestServerSearchMemories:
 class TestServerDeleteMemory:
     def test_delete(self, server_client, storage):
         _seed_memory(storage, "doomed")
-        r = server_client.delete("/v1/api/memories/doomed")
+        r = server_client.delete("/v1/api/memories/doomed?scope=global")
         assert r.status_code == 200
         assert r.json()["status"] == "ok"
 

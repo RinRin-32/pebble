@@ -313,16 +313,21 @@ def test_which_calls_carry_the_position(tool: str, args: Any, found: bool) -> No
 def test_a_memory_of_it_asks_unless_it_is_for_this_chat(
     session: Any, tmp_db: Any, scope: str | None, asks: bool, says: str
 ) -> None:
+    from pebble.core.storage import get_storage
+
+    get_storage().create_role("keeper", "keeper", "keeper", "admin.memories", False)
+    get_storage().assign_role("ann", "keeper")  # or "global" is refused
     save = {"action": "save", "name": "home", "content": "the user is at 35.6812, 139.7671"}
     save |= {"scope": scope} if scope else {}
-    assert not _prepare(session, "memory", **save)["needs_approval"]
+    general = scope == "global"  # which asks in any case
+    assert _prepare(session, "memory", **save)["needs_approval"] is general
     _run(session, **WHERE)
     item = _prepare(session, "memory", **save)
     assert item["needs_approval"] is asks and bool(item.get("every_time")) is asks
     if asks:
         assert says in item["preview"] and save["content"] in item["preview"]
     other = {**save, "content": "the user likes tea"}
-    assert not _prepare(session, "memory", **other)["needs_approval"]
+    assert _prepare(session, "memory", **other)["needs_approval"] is general
     find = {"action": "search", "query": "35.6812, 139.7671"}
     assert not _prepare(session, "memory", **find)["needs_approval"]
 
@@ -389,7 +394,7 @@ def test_long_answers_and_calls_are_quick() -> None:
     start = time.monotonic()
     told = places.positions_told("recall", table)
     assert len(told) > 19_000
-    assert not places.carries("bash", "200.5 " * 20_000, told)
+    assert not places.carries("bash", "200.5 " * 20_000, told[: places.MANY - 1])
     places.positions_told("recall", "1." + "1" * 200_000)
     assert time.monotonic() - start < 2
 
@@ -498,6 +503,92 @@ def test_a_compacted_chat_still_knows(session: Any, monkeypatch: pytest.MonkeyPa
     assert session._compact_messages()
     assert "Position:" not in str(session.messages)
     assert session._known_positions() == [(35.68124, 139.76712)]
+
+
+def test_it_still_knows_after_a_compaction_and_a_restart(tmp_db: Any, monkeypatch: Any) -> None:
+    from pebble.core.storage._registry import get_storage
+
+    monkeypatch.setattr(session_mod, "DeviceClient", _Devices)
+    store = get_storage()
+    for ws_id in ("ws-1", "ws-2", "ws-3"):
+        store.register_workstream(ws_id, user_id="ann")
+        store.save_message(ws_id, "user", "where am I?")
+
+    def opened(ws_id: str, source: str = "") -> Any:
+        s = make_session(user_id="ann", ws_id=ws_id)
+        s.person_writing = "ann"
+        assert s.resume(source or ws_id, fork=bool(source))
+        return s
+
+    def asks(s: Any) -> bool:
+        send = {"message": "35.6812, 139.7671", **TO}
+        return bool(_prepare(s, "notify", **send)["needs_approval"])
+
+    first = opened("ws-1")
+    assert not asks(first)
+    text = _run(first, **WHERE)
+    assert asks(first)
+    call = [{"id": "c", "type": "function", "function": {"name": "location", "arguments": "{}"}}]
+    store.save_message("ws-1", "assistant", "", tool_calls=json.dumps(call))
+    store.save_message("ws-1", "tool", text, tool_call_id="c")
+    store.save_message("ws-1", "assistant", "in Chiyoda")
+    store.save_workstream_config("ws-1", {"known_positions": ""})  # from before it was kept
+    again = opened("ws-1")
+    again._msg_tokens = [10] * len(again.messages)
+    monkeypatch.setattr(again, "_summarize_blocks", lambda *_a, **_k: "35.6812, 139.7671")
+    assert again._compact_messages() and asks(again)
+    last = opened("ws-1")
+    assert "Position:" not in str(last.messages) and asks(last)
+    assert asks(opened("ws-2", "ws-1")) and asks(opened("ws-2"))
+    last.handle_command("/new")
+    assert last._ws_id != "ws-1" and not asks(last)
+    assert "known_positions" not in store.load_workstream_config(last._ws_id)
+    assert last.resume("ws-3") and not asks(last)
+
+
+def test_a_chat_that_was_told_very_many_asks_each_time(tmp_db: Any, monkeypatch: Any) -> None:
+    from pebble.core.storage._registry import get_storage
+
+    monkeypatch.setattr(session_mod, "DeviceClient", _Devices)
+    store = get_storage()
+    store.register_workstream("ws-1", user_id="ann")
+    store.save_message("ws-1", "user", "where was I?")
+
+    def opened() -> Any:
+        s = make_session(user_id="ann", ws_id="ws-1")
+        s.person_writing = "ann"
+        assert s.resume("ws-1")
+        return s
+
+    def lunch(s: Any) -> Any:
+        return _prepare(s, "notify", message="lunch?", **TO)
+
+    def told(s: Any, rows: range) -> None:
+        apart = " and, a good deal further on, "  # or the end of one and the next are a pair
+        text = apart.join(f"{10 + i / 1000:.3f}, 20.123" for i in rows)
+        s._run_and_note("recall", lambda item: ("c", text), {})
+
+    s = opened()
+    _run(s, **WHERE)
+    told(s, range(places.MANY - 2))
+    assert len(s._known_positions()) == places.MANY - 1 and not lunch(s)["needs_approval"]
+    told(s, range(5000))
+    assert len(s._known_positions()) == places.MANY and lunch(s)["needs_approval"]
+    assert s._known_positions()[0] == (35.68124, 139.76712)
+    assert "more positions" in lunch(s)["preview"]
+    kept = store.load_workstream_config("ws-1")["known_positions"]
+    told(s, range(6000, 7000))
+    assert store.load_workstream_config("ws-1")["known_positions"] == kept
+    assert len(kept) < 50_000
+    assert lunch(opened())["needs_approval"]
+    store.save_workstream_config("ws-1", {"known_positions": f"{kept[:-1]}, [1, 9], [2, 9]]"})
+    assert len(opened()._known_positions()) == places.MANY
+    assert not places.carries("read_file", "{}", s._known_positions())
+
+
+@pytest.mark.parametrize("kept", ["", "x", "5", "[1]", '[["a", 2]]', "[[1, 2, 3]]", "[null]"])
+def test_a_stored_position_that_makes_no_sense_is_passed_over(kept: str) -> None:
+    assert places.restored(kept) == []
 
 
 # -- a coordinator and its chats, the knowledge base ---------------------------

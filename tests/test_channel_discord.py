@@ -519,6 +519,23 @@ class TestApprovalVerdictDisplay:
         _bind_ws_event_handlers(bot, TurnstoneBot)
         return bot
 
+    @pytest.mark.parametrize("policy", ["allow", "none"])
+    def test_what_only_a_person_may_approve_is_never_answered(self, policy):
+        from pebble.channels._routing import PolicyVerdict
+        from pebble.sdk.events import ApproveRequestEvent
+
+        bot = self._make_bot()
+        bot.router.send_approval = AsyncMock()
+        bot.router.evaluate_tool_policies = AsyncMock(return_value=PolicyVerdict(kind=policy))
+        bot._should_auto_approve = MagicMock(return_value=True)
+        bot._session_owners = {"ws-1": "u1"}
+        item = {"func_name": "computer", "call_id": "c", "needs_approval": True, "every_time": True}
+        thread = AsyncMock()
+        event = ApproveRequestEvent(ws_id="ws-1", cycle_id="cyc-1", items=[item])
+        _run(bot._on_ws_event("ws-1", thread, event))
+        bot.router.send_approval.assert_not_awaited()
+        assert "embed" in thread.send.call_args[1]
+
     def test_approval_with_heuristic_verdict(self):
         """ApproveRequestEvent items with verdict dicts add embed fields."""
         from pebble.sdk.events import ApproveRequestEvent

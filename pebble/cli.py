@@ -176,7 +176,7 @@ class TerminalUI(SessionUI):
                                 it["denied"] = True
                                 it["error"] = f"Blocked by tool policy ('{policy_name}')"
                                 it["needs_approval"] = False
-                            elif verdict == "allow":
+                            elif verdict == "allow" and not it.get("every_time"):
                                 it["needs_approval"] = False
                         pending = [
                             it for it in items if it.get("needs_approval") and not it.get("error")
@@ -209,11 +209,13 @@ class TerminalUI(SessionUI):
                         sys.stdout.write(f"  Intent: {summary}\n")
             sys.stdout.flush()
 
-            if not pending or self.auto_approve:
+            # Nothing set up beforehand answers for an ``every_time`` call.
+            must_ask = any(it.get("every_time") for it in pending)
+            if not pending or (self.auto_approve and not must_ask):
                 return True, None
 
             # Per-tool auto-approve check
-            if self.auto_approve_tools:
+            if self.auto_approve_tools and not must_ask:
                 pending_names = {
                     it.get("approval_label", "") or it.get("func_name", "")
                     for it in pending

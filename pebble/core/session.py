@@ -824,6 +824,8 @@ def _format_search_results(
     return tier3_header + "\n\n" + body
 
 
+# In ``workstream_config``: where the owner was, what a call may not take along unasked.
+_KNOWN_POSITIONS = "known_positions"
 # Who can read a memory outside the chat that saved it, for the owner's approval.
 _MEMORY_READERS = {
     "global": "everybody on this pebble",
@@ -897,6 +899,9 @@ def _complete_card(item: dict[str, Any]) -> None:
     item["preview"] = "\n".join(rows)
     item["complete"] = True
 
+
+# In the chat's settings: messages of somebody else than its owner were taken back.
+_OTHERS_WROTE = "others_wrote"
 
 # Memory scopes accepted by the ``memory`` tool's preparer + executor.
 # Single source of truth — every action validator imports this rather
@@ -1643,6 +1648,10 @@ class ChatSession:
     # built for voice; ``send`` rebuilds it when the two disagree.
     voice_connections: int = 0
     _voice_prompted: bool = False
+    _acting_user_id: str = ""
+    _others_wrote: bool = False  # see ``_note_others``
+    _automatic: bool = False  # nobody wrote this turn: a watch or another nudge
+    _text_person: str | None = ""  # whose memories are in the system text
     # The mid-turn interjection queue's cap — an ALIAS of the shared
     # per-workstream backpressure bound (see workstream.PENDING_SENDS_MAX):
     # the deferred-send list refuses at the same size, so busy-window and
@@ -1785,7 +1794,9 @@ class ChatSession:
         # listeners; ``_mcp_listener_user_id`` tracks the identity the
         # current registrations were made under (listener identity is
         # the ``(user_id, callback)`` pair).
-        self._acting_user_id: str = ""
+        self._acting_user_id = ""
+        # The system texts with the memories of each person in this chat.
+        self._texts: dict[str, tuple[list[dict[str, Any]], list[dict[str, Any]]]] = {}
         # Who wrote the current turn themselves.  Empty when a watch, a schedule
         # or another agent did, also if it runs under somebody's id.
         self.person_writing: str = ""
@@ -1804,6 +1815,7 @@ class ChatSession:
         self._location_next = ""
         # Where the owner was, as this chat was told; None: not looked up yet.
         self._positions: list[places.Position] | None = None
+        self._kept_positions = ""  # as they are stored with the chat
         self._opened = Opened()  # in this turn
         self._mcp_listener_user_id: str | None = user_id or None
         # Shared-workstream context state: the model must be TOLD when more
@@ -1852,7 +1864,7 @@ class ChatSession:
         # fires many times within one turn (state transitions, MCP refresh,
         # tool results) and the recent-context string is identical across
         # them.  Invalidated on user-turn append and on memory write/delete.
-        self._mem_search_cache: dict[tuple[str, str, int], list[dict[str, str]]] = {}
+        self._mem_search_cache: dict[tuple[Any, ...], list[dict[str, str]]] = {}
         # Per-turn dedup for composition touches: ``_init_system_messages`` runs
         # many times within a turn, so the injected set is touched at most once
         # per memory per turn.  Cleared alongside the search cache.
@@ -2355,14 +2367,14 @@ class ChatSession:
     def _browser_logins(self) -> dict[str, str] | None:
         """The owner's saved browser logins, or None unless they wrote this turn.
 
-        None too in a chat they share: somebody else wrote here, or it is in a
-        project others can see.  Unsure counts as shared.
+        None too in a chat they share: somebody else wrote here, also if that was taken
+        back, or it is in a project others can see.  Unsure counts as shared.
         """
         owner = self._user_id
         if not owner or self.person_writing != owner:
             return None
         self._recompute_shared_state()
-        if self._shared_workstream or not self._db_senders_loaded:
+        if self._shared_workstream or self._others_wrote or not self._db_senders_loaded:
             return None
         if self._kind == WorkstreamKind.COORDINATOR:
             return None
@@ -2639,6 +2651,8 @@ class ChatSession:
         snap = self._current_persona_snapshot()
         if snap is not None:
             config.update(snap.to_config())
+        if self._kept_positions:  # also in a fork
+            config[_KNOWN_POSITIONS] = self._kept_positions
         save_workstream_config(self._ws_id, config)
 
     def _render_skill_body(
@@ -3936,9 +3950,11 @@ class ChatSession:
             self._location_next = ""
         self.messages = turns
         self._positions = None
+        self._kept_positions = (config or {}).get(_KNOWN_POSITIONS, "")
         # Shared-workstream state is per-workstream: this session object now
         # points at (possibly different) history, so forget and re-derive.
         self._reset_shared_state()
+        self._invalidate_memory_cache()
         self._read_files.clear()
         self._repeat_detector.clear()
         self._error_streak.clear()
@@ -4192,6 +4208,7 @@ class ChatSession:
         # declaration below, and _maybe_note_new_participant's "already known"
         # gate) before the developer message renders.
         self._recompute_shared_state()
+        person = self._memory_person()
 
         # -- Developer message --
         # Compose system message from modular components.  The name set
@@ -4495,6 +4512,11 @@ class ChatSession:
             new_system_messages.append({"role": "user", "content": skill_context})
         # Atomic swap — readers see either old or new, never partial
         self.system_messages = new_system_messages
+        # Made while the person changed: nobody's, so the next turn makes it again.
+        self._text_person = person if person == self._memory_person() else None
+        self._texts = {}
+        if self._text_person is not None:
+            self._texts[person] = (new_system_messages, self._agent_system_messages)
 
     def _full_messages(self) -> list[dict[str, Any]]:
         """System messages + conversation history as wire dicts.
@@ -4904,7 +4926,9 @@ class ChatSession:
             storage = get_storage()
             if storage is not None:
                 senders = {s for s in storage.list_message_senders(ws_id) if s}
+                others = bool(storage.load_workstream_config(ws_id).get(_OTHERS_WROTE))
                 if self._ws_id == ws_id:
+                    self._others_wrote = others
                     self._db_senders_loaded = True
                 return senders
             # No storage configured (ephemeral session): nothing to read, ever.
@@ -6389,6 +6413,50 @@ class ChatSession:
         """
         return self._acting_user_id or self._user_id or None
 
+    def _memory_person(self) -> str:
+        """Whose memories the "user" scope means: the person whose turn it is.
+
+        A turn that nobody wrote (a watch, a schedule, a coordinator's child, going on after
+        a restart) has the owner's, but only if nobody else ever wrote in the chat.  Else it
+        has nobody's: it may come from the one and be read or answered by the other.
+        A coordinator has no memories of a person; its own belong to its owner.
+        """
+        if self._kind == WorkstreamKind.COORDINATOR:
+            return self._user_id or ""
+        if self._acting_user_id and not self._automatic:
+            return self._acting_user_id
+        self._recompute_shared_state()
+        others = self._shared_workstream or self._others_wrote
+        alone = self._db_senders_loaded and not others
+        return (self._user_id or "") if alone else ""
+
+    def _may_change_general(self) -> bool:
+        """General memories reach everybody: only for somebody with the right for it who
+        wrote this turn in person, or on the command line without any login."""
+        if not self._user_id and not self._acting_user_id:
+            return not self._node_id
+        from pebble.core.auth import user_has_permission
+
+        person = self._memory_person()
+        return bool(person) and (
+            person == self.person_writing and user_has_permission(person, "admin.memories")
+        )
+
+    def _text_for_this_person(self) -> None:
+        """The system text has memories of the person in it.  When two people write in
+        turn each gets their own text back unchanged, which the prompt cache knows."""
+        person = self._memory_person()
+        if person == self._text_person or not self._persona_memory:
+            return
+        self._invalidate_memory_cache()
+        kept = self._texts
+        if person in kept:
+            self.system_messages, self._agent_system_messages = kept[person]
+            self._text_person = person
+            return
+        self._init_system_messages()
+        self._texts = {**kept, **self._texts}
+
     def bind_acting_user(self, user_id: str) -> None:
         """Bind the authenticated initiator of the current turn.
 
@@ -6413,6 +6481,7 @@ class ChatSession:
         the identity at prepare time (see ``_prepare_mcp_tool``).
         """
         self.person_writing = ""  # the caller says so if it is one
+        self._automatic = False
         if not user_id or user_id == (self._acting_user_id or self._user_id):
             self._acting_user_id = self._acting_user_id or user_id
             return
@@ -6473,6 +6542,8 @@ class ChatSession:
         """
         if acting_user_id is not None:
             self.bind_acting_user(acting_user_id)
+        self._automatic = from_wake
+        self._text_for_this_person()
         self._refresh_model_from_registry()
         if self._voice_prompted != (self.voice_connections > 0):
             self._init_system_messages()
@@ -7232,6 +7303,20 @@ class ChatSession:
             if m.role is Role.USER and m.source != COMPACTION_SOURCE
         ]
 
+    def _note_others(self) -> None:
+        """Before messages are deleted: keep with the chat that somebody else wrote in it.
+
+        "Somebody else" than the owner of the chat itself, which another pane may hold.
+        An automatic turn needs to know it (``_memory_person``).
+        """
+        try:
+            storage = get_storage()
+            owner = (storage.get_workstream(self._ws_id) or {}).get("user_id")
+            if owner and any(s != owner for s in storage.list_message_senders(self._ws_id) if s):
+                storage.save_workstream_config(self._ws_id, {_OTHERS_WROTE: "1"})
+        except Exception:
+            log.warning("others_wrote not kept for ws=%s", self._ws_id[:8], exc_info=True)
+
     def _persist_truncation(self, removed_count: int) -> None:
         """Mirror a rewind/retry tail-trim into storage, compaction-safe.
 
@@ -7263,6 +7348,7 @@ class ChatSession:
         # monotonic union/latch keep a departed sender "known" and the
         # workstream stuck "shared" forever after the only evidence of a
         # second participant is gone.
+        self._note_others()
         self._reset_shared_state()
         total = count_messages(self._ws_id)
         if total <= 0:
@@ -8842,7 +8928,7 @@ class ChatSession:
             "content": summary,
             "_source": COMPACTION_SOURCE,
         }
-        self._known_positions()  # the answer that told it may be gone now
+        self._keep_positions()  # the answers that told them may be gone now
         self.messages = turns_from_dicts([summary_user, summary_asst]) + list(preserved)
         # File contents are gone after compaction — force re-read before edit_file
         self._read_files.clear()
@@ -12034,12 +12120,23 @@ class ChatSession:
         if isinstance(output, str):
             known = self._known_positions()
             known.extend(set(places.positions_told(tool, output)).difference(known))
+            del known[places.MANY :]
+            self._keep_positions()
         return call_id, output
 
     def _known_positions(self) -> list[places.Position]:
         if self._positions is None:
-            self._positions = places.positions_in(dicts_from_turns(self.messages))
+            told = places.positions_in(dicts_from_turns(self.messages))
+            known = dict.fromkeys(places.restored(self._kept_positions) + told)
+            self._positions = list(known)[: places.MANY]
         return self._positions
+
+    def _keep_positions(self) -> None:
+        """Keep them with the chat: a compaction takes away the answers that told them."""
+        known = self._known_positions()
+        if known and (kept := json.dumps(known)) != self._kept_positions:
+            self._kept_positions = kept
+            save_workstream_config(self._ws_id, {_KNOWN_POSITIONS: kept})
 
     def _guard_position(self, item: dict[str, Any], call: dict[str, Any]) -> dict[str, Any]:
         """Ask the owner before a call takes the position they gave out of the chat.
@@ -12058,10 +12155,14 @@ class ChatSession:
                 scope == "workstream"
             ):
                 return item  # reads, or stays with this chat
-            shown = f"    saves for {_MEMORY_READERS.get(scope, 'others')}:\n" + (
-                approval_text.typed(_note_fields(item))
-            )
+            readers = _MEMORY_READERS.get(scope, "others")
+            if scope == "user" and item.get("scope_id") != self._user_id:
+                readers = "all chats of the person who is writing"
+            shown = f"    saves for {readers}:\n" + (approval_text.typed(_note_fields(item)))
         if places.carries(tool, arguments, self._known_positions()):
+            why = "contains a position from this chat"
+            if len(self._known_positions()) >= places.MANY:
+                why = "this chat knows more positions than pebble compares"
             if tool in ("memory", "kb"):
                 item["_shown"] = ("action", "scope", *_NOTE_FIELDS)
             item.update(
@@ -12073,8 +12174,9 @@ class ChatSession:
                 unless_full_access=approval_mode.full_access_covers(item),
                 routine=False,
                 on_its_own=False,
-                approver=self._user_id,
-                preview=f"    contains a position from this chat\n{shown}",
+                # Whose call it is, if the tool knows; otherwise whose position it is.
+                approver=item.get("approver") or item.get("person") or self._user_id,
+                preview=f"    {why}\n{shown}",
             )
         return item
 
@@ -12369,7 +12471,7 @@ class ChatSession:
         if scope == "workstream":
             return self._ws_id
         if scope == "user":
-            return self._user_id
+            return self._memory_person()
         if scope == "coordinator":
             return self._coordinator_scope_id()
         if scope == "project":
@@ -12415,7 +12517,7 @@ class ChatSession:
         gate) could otherwise be a cross-session prompt-injection lane
         into the parent coord's system message.
         """
-        if scope == "user" and not self._user_id:
+        if scope == "user" and not self._memory_person():
             return {
                 "call_id": call_id,
                 "func_name": "memory",
@@ -12493,6 +12595,37 @@ class ChatSession:
             }
         return None
 
+    def _ask_for_general(self, item: dict[str, Any]) -> dict[str, Any]:
+        """A change that reaches everybody: the person who wrote says yes, in every mode."""
+        return item | {
+            "header": f"{item['header']} (for everybody)",
+            "preview": "    everybody on this pebble works with it",
+            "needs_approval": True,
+            "human_only": True,
+            "every_time": True,
+            "approver": item["person"],
+        }
+
+    def _refuse_general(self, call_id: str, action: str) -> dict[str, Any]:
+        """Tell the model that a general memory is not theirs to change, and what to do."""
+        instead = (
+            f"Save it with scope='{self._default_memory_scope()}' instead."
+            if action == "save"
+            else "Tell the user that an administrator can delete it in the settings."
+        )
+        return {
+            "call_id": call_id,
+            "func_name": "memory",
+            "header": f"\u2717 memory {action}: general memories need the right for it",
+            "preview": "",
+            "needs_approval": False,
+            "error": (
+                "Error: general memories (scope='global') reach everybody here. Only somebody "
+                "with the right for it can change them, in a turn that they wrote themselves. "
+                f"{instead}"
+            ),
+        }
+
     def _default_memory_scope(self) -> str:
         """Default ``scope`` for a memory(action='save') with no explicit scope.
 
@@ -12506,7 +12639,8 @@ class ChatSession:
 
         Otherwise: coord sessions default to ``coordinator`` (the only scope
         they can write); interactive sessions default to ``user`` when the
-        session has an authenticated user, and ``global`` only when it does not.
+        turn has a person (see ``_memory_person``), otherwise to ``workstream``, and to
+        ``global`` only on the command line without a login.
 
         ``user`` rather than ``global`` because ``global`` is readable by every
         session on the instance — including, under a Discord ``/global-link``,
@@ -12520,9 +12654,9 @@ class ChatSession:
             return "project"
         if self._kind == WorkstreamKind.COORDINATOR:
             return "coordinator"
-        if self._acting_user_id or self._user_id:
+        if self._memory_person():
             return "user"
-        return "global"
+        return "workstream" if self._node_id else "global"
 
     def _implicit_scope_walk(self) -> tuple[str, ...]:
         """Walk for memory(action='get'/'delete') with no explicit scope.
@@ -12557,8 +12691,8 @@ class ChatSession:
             return n
         n = count_structured_memories(scope="global")
         n += count_structured_memories(scope="workstream", scope_id=self._ws_id)
-        if self._user_id:
-            n += count_structured_memories(scope="user", scope_id=self._user_id)
+        if person := self._memory_person():
+            n += count_structured_memories(scope="user", scope_id=person)
         if self._project_id:
             n += count_structured_memories(scope="project", scope_id=self._project_id)
         return n
@@ -12567,7 +12701,7 @@ class ChatSession:
         """Return the (scope, scope_id) pairs visible to this session.
 
         Coord sessions see their coord-scope; interactive sessions see global +
-        their workstream + their user (when uid present).  Either kind also sees
+        their workstream + the person whose turn it is.  Either kind also sees
         its attached ``project`` scope when the session resolved read access to a
         project at construction.  Drives the single-query visibility helpers.
         """
@@ -12587,24 +12721,30 @@ class ChatSession:
                 coord_scopes.append(("project", self._project_id))
             return coord_scopes
         scopes: list[tuple[str, str]] = [("global", ""), ("workstream", self._ws_id)]
-        if self._user_id:
-            scopes.append(("user", self._user_id))
+        if person := self._memory_person():
+            scopes.append(("user", person))
         if self._project_id:
             scopes.append(("project", self._project_id))
         return scopes
 
-    def _list_visible_memories(self, mem_type: str = "", limit: int = 50) -> list[dict[str, str]]:
+    def _list_visible_memories(
+        self, mem_type: str = "", limit: int = 50, scopes: list[tuple[str, str]] | None = None
+    ) -> list[dict[str, str]]:
         """List memories visible to this session with optional type filter.
 
         Single SQL round-trip — collapses the prior per-scope fan-out.
         See :meth:`_visible_memory_count` for the coord-isolation rule.
         """
         return list_visible_structured_memories(
-            self._visible_scopes(), mem_type=mem_type, limit=limit
+            self._visible_scopes() if scopes is None else scopes, mem_type=mem_type, limit=limit
         )
 
     def _search_visible_memories(
-        self, query: str, mem_type: str = "", limit: int = 20
+        self,
+        query: str,
+        mem_type: str = "",
+        limit: int = 20,
+        scopes: list[tuple[str, str]] | None = None,
     ) -> list[dict[str, str]]:
         """Search memories visible to this session (scope-filtered).
 
@@ -12614,13 +12754,13 @@ class ChatSession:
         Cache is cleared on each new user turn and after memory writes/deletes.
         See :meth:`_visible_memory_count` for the coord-isolation rule.
         """
-        cache_key = (query, mem_type, limit)
+        if scopes is None:
+            scopes = self._visible_scopes()
+        cache_key = (query, mem_type, limit, tuple(scopes))
         cached = self._mem_search_cache.get(cache_key)
         if cached is not None:
             return cached
-        rows = search_visible_structured_memories(
-            query, self._visible_scopes(), mem_type=mem_type, limit=limit
-        )
+        rows = search_visible_structured_memories(query, scopes, mem_type=mem_type, limit=limit)
         self._mem_search_cache[cache_key] = rows
         return rows
 
@@ -15656,9 +15796,6 @@ class ChatSession:
                     # (preserve the stored type on update / default on insert)
                     # rather than silently overwriting it with "general".
                     mem_type = None
-            # Default scope is kind-aware: coord sessions default to
-            # ``coordinator`` (their only writable scope); IC sessions
-            # default to ``global`` (matches pre-fix behaviour).
             default_scope = self._default_memory_scope()
             scope = (args.get("scope") or default_scope).strip().lower()
             if scope not in _VALID_MEMORY_SCOPES:
@@ -15678,10 +15815,13 @@ class ChatSession:
                         "cannot save project-scoped memory."
                     ),
                 }
+            if scope == "global" and not self._may_change_general():
+                return self._refuse_general(call_id, "save")
             scope_id = self._resolve_scope_id(scope)
-            return {
+            item = {
                 "call_id": call_id,
                 "func_name": "memory",
+                "person": self._memory_person(),
                 "header": f"\u2699 memory save: {name}",
                 "preview": "",
                 "needs_approval": False,
@@ -15694,6 +15834,7 @@ class ChatSession:
                 "scope": scope,
                 "scope_id": scope_id,
             }
+            return self._ask_for_general(item) if scope == "global" else item
 
         if action == "get":
             name = normalize_key((args.get("name") or args.get("key") or "").strip())
@@ -15755,6 +15896,7 @@ class ChatSession:
                     "needs_approval": False,
                     "error": "Error: name is required for delete",
                 }
+            spare_general = False
             explicit_scope = (args.get("scope") or "").strip().lower()
             valid_scopes = _VALID_MEMORY_SCOPES
             if explicit_scope and explicit_scope not in valid_scopes:
@@ -15790,6 +15932,8 @@ class ChatSession:
                             "cannot delete project-scoped memory."
                         ),
                     }
+                if explicit_scope == "global" and not self._may_change_general():
+                    return self._refuse_general(call_id, "delete")
                 scope_id = self._resolve_scope_id(explicit_scope)
                 scopes_to_try = [(explicit_scope, scope_id)]
             else:
@@ -15801,9 +15945,20 @@ class ChatSession:
                     sid = self._resolve_scope_id(s)
                     if sid or s == "global":
                         scopes_to_try.append((s, sid))
-            return {
+                # The general one only if there is no narrower one, as it is asked about.
+                own = [pair for pair in scopes_to_try if pair[0] != "global"]
+                if own != scopes_to_try:
+                    found = any(get_structured_memory_by_name(name, *pair) for pair in own)
+                    spare_general = not found and not self._may_change_general()
+                    if found or spare_general:
+                        scopes_to_try = own
+                    elif get_structured_memory_by_name(name, "global", ""):
+                        scopes_to_try = [("global", "")]
+            item = {
                 "call_id": call_id,
                 "func_name": "memory",
+                "person": self._memory_person(),
+                "spare_general": spare_general,
                 "header": f"\u2699 memory delete: {name}",
                 "preview": "",
                 "needs_approval": False,
@@ -15812,6 +15967,7 @@ class ChatSession:
                 "name": name,
                 "scopes_to_try": scopes_to_try,
             }
+            return self._ask_for_general(item) if scopes_to_try == [("global", "")] else item
 
         if action == "search":
             query = (args.get("query") or "").strip()
@@ -15841,6 +15997,7 @@ class ChatSession:
                 "execute": self._exec_memory,
                 "action": "search",
                 "query": query,
+                "visible": self._visible_scopes(),
                 "mem_type": mem_type,
                 "scope": scope,
                 "scope_id": scope_id,
@@ -15873,6 +16030,7 @@ class ChatSession:
                 "needs_approval": False,
                 "execute": self._exec_memory,
                 "action": "list",
+                "visible": self._visible_scopes(),
                 "mem_type": mem_type,
                 "scope": scope,
                 "scope_id": scope_id,
@@ -17065,7 +17223,7 @@ class ChatSession:
         if not item.get("needs_approval"):
             return False
         item["carries_data"] = auto_floor.agent_needs_person(item)
-        asks = bool(item["carries_data"] or item.get("carries_position"))
+        asks = bool(item["carries_data"] or item.get("every_time"))
         item["nobody_there"] = asks and not self._somebody_there()
         return asks
 
@@ -17777,6 +17935,7 @@ class ChatSession:
         scope: str,
         scope_id: str,
         mem_type: str,
+        person: str,
     ) -> None:
         """Emit an audit row for a mutating memory tool action.
 
@@ -17809,7 +17968,7 @@ class ChatSession:
             }
             record_audit(
                 get_storage(),
-                self._user_id,
+                person,
                 action,
                 "memory",
                 memory_id,
@@ -17853,6 +18012,7 @@ class ChatSession:
                     scope=row["scope"],
                     scope_id=row["scope_id"],
                     mem_type=row["type"],
+                    person=item["person"] or self._user_id,
                 )
                 verb = "Updated" if was_update else "Saved"
                 msg = f"{verb} memory '{row['name']}' (type={row['type']}, scope={row['scope']})"
@@ -17903,6 +18063,10 @@ class ChatSession:
                 if deleted is None:
                     tried = ", ".join(s for s, _ in scopes)
                     msg = f"Error: memory '{item['name']}' not found (searched scopes: {tried})"
+                    if item["spare_general"] and get_structured_memory_by_name(
+                        item["name"], "global", ""
+                    ):
+                        msg = self._refuse_general(call_id, "delete")["error"]
                     self._report_tool_result(call_id, "memory", msg, is_error=True)
                 else:
                     self._invalidate_memory_cache()
@@ -17914,6 +18078,7 @@ class ChatSession:
                         scope=deleted_scope,
                         scope_id=deleted_scope_id,
                         mem_type=deleted.get("type", ""),
+                        person=item["person"] or self._user_id,
                     )
                     msg = f"Deleted memory '{item['name']}' (scope={deleted_scope})"
                     self._report_tool_result(call_id, "memory", msg)
@@ -17940,6 +18105,7 @@ class ChatSession:
                         item["query"],
                         mem_type=item.get("mem_type", ""),
                         limit=item["limit"],
+                        scopes=item["visible"],
                     )
                 log.info(
                     "memory.search",
@@ -17987,6 +18153,7 @@ class ChatSession:
                     rows = self._list_visible_memories(
                         mem_type=item.get("mem_type", ""),
                         limit=item["limit"],
+                        scopes=item["visible"],
                     )
                 if rows:
                     lines = []
@@ -20473,6 +20640,18 @@ class ChatSession:
         self._report_tool_result(call_id, "web_search", output)
         return call_id, output
 
+    def _belongs_to(self, reader: str | None) -> bool:
+        """Whether the chat is *reader*'s own, by its own row: another pane may hold it.
+        None is the command line, where there is only one person."""
+        if reader is None:
+            return True
+        try:
+            row = get_storage().get_workstream(self._ws_id)
+        except Exception:
+            log.warning("ws.owner_lookup_failed ws=%s", self._ws_id[:8], exc_info=True)
+            return False
+        return row is not None and (row.get("user_id") or "") == reader
+
     def handle_command(
         self,
         cmd_line: str,
@@ -20503,6 +20682,10 @@ class ChatSession:
 
         if cmd in ("/exit", "/quit", "/q"):
             return True
+
+        # Both go into every later turn, and nobody sees who set them.
+        elif cmd in ("/instructions", "/skill") and arg and not self._belongs_to(reader):
+            answer("Only the owner of this chat can change its instructions or its skill.")
 
         elif cmd == "/instructions":
             if not arg:
@@ -20595,6 +20778,7 @@ class ChatSession:
             old_ws_id = self._ws_id
             self._ws_id = uuid.uuid4().hex
             self.computer_view = None
+            self._positions, self._kept_positions = None, ""
             # A brand-new ws_id is the same class of identity change as a
             # non-fork resume(): the old workstream's participant state must
             # not leak into this empty one, its trust nonces must not carry

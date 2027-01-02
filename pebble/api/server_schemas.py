@@ -672,7 +672,9 @@ class SaveMemoryRequest(BaseModel):
     content: str = Field(description="Memory content", max_length=65536)
     description: str = Field(default="", description="Short description for relevance matching")
     type: MemoryType = Field(default="general", description="Memory type")
-    scope: MemoryScope = Field(default="global", description="Memory scope")
+    scope: MemoryScope = Field(
+        default="user", description="Memory scope; global needs the right admin.memories"
+    )
     scope_id: str = Field(
         default="",
         description="Scope identifier (ws_id for workstream, user_id for user scope)",

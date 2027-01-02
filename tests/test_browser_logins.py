@@ -856,6 +856,9 @@ def test_logins_only_in_a_chat_the_owner_has_to_themselves(
     assert chat._browser_logins() is None
     chat._shared_workstream = False
     assert chat._browser_logins() == mine
+    chat._others_wrote = True  # also if their messages were taken back
+    assert chat._browser_logins() is None
+    chat._others_wrote = False
     chat._kind = WorkstreamKind.COORDINATOR
     assert chat._browser_logins() is None
 

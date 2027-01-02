@@ -46,7 +46,7 @@
           "coordinator",
           "project"
         ],
-        "description": "Memory scope. 'global' = readable by EVERY session on this instance, including other users \u2014 use it only for facts that genuinely belong to everyone. 'workstream' = private to this workstream. 'user' = follows the person you are working for across their workstreams. 'project' = the shared bucket of the project this session is attached to (available only when attached, writable only with project write access). Default: the attached project when you can write it, otherwise 'user' when the session has an authenticated user, otherwise 'global'. Sharing something instance-wide is a deliberate choice, so say so explicitly."
+        "description": "Memory scope. 'global' = readable by EVERY session on this instance, including other users \u2014 saving and deleting it needs an administrator's right; for anybody else it is refused. 'workstream' = private to this workstream. 'user' = follows the person you are working for across their workstreams. 'project' = the shared bucket of the project this session is attached to (available only when attached, writable only with project write access). Default: the attached project when you can write it, otherwise 'user'."
       },
       "query": {
         "type": "string",
@@ -65,7 +65,7 @@
   "interactive": true,
   "kind_variants": {
     "interactive": {
-      "description": "Persistent memory across sessions. Actions: 'save' stores a memory, 'get' retrieves full content by name, 'search' finds memories by query, 'delete' removes a memory, 'list' shows all memories. Use 'get' to read full content \u2014 search/list truncate previews to 200 chars. Memories have a type (user/general/feedback/reference) and a scope: 'global' (shared everywhere), 'workstream' (this workstream only), 'user' (follows you across workstreams), and 'project' (the shared bucket of an attached project). When this workstream is attached to a project you can write, new memories default to the project; otherwise to 'global'.",
+      "description": "Persistent memory across sessions. Actions: 'save' stores a memory, 'get' retrieves full content by name, 'search' finds memories by query, 'delete' removes a memory, 'list' shows all memories. Use 'get' to read full content \u2014 search/list truncate previews to 200 chars. Memories have a type (user/general/feedback/reference) and a scope: 'global' (everybody here reads it; only an administrator can save or delete it), 'workstream' (this workstream only), 'user' (the person you are working for, in all their workstreams), and 'project' (the shared bucket of an attached project). When this workstream is attached to a project you can write, new memories default to the project; otherwise to 'user'.",
       "parameter_overrides": {
         "scope": {
           "enum": [
@@ -74,7 +74,7 @@
             "user",
             "project"
           ],
-          "description": "Memory scope. 'global' = shared across everything; 'workstream' = private to this workstream; 'user' = follows the user across workstreams; 'project' = the shared bucket of the project this workstream is attached to (available only when attached, and writable only with project write access). Default: the attached project when you can write it, otherwise 'global'."
+          "description": "Memory scope. 'global' = everybody here reads it, only an administrator can save or delete it; 'workstream' = private to this workstream; 'user' = the person you are working for, in all their workstreams; 'project' = the shared bucket of the project this workstream is attached to (available only when attached, and writable only with project write access). Default: the attached project when you can write it, otherwise 'user'."
         }
       }
     },

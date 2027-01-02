@@ -780,6 +780,26 @@ class TestWsEventDispatch:
             router.send_approval.assert_not_awaited()
             assert "_This is why._" in str(client.chat_postMessage.call_args[1]["blocks"])
 
+    @pytest.mark.parametrize("policy", ["allow", "none"])
+    def test_what_only_a_person_may_approve_is_never_answered(self, policy: str) -> None:
+        from pebble.channels._routing import PolicyVerdict
+        from pebble.channels.slack.routes import SlackRoute
+        from pebble.sdk.events import ApproveRequestEvent
+
+        bot, client = self._make_ws_bot()
+        bot.router.send_approval = AsyncMock()
+        bot.router.evaluate_tool_policies = AsyncMock(return_value=PolicyVerdict(kind=policy))
+        bot.router.auto_approves = AsyncMock(return_value=True)
+        bot.router.why_asks = MagicMock(return_value="")
+        bot.config.auto_approve = True
+        bot.config.auto_approve_tools = ["computer"]
+        item = {"func_name": "computer", "call_id": "c", "needs_approval": True, "every_time": True}
+        route = SlackRoute(channel="C1", user_id="U1", thread_ts="123.456")
+        event = ApproveRequestEvent(ws_id="ws-1", items=[item])
+        _run(bot._on_ws_event("ws-1", route, event))
+        bot.router.send_approval.assert_not_awaited()
+        client.chat_postMessage.assert_awaited_once()
+
     def test_approve_request_sends_approval_buttons(self) -> None:
         from pebble.channels.slack.routes import SlackRoute
         from pebble.sdk.events import ApproveRequestEvent

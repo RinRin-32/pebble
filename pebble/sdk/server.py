@@ -486,7 +486,7 @@ class AsyncTurnstoneServer(_BaseClient):
         *,
         description: str = "",
         mem_type: str = "general",
-        scope: str = "global",
+        scope: str = "user",
         scope_id: str = "",
     ) -> MemoryInfo:
         body: dict[str, Any] = {
@@ -530,7 +530,7 @@ class AsyncTurnstoneServer(_BaseClient):
         self,
         name: str,
         *,
-        scope: str = "global",
+        scope: str = "user",
         scope_id: str = "",
     ) -> StatusResponse:
         params: dict[str, Any] = {"scope": scope}
@@ -802,7 +802,7 @@ class TurnstoneServer:
         *,
         description: str = "",
         mem_type: str = "general",
-        scope: str = "global",
+        scope: str = "user",
         scope_id: str = "",
     ) -> MemoryInfo:
         return self._runner.run(
@@ -832,7 +832,7 @@ class TurnstoneServer:
         )
 
     def delete_memory(
-        self, name: str, *, scope: str = "global", scope_id: str = ""
+        self, name: str, *, scope: str = "user", scope_id: str = ""
     ) -> StatusResponse:
         return self._runner.run(self._async.delete_memory(name, scope=scope, scope_id=scope_id))
 
