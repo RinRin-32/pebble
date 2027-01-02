@@ -1078,9 +1078,13 @@ class TestFloor:
         assert gate.wait_for_card()
         c.switch("auto")
         c.wait_for_judge(2 if card_first else 1)
+        # The judge is counted before it writes, and a file is empty for a moment.
+        until = time.monotonic() + 10
+        while (folder / "ok.sh").read_text() != "echo changed\n" and time.monotonic() < until:
+            time.sleep(0.01)
+        assert (folder / "ok.sh").read_text() == "echo changed\n"
         time.sleep(0.2)
         assert gate.thread.is_alive()
-        assert (folder / "ok.sh").read_text() == "echo changed\n"
         gate.no()
 
 

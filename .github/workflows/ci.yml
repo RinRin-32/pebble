@@ -57,7 +57,9 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
         with:
           node-version: "24"
-      - run: pip install -e ".[test]"
+      # One job has the Discord library, so that its tests run.  The others show
+      # that pebble works without it.  Not in the matrix: that would rename the job.
+      - run: pip install -e ".[test${{ matrix.python-version == '3.12' && ',discord' || '' }}]"
       # One process per core of the runner.  loadgroup keeps tests with the same
       # xdist_group in one process, one after the other.  A test that hangs
       # shows its stack after 5 minutes (faulthandler_timeout in pyproject.toml).

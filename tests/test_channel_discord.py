@@ -89,6 +89,14 @@ def _make_interaction(*, footer_text=None, has_embeds=True):
 # ---------------------------------------------------------------------------
 
 
+def _what_init_sets(bot: MagicMock) -> None:
+    """``spec`` takes the methods from the class, but not what ``__init__`` sets."""
+    bot._auto_sessions = set()
+    bot._session_owners = {}
+    bot._thread_invokers = {}
+    bot._channel_sessions = {}
+
+
 class TestDiscordConfig:
     """Tests for DiscordConfig default and custom values."""
 
@@ -436,6 +444,7 @@ class TestWsEventFinalization:
         from pebble.sdk.events import ContentEvent, StreamEndEvent
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -472,6 +481,7 @@ class TestWsEventFinalization:
         from pebble.sdk.events import StreamEndEvent
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot._streaming = {}
         bot._thinking_msgs = {}
         bot._tool_info_msgs = {}
@@ -502,6 +512,7 @@ class TestApprovalVerdictDisplay:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -648,6 +659,7 @@ class TestApprovalVerdictDisplay:
         from pebble.sdk.events import StreamEndEvent
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot._streaming = {}
         bot._thinking_msgs = {}
         bot._tool_info_msgs = {}
@@ -673,6 +685,7 @@ class TestStreamEndBehavior:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -724,6 +737,7 @@ class TestNotificationTracking:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
 
@@ -768,6 +782,7 @@ class TestNotificationTracking:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot._notify_ws_map = {}
@@ -960,6 +975,7 @@ class TestNotificationTracking:
         from pebble.sdk.events import ContentEvent, StreamEndEvent
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -1002,6 +1018,7 @@ class TestNotificationTracking:
         from pebble.sdk.events import StreamEndEvent
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot._streaming = {}
         bot._thinking_msgs = {}
         bot._tool_info_msgs = {}
@@ -1315,6 +1332,7 @@ class TestThinkingIndicator:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -1415,6 +1433,7 @@ class TestToolInfoEvent:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -1509,6 +1528,7 @@ class TestToolResultEvent:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -1665,6 +1685,7 @@ class TestApprovalResolved:
         from pebble.channels.discord.bot import TurnstoneBot
 
         bot = MagicMock(spec=TurnstoneBot)
+        _what_init_sets(bot)
         bot.config = MagicMock()
         bot.config.max_message_length = 2000
         bot.config.streaming_edit_interval = 1.5
@@ -1794,6 +1815,9 @@ def _make_view_bot() -> MagicMock:
     from pebble.channels.discord.bot import TurnstoneBot
 
     bot = MagicMock(spec=TurnstoneBot)
+    _what_init_sets(bot)
+    bot.storage = MagicMock()
+    bot.storage.get_channel_user.return_value = None  # the server is not linked as a whole
     bot.router = MagicMock()
     bot.router.resolve_user = AsyncMock(return_value="turnstone-user-1")
     bot.router.send_approval = AsyncMock()
@@ -1866,6 +1890,7 @@ class TestDiscordThreadOwnerCheck:
         ts = MagicMock()
         ts._is_allowed_channel = MagicMock(return_value=True)
         ts.storage = MagicMock()
+        ts.storage.get_channel_user.return_value = None  # the server is not linked as a whole
         ts.router = MagicMock()
         ts.router.lookup_ws_id = AsyncMock(return_value="ws-1")
         ts.router.resolve_user = AsyncMock(return_value="turnstone-user-1")
