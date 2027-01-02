@@ -7,7 +7,7 @@
 // Made small, or where there is no room, it stands in the page above the message
 // box instead of over anything.
 
-import { agentName, namesAgent } from "./agent_name.js";
+import { namesAgent } from "./agent_name.js";
 import { BrowserView } from "./browser_view.js";
 import { ComputerFeed, ComputerView } from "./computer_view.js";
 import { attachDrag, clampWidth } from "./frame.js";
@@ -267,10 +267,14 @@ export class LiveWindow {
     );
     this.stopBtn = button(
       "live-button live-stop",
-      "Stop " + (agentName() || "the agent"),
+      "Stop the agent",
       "Stop",
       () => host.stop(),
     );
+    namesAgent(this.stopBtn, (name) => {
+      this.stopBtn.title = `Stop ${name || "the agent"}`;
+      this.stopBtn.setAttribute("aria-label", this.stopBtn.title);
+    });
     this.sideBtn = button("live-button", "Dock to the side", "Side", () =>
       this.dock(),
     );

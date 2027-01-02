@@ -353,6 +353,11 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* In a chat the hint is one line; with a long name it ends at the edge, not in half a line. */
+.composer-input[rows="1"]:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .composer-input::placeholder {
   color: var(--fg-dim);
   opacity: 0.7;

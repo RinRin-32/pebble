@@ -258,11 +258,19 @@
 
   function nameCard(state) {
     const name = input("text", state.name, {
-      maxlength: state.max_length,
       placeholder: state.default,
       autocomplete: "off",
       spellcheck: "false",
     });
+    const row = line(
+      "Agent name",
+      `What your agent is called in your chats, up to ${state.max_length} characters. Empty: ${state.default}.`,
+      name,
+    );
+    if (!state.may_change) {
+      name.disabled = true;
+      return card(row, note("You are signed in for reading only, so you cannot change it."));
+    }
     const save = async () => {
       pointOut(null, [name]);
       try {
@@ -280,15 +288,7 @@
     name.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.isComposing) buttons.firstChild.click();
     });
-    return card(
-      line(
-        "Agent name",
-        "What your agent is called in your chats. Empty: " + state.default + ".",
-        name,
-      ),
-      problem,
-      buttons,
-    );
+    return card(row, problem, buttons);
   }
 
   function renderAgentName(box) {

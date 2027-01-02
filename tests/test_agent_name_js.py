@@ -167,7 +167,7 @@ window.TS_SHELL.sideMenuOpen = () => true;
 const heardNames = []; window.TS_AGENT = { set: (n) => heardNames.push(n) };
 """
 _NAME = "/v1/api/agent-name"
-_STATE = {"ok": True, "name": "Mika", "default": "pebble", "max_length": 30}
+_STATE = {"ok": True, "name": "Mika", "default": "pebble", "max_length": 30, "may_change": True}
 
 
 def _general(tmp_path: Path, steps: str = "", **more: Any) -> dict[str, Any]:
@@ -191,7 +191,21 @@ def test_the_setting(tmp_path: Path) -> None:
     assert out["was"] == "Mika" and out["sent"] == [["PUT", _NAME, {"name": " Nova "}]]
     # What the server made of it counts, at once in the open chats.
     assert out["names"] == ["Mika"] and out["said"] == ["Saved"]
-    assert "Empty: pebble." in out["text"] and "For this browser only." in out["text"]
+    assert (
+        "up to 30 characters. Empty: pebble." in out["text"]
+        and "For this browser only." in out["text"]
+    )
+
+
+def test_who_only_reads_sees_that_at_once(tmp_path: Path) -> None:
+    steps = 'out.off = named("Agent name").disabled; out.was = named("Agent name").value'
+    _STATE["may_change"] = False
+    try:
+        out = _general(tmp_path, steps)
+    finally:
+        _STATE["may_change"] = True
+    assert out["off"] is True and out["was"] == "Mika"
+    assert "for reading only" in out["text"] and "|Save" not in out["text"]
 
 
 def test_a_refused_name_stays_in_the_field(tmp_path: Path) -> None:

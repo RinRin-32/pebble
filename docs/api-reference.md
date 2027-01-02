@@ -1032,9 +1032,11 @@ says: a connected node was started with `tools.skip_permissions` on, or with
 
 What the caller calls their agent, the same on all their devices: `{"name": "Mika"}`, or `""`
 for none. Everybody reads and sets only their own; for a person, not for coordinator or service
-tokens. `PUT` needs the `write` scope and answers `400` with the reason for a name that is too
-long or has other characters than letters, digits, spaces, simple emoji and `- ' . , ! ? & + _`.
-The response has `name`, `default` (`"pebble"`, to show without a name) and `max_length` (30).
+tokens. `PUT` needs the `write` scope and answers `400` with the reason in `error` for a name that
+is too long, has other characters than letters, digits, spaces, simple emoji and
+`- ' . , ! ? & + _`, or claims a role, such as "Admin". The response has `name`, `default`
+(`"pebble"`, to show without a name), `may_change` and `max_length` (30, as people count: an
+accent or a skin tone belongs to the sign before it). Let the server check, and show its `error`.
 
 Show it where a chat names the assistant: above answers, in the empty chat and the message box,
 and in voice mode. In a shared chat everybody sees their own name for it, and the agent goes by
