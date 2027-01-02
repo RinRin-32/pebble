@@ -3139,7 +3139,7 @@ def _validate_scope_scope_id(
             {"error": "scope is required when scope_id is provided"},
             status_code=400,
         )
-    if require_scope_id and scope in ("workstream", "user") and not scope_id:
+    if require_scope_id and scope in ("workstream", "user", "project") and not scope_id:
         return JSONResponse(
             {"error": f"scope_id is required for {scope} scope"},
             status_code=400,
@@ -3170,9 +3170,52 @@ def _resolve_user_scope_id(
     return uid, None
 
 
+def _memory_scope(
+    request: Request, scope: str, scope_id: str
+) -> tuple[list[tuple[str, str]], JSONResponse | None]:
+    """The (scope, scope_id) pairs the caller may use; every memory route goes by it.
+
+    No scope means the general memories and the caller's own.  Those of a chat follow the
+    rule for opening it, those of a project the rule for the project.  A service gets no
+    more than a person: nothing here is for the machinery.
+    """
+    from pebble.core.auth import WorkstreamProjectVisibility, user_can_access_project
+    from pebble.core.storage import get_storage
+
+    scope, scope_id = scope.strip(), scope_id.strip()
+    if scope and scope not in _VALID_MEMORY_SCOPES | {"project"}:
+        return [], JSONResponse({"error": f"invalid scope: {scope}"}, status_code=400)
+    if scope == "user":
+        scope_id, err = _resolve_user_scope_id(request, scope_id)
+        if err:
+            return [], err
+    err = _validate_scope_scope_id(scope, scope_id, require_scope_id=True)
+    if err:
+        return [], err
+    uid = _auth_user_id(request)
+    if not scope:
+        return [("global", ""), *([("user", uid)] if uid else [])], None
+    allowed = True
+    try:
+        if scope == "workstream":
+            row = get_storage().get_workstream(scope_id)
+            allowed = row is not None and WorkstreamProjectVisibility(uid).ws_visible(
+                row.get("project_id"), ws_owner=str(row.get("user_id") or "")
+            )
+        elif scope == "project":
+            allowed = user_can_access_project(uid, scope_id, write=False)
+    except Exception:
+        log.warning("memory.scope_lookup_failed", exc_info=True)
+        return [], JSONResponse({"error": "The database does not answer"}, status_code=503)
+    if not allowed:
+        # The same words for "not there" and "not allowed".
+        return [], JSONResponse({"error": f"No such {scope}"}, status_code=404)
+    return [(scope, scope_id)], None
+
+
 async def list_memories(request: Request) -> JSONResponse:
     """GET /v1/api/memories — list memories with optional filters."""
-    from pebble.core.memory import list_structured_memories
+    from pebble.core.memory import list_visible_structured_memories
 
     mem_type = request.query_params.get("type", "")
     scope = request.query_params.get("scope", "")
@@ -3181,14 +3224,10 @@ async def list_memories(request: Request) -> JSONResponse:
         limit = min(int(request.query_params.get("limit", "100")), 200)
     except (ValueError, TypeError):
         return JSONResponse({"error": "limit must be an integer"}, status_code=400)
-    err = _validate_scope_scope_id(scope, scope_id)
+    scopes, err = _memory_scope(request, scope, scope_id)
     if err:
         return err
-    if scope == "user":
-        scope_id, err = _resolve_user_scope_id(request, scope_id)
-        if err:
-            return err
-    rows = list_structured_memories(mem_type=mem_type, scope=scope, scope_id=scope_id, limit=limit)
+    rows = list_visible_structured_memories(scopes, mem_type=mem_type, limit=limit)
     return JSONResponse({"memories": rows, "total": len(rows)})
 
 
@@ -3229,13 +3268,10 @@ async def save_memory(request: Request) -> JSONResponse:
             {"error": f"invalid scope: {scope}; must be one of {sorted(_VALID_MEMORY_SCOPES)}"},
             status_code=400,
         )
-    if scope == "user":
-        scope_id, err = _resolve_user_scope_id(request, scope_id)
-        if err:
-            return err
-    err = _validate_scope_scope_id(scope, scope_id, require_scope_id=True)
+    scopes, err = _memory_scope(request, scope, scope_id)
     if err:
         return err
+    ((scope, scope_id),) = scopes
     # The upsert RETURNINGs the full saved row, so no follow-up read is needed.
     row, was_update = save_structured_memory(
         name, content, description=description, mem_type=mem_type, scope=scope, scope_id=scope_id
@@ -3250,7 +3286,7 @@ async def search_memories(request: Request) -> JSONResponse:
 
     Uses POST for the request body but requires only read scope (non-mutating).
     """
-    from pebble.core.memory import search_structured_memories as search_fn
+    from pebble.core.memory import search_visible_structured_memories
     from pebble.core.web_helpers import read_json_or_400
 
     body = await read_json_or_400(request)
@@ -3266,14 +3302,10 @@ async def search_memories(request: Request) -> JSONResponse:
         limit = min(int(body.get("limit", 20)), 50)
     except (ValueError, TypeError):
         return JSONResponse({"error": "limit must be an integer"}, status_code=400)
-    err = _validate_scope_scope_id(scope, scope_id)
+    scopes, err = _memory_scope(request, scope, scope_id)
     if err:
         return err
-    if scope == "user":
-        scope_id, err = _resolve_user_scope_id(request, scope_id)
-        if err:
-            return err
-    rows = search_fn(query, mem_type=mem_type, scope=scope, scope_id=scope_id, limit=limit)
+    rows = search_visible_structured_memories(query, scopes, mem_type=mem_type, limit=limit)
     return JSONResponse({"memories": rows, "total": len(rows)})
 
 
@@ -3289,13 +3321,10 @@ async def delete_memory_endpoint(request: Request) -> JSONResponse:
             status_code=400,
         )
     scope_id = request.query_params.get("scope_id", "")
-    if scope == "user":
-        scope_id, err = _resolve_user_scope_id(request, scope_id)
-        if err:
-            return err
-    err = _validate_scope_scope_id(scope, scope_id, require_scope_id=True)
+    scopes, err = _memory_scope(request, scope, scope_id)
     if err:
         return err
+    ((scope, scope_id),) = scopes
     if delete_structured_memory(name, scope, scope_id):
         return JSONResponse({"status": "ok", "name": name})
     return JSONResponse({"error": f"Memory '{name}' not found"}, status_code=404)

@@ -209,6 +209,12 @@ List memories with optional filters.
 When `scope=user` and `scope_id` is omitted, the authenticated user's ID is
 used automatically.
 
+Without `scope` the answer has the general memories and the caller's own. Those of a
+workstream or a project need its `scope_id`, and the caller has to be allowed to open it;
+otherwise, and when there is none, the answer is `404`.
+The same rule holds for saving, searching and deleting. Saving and deleting take no
+`project` scope. The `coordinator` scope is refused everywhere.
+
 **Response:** `200`
 
 ```json

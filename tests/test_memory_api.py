@@ -60,7 +60,9 @@ class _InjectAuthMiddleware(BaseHTTPMiddleware):
 
 @pytest.fixture
 def storage(tmp_path):
-    return SQLiteBackend(str(tmp_path / "test.db"))
+    made = SQLiteBackend(str(tmp_path / "test.db"))
+    made.register_workstream("ws1", user_id="test-user")
+    return made
 
 
 @pytest.fixture
