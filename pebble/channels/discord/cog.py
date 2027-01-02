@@ -544,7 +544,7 @@ class MessageCog:
 
     async def _cmd_link(self, interaction: discord.Interaction, token: str) -> None:
         """Link a Discord user to a turnstone account via API token."""
-        from pebble.core.auth import hash_token
+        from pebble.core.auth import hash_token, token_expired
 
         if not self._allow_link_attempt(str(interaction.user.id)):
             log.warning(
@@ -574,7 +574,7 @@ class MessageCog:
         token_hash = hash_token(token)
         token_record = await asyncio.to_thread(self.ts.storage.get_api_token_by_hash, token_hash)
 
-        if token_record is None:
+        if token_record is None or token_expired(token_record):
             await interaction.response.send_message(
                 "Invalid token. Please provide a valid Turnstone API token.",
                 ephemeral=True,
@@ -621,7 +621,7 @@ class MessageCog:
 
     async def _cmd_global_link(self, interaction: discord.Interaction, token: str) -> None:
         """Link an API token for the entire server (guild-level)."""
-        from pebble.core.auth import hash_token
+        from pebble.core.auth import hash_token, token_expired
 
         guild_id = interaction.guild_id
         if guild_id is None:
@@ -642,7 +642,7 @@ class MessageCog:
         token_hash = hash_token(token)
         token_record = await asyncio.to_thread(self.ts.storage.get_api_token_by_hash, token_hash)
 
-        if token_record is None:
+        if token_record is None or token_expired(token_record):
             await interaction.response.send_message(
                 "Invalid token. Please provide a valid Turnstone API token.",
                 ephemeral=True,

@@ -36,8 +36,10 @@ from slack_sdk.web.async_client import AsyncWebClient
 
 from pebble.channels._config import MAX_NOTIFY_TRACKING
 from pebble.channels._formatter import (
+    IN_PEBBLE,
     TOO_LONG_TO_SHOW,
     chunk_message,
+    in_pebble,
     only_a_person,
     whole_call,
 )
@@ -594,7 +596,7 @@ class TurnstoneSlackBot:
 
     async def _handle_link(self, slack_channel: str, slack_user_id: str, token: str) -> None:
         """Link the caller's Slack ID to the Turnstone user that owns *token*."""
-        from pebble.core.auth import hash_token
+        from pebble.core.auth import hash_token, token_expired
 
         if not self._allow_link_attempt(slack_user_id):
             log.warning("slack.link_rate_limited", slack_user_id=slack_user_id)
@@ -626,7 +628,7 @@ class TurnstoneSlackBot:
             return
 
         record = await asyncio.to_thread(self.storage.get_api_token_by_hash, hash_token(token))
-        if record is None or not record.get("user_id"):
+        if record is None or token_expired(record) or not record.get("user_id"):
             # Generic failure message — don't leak whether the token
             # existed but was e.g. revoked.
             await self._client.chat_postEphemeral(
@@ -1284,6 +1286,8 @@ class TurnstoneSlackBot:
             "action_id": "ts_approve",
             "value": f"{ws_id}|{correlation_id}",
         }
+        elsewhere = in_pebble(items)
+        hint = {"type": "context", "elements": [{"type": "mrkdwn", "text": IN_PEBBLE}]}
         blocks = [
             {
                 "type": "section",
@@ -1292,10 +1296,11 @@ class TurnstoneSlackBot:
                     "text": "\n".join(["*Tool Approval Required*", *why, *tool_lines]),
                 },
             },
+            *([hint] if elsewhere else []),
             {
                 "type": "actions",
                 "elements": [
-                    *([approve] if whole else []),
+                    *([approve] if whole and not elsewhere else []),
                     {
                         "type": "button",
                         "text": {"type": "plain_text", "text": "Deny"},

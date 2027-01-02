@@ -18,6 +18,10 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **`/link` and `/global-link` refuse a token that has expired.**
+- **Discord and Slack: the card of a call that only one person may approve has no "Approve"
+  button any more**, because pebble does not take that yes from a bot. It says to approve it
+  in pebble.
 - **Only the owner of a chat changes its `/instructions` and its `/skill`.** They hold for
   everybody who writes there.
 - **In a shared chat the agent works with the memories of whoever is writing**, not with those

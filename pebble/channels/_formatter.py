@@ -135,6 +135,16 @@ def format_approval_request(items: list[dict[str, Any]]) -> tuple[str, bool]:
     return "\n".join(lines), whole
 
 
+# Said on a card for one person's own devices or data: pebble takes the yes only from them,
+# signed in there, so a button here could not work.
+IN_PEBBLE = "Approve this in pebble. Here you can only refuse it."
+
+
+def in_pebble(items: list[dict[str, Any]]) -> bool:
+    """Whether pebble takes the yes only from one person, and so not from a bot."""
+    return any(item.get("approver") and item.get("needs_approval") for item in items)
+
+
 def only_a_person(items: list[dict[str, Any]]) -> bool:
     """Whether nothing set up beforehand may say yes: a bot then always shows the card."""
     return any(item.get("every_time") for item in items)
