@@ -1103,11 +1103,12 @@ function _setLauncherKind(mode, focus) {
 function _applyLauncherFields() {
   if (!_homeCoordComposer) return;
   const interactive = _launcherKind === "interactive";
+  const agent = window.TS_AGENT ? window.TS_AGENT.name() : "";
   _homeCoordComposer.setPlaceholder(
     _launcherMode === "dispatcher"
       ? "What should be built? The dispatcher binds a repo and delegates to a coding agent."
       : _launcherMode === "chat"
-        ? "Ask anything"
+        ? `Ask ${agent ? agent + " " : ""}anything`
         : interactive
           ? "What do you want to work on?"
           : "What should this coordinator orchestrate?",
@@ -1724,6 +1725,8 @@ function _mountHomeCoordComposer() {
       submitHomeCoord(text);
     },
   });
+  if (window.TS_AGENT)
+    window.TS_AGENT.names(_homeCoordComposer.inputEl, _applyLauncherFields);
   _initHomeVoice();
 }
 

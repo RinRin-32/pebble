@@ -49,6 +49,7 @@ import {
 } from "/shared/conversation.js";
 import { redactCredentials } from "/shared/redact_credentials.js";
 import { ProcessController, TodoDock } from "/shared/process_view.js";
+import { namesAgent } from "/shared/agent_name.js";
 import { ApprovalMode } from "/shared/approval_mode.js";
 import {
   createQueueController,
@@ -275,6 +276,9 @@ function createCoordinatorPane(root, wsId, opts) {
     touchEnterSends: true,
     dragDrop: { targetEl: coordMain, dropClass: "coord-drop-target" },
   });
+  namesAgent(composer.inputEl, (name) =>
+    composer.setPlaceholder(`Message ${name || "the coordinator"}\u2026`),
+  );
   const approval = new ApprovalMode(
     () =>
       "/v1/api/route/workstreams/" +
@@ -737,6 +741,10 @@ function createCoordinatorPane(root, wsId, opts) {
       // path continue to carry the tool name.
       el.setAttribute("data-ts-role", opts.label);
       el.setAttribute("aria-label", opts.label);
+      if (opts.label === "assistant")
+        namesAgent(el, (name) =>
+          el.setAttribute("aria-label", name || "assistant"),
+        );
     }
     const body = document.createElement("div");
     body.className = "msg-body";

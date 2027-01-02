@@ -253,6 +253,57 @@
     ["dark", "Dark"],
   ];
 
+  // ----- The name of one's agent -----
+  const AGENT_NAME = "/v1/api/agent-name";
+
+  function nameCard(state) {
+    const name = input("text", state.name, {
+      placeholder: state.default,
+      autocomplete: "off",
+      spellcheck: "false",
+    });
+    const row = line(
+      "Agent name",
+      `What your agent is called in your chats, up to ${state.max_length} characters. Empty: ${state.default}.`,
+      name,
+    );
+    if (!state.may_change) {
+      name.disabled = true;
+      return card(row, note("You are signed in for reading only, so you cannot change it."));
+    }
+    const save = async () => {
+      pointOut(null, [name]);
+      try {
+        const saved = await ask(AGENT_NAME, "PUT", { name: name.value });
+        name.value = saved.name;
+        window.TS_AGENT.set(saved.name);
+        showToast("Saved");
+      } catch (err) {
+        err.input = name;
+        pointOut(err, [name]);
+        throw err;
+      }
+    };
+    const [problem, buttons] = saving("Save", save);
+    name.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.isComposing) buttons.firstChild.click();
+    });
+    return card(row, problem, buttons);
+  }
+
+  function renderAgentName(box) {
+    ask(AGENT_NAME).then(
+      (state) =>
+        box.replaceChildren(
+          nameCard(state),
+          note(
+            "For you, on all your devices. The agent itself learns a new name in new chats; one that is open may still go by the old one.",
+          ),
+        ),
+      () => box.replaceChildren(note("Could not load the name of your agent")),
+    );
+  }
+
   function renderGeneral(root) {
     const look = el("div", "set-seg");
     look.setAttribute("role", "radiogroup");
@@ -266,6 +317,7 @@
     menu.addEventListener("change", () =>
       window.TS_SHELL.setSideMenu(menu.checked),
     );
+    const agent = el("div", "set-after-note");
     root.append(
       card(
         row(
@@ -279,7 +331,9 @@
         ]),
       ),
       note("For this browser only."),
+      agent,
     );
+    renderAgentName(agent);
   }
 
   // ----- GitHub -----

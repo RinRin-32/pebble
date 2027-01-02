@@ -11,6 +11,7 @@ rather than silently swallowed.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 from pebble.core.log import get_logger
@@ -575,7 +576,9 @@ def list_skills_by_activation(
 
 
 def set_workstream_alias(ws_id: str, alias: str) -> bool:
-    """Set a human-friendly alias. Returns False if alias is taken."""
+    """Set a human-friendly alias. Returns False if it is taken, or looks like an id."""
+    if re.fullmatch(r"[0-9a-f]{32}", alias.strip(), re.IGNORECASE):
+        return False
     try:
         return get_storage().set_workstream_alias(ws_id, alias)
     except Exception:

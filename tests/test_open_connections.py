@@ -193,7 +193,7 @@ def test_a_pane_that_goes_on_with_another_chat(chat: Any, monkeypatch: Any) -> N
     assert may("alice") == (None, False)
     monkeypatch.setattr(store, "get_workstream", look)
     store.delete_workstream(held)
-    assert may("alice") == (False, False)
+    assert may("alice") == (False, False) and may("gateway", "service") == (True, True)
     chat.session.ws_id = CHAT
     assert may("bob") == (True, True)
 

@@ -47,7 +47,7 @@ from pebble.console.coordinator_client import load_task_envelope
 from pebble.console.history import list_history, set_pin
 from pebble.console.metrics import ConsoleMetrics
 from pebble.console.router import ConsoleRouter
-from pebble.core import approval_mode
+from pebble.core import agent_name, approval_mode
 from pebble.core.access import AUTO_APPROVE_SETTING, NEEDS_FULL_ACCESS, may_auto_approve
 from pebble.core.audit import record_audit
 from pebble.core.auth import (
@@ -2576,13 +2576,9 @@ async def route_create(request: Request) -> Response:
         data = resp.json()
         data["node_url"] = ref.url
         # Audit attribution — multipart sets ``ws_id`` from the query
-        # string; JSON sets it on the body (or carries ``resume_ws``
-        # for a rehydrate).  Either way, this is the workstream the
-        # caller actually landed on.
-        if is_multipart:
-            audit_ws_id = ws_id
-        else:
-            audit_ws_id = body.get("ws_id") or body.get("resume_ws", "") or ""
+        # string; otherwise the node names the new chat.  Never the one in
+        # ``resume_ws``: the caller may not be allowed to know where it is.
+        audit_ws_id = ws_id if is_multipart else str(body.get("ws_id") or data.get("ws_id") or "")
         # Return the storage-authoritative node_id so subsequent
         # inspect / list calls agree on the binding.  ``ref.node_id`` is
         # the rendezvous target AT SPAWN TIME — stale once membership
@@ -15473,6 +15469,7 @@ def create_app(
                         approval_mode.default_handler,
                         methods=["GET", "PUT"],
                     ),
+                    Route("/api/agent-name", agent_name.handler, methods=["GET", "PUT"]),
                     Route(
                         "/api/route/workstreams/{ws_id}/cancel",
                         route_proxy,

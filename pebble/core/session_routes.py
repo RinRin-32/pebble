@@ -43,6 +43,7 @@ from pebble.core.session_ui_base import AutoApproveReason
 from pebble.core.workstream import (
     INTERJECTION_CAP_CHARS,
     PENDING_SENDS_MAX,
+    WorkstreamKind,
     _PendingSend,
 )
 
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from pebble.core.session import ChatSession
     from pebble.core.session_manager import SessionManager
     from pebble.core.session_ui_base import SessionUIBase
-    from pebble.core.workstream import Workstream, WorkstreamKind
+    from pebble.core.workstream import Workstream
 
 log = get_logger(__name__)
 
@@ -2631,6 +2632,19 @@ def make_create_handler(
             if err_validate is not None:
                 return err_validate
 
+        # A new chat never takes the id of one that is there.
+        new_id = body.get("ws_id")
+        if isinstance(new_id, str) and new_id:
+            from pebble.core.storage._registry import get_storage as _get_storage
+
+            try:
+                taken = await asyncio.to_thread(_get_storage().get_workstream, new_id)
+            except Exception:
+                log.warning("ws.create.id_lookup_failed", exc_info=True)
+                return JSONResponse({"error": "storage unavailable"}, status_code=503)
+            if taken is not None:
+                return JSONResponse({"error": "ws_id is already in use"}, status_code=409)
+
         # --- Skill resolution --------------------------------------------
         # Both kinds resolve a body ``skill`` field through
         # ``get_skill_by_name`` to the skill_data dict + the next
@@ -2654,6 +2668,36 @@ def make_create_handler(
         body_skill_raw = body.get("skill") or ""
         body_skill = body_skill_raw.strip() if isinstance(body_skill_raw, str) else ""
         resume_ws_id_raw = body.get("resume_ws") or ""
+        # Checked once, here; always set, so a caller cannot send it.
+        body["_resume_target"] = ""
+        source: dict[str, Any] | None = None
+        if isinstance(resume_ws_id_raw, str) and resume_ws_id_raw:
+            from pebble.core.web_helpers import readable_workstream
+
+            source = await asyncio.to_thread(
+                readable_workstream,
+                request,
+                resume_ws_id_raw,
+                person=enforcement_uid,
+                kind=mgr.kind,
+            )
+            body["_resume_target"] = source["ws_id"] if source else ""
+        if source and mgr.kind == WorkstreamKind.INTERACTIVE:
+            # A copy stays in the project of the original, so nobody sees more than before.
+            from pebble.core.auth import ensure_project_attachable
+
+            project_id = source.get("project_id") or ""
+            denied = await asyncio.to_thread(ensure_project_attachable, enforcement_uid, project_id)
+            if denied is not None and denied[0] != 400:  # 400: the project is gone
+                return JSONResponse(
+                    {
+                        "error": "this chat is in a project where you may not create chats,"
+                        " so it cannot be copied"
+                    },
+                    status_code=403,
+                )
+            if project_id and denied is None:
+                body["project_id"] = project_id
         skill_data: dict[str, Any] | None = None
         applied_skill_version = 0
 
@@ -2750,12 +2794,11 @@ def make_create_handler(
                 # was authored under — never a fresh default.  A corrupt
                 # stamp is a loud 400, mirroring the rehydrate contract; an
                 # unstamped (legacy) source forks unstamped.
-                from pebble.core.memory import resolve_workstream
                 from pebble.core.personas import snapshot_from_config
                 from pebble.core.storage._registry import get_storage as _get_storage
 
                 _st = _get_storage()
-                resume_target = await asyncio.to_thread(resolve_workstream, resume_ws_id_raw)
+                resume_target = body["_resume_target"]
                 if _st is not None and resume_target:
                     try:
                         persona_snapshot = snapshot_from_config(
@@ -3184,54 +3227,11 @@ async def _collect_saved_rows(
     """
     import asyncio
 
-    from pebble.core.auth import WorkstreamProjectVisibility
-    from pebble.core.memory import list_workstreams_with_history
+    from pebble.core.web_helpers import readable_workstreams
 
-    visibility = WorkstreamProjectVisibility.for_request(request)
-
-    def _fetch_visible_rows() -> list[Any]:
-        """Page through storage until 50 visible rows (or exhaustion).
-
-        The visibility filter runs post-SQL, so a plain LIMIT-then-filter
-        would silently shrink the window whenever recently-updated rows
-        belong to private projects the caller can't see — their own rows
-        at position 51+ would never surface. Paging with OFFSET restores
-        the 'top-50 most-recent VISIBLE' contract. Runs entirely in the
-        worker thread: both the query and the per-row project lookups
-        are storage I/O. Bounded at 20 pages (1000 rows scanned) as a
-        runaway guard; hitting it is logged, not silent.
-        """
-        visible: list[Any] = []
-        offset = 0
-        page = 50
-        max_pages = 20
-        for _ in range(max_pages):
-            batch = list_workstreams_with_history(
-                limit=page,
-                kind=cfg.list_kind,
-                user_id=None,
-                state=cfg.saved_state_filter,
-                offset=offset,
-            )
-            for row in batch:
-                # project_id / owner are the SELECT tail — see the column
-                # order comment below.
-                if visibility.ws_visible(row[15], ws_owner=row[16] or ""):
-                    visible.append(row)
-                    if len(visible) >= 50:
-                        return visible
-            if len(batch) < page:
-                return visible
-            offset += page
-        log.info(
-            "ws.saved.visibility_scan_capped kind=%s scanned=%d visible=%d",
-            cfg.list_kind,
-            max_pages * page,
-            len(visible),
-        )
-        return visible
-
-    rows = await asyncio.to_thread(_fetch_visible_rows)
+    rows = await asyncio.to_thread(
+        readable_workstreams, request, limit=50, kind=cfg.list_kind, state=cfg.saved_state_filter
+    )
 
     # Coord-only: exclude ws_ids currently in the warm pool.
     loaded: set[str] = set()

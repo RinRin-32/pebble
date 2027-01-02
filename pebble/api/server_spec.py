@@ -15,6 +15,7 @@ from pebble.api.schemas import (
     AuthSetupResponse,
     AuthStatusResponse,
     AuthWhoamiResponse,
+    CommandResponse,
     ErrorResponse,
     StatusResponse,
 )
@@ -136,7 +137,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "POST",
         "Execute a slash command",
         request_model=CommandRequest,
-        response_model=StatusResponse,
+        response_model=CommandResponse,
         # 409 = worker slot busy (deliberate loud refusal); 503 = the
         # command worker could not be started (thread exhaustion — retry
         # shortly; the command did NOT run).
@@ -467,6 +468,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
                 "limit", "Max results (default 100, max 200)", schema_type="integer", default=100
             ),
         ],
+        error_codes=[400, 403, 404, 503],
         tags=["Memories"],
     ),
     EndpointSpec(
@@ -475,7 +477,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "Save (upsert) a structured memory",
         request_model=SaveMemoryRequest,
         response_model=MemoryInfo,
-        error_codes=[400],
+        error_codes=[400, 403, 404, 503],
         tags=["Memories"],
     ),
     EndpointSpec(
@@ -484,6 +486,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
         "Search structured memories by query",
         request_model=SearchMemoriesRequest,
         response_model=ListMemoriesResponse,
+        error_codes=[400, 403, 404, 503],
         tags=["Memories"],
     ),
     EndpointSpec(
@@ -495,7 +498,7 @@ SERVER_ENDPOINTS: list[EndpointSpec] = [
             QueryParam("scope", "Scope (default: global)"),
             QueryParam("scope_id", "Scope identifier"),
         ],
-        error_codes=[404],
+        error_codes=[400, 403, 404, 503],
         tags=["Memories"],
     ),
     # --- Admin settings ---

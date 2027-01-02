@@ -19,6 +19,8 @@ pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not a
 
 def _run(tmp_path: Path, script: str) -> Any:
     module = tmp_path / "voice.mjs"
+    shutil.copy(_SHARED / "agent_name.js", tmp_path)
+    (tmp_path / "package.json").write_text('{"type":"module"}')
     module.write_text((_SHARED / "voice.js").read_text(encoding="utf-8"), encoding="utf-8")
     code = f"import * as v from {json.dumps(module.as_uri())};\n{script}"
     result = subprocess.run(

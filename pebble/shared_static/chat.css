@@ -353,6 +353,11 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+/* In a chat the hint is one line; with a long name it ends at the edge, not in half a line. */
+.composer-input[rows="1"]:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+}
 .composer-input::placeholder {
   color: var(--fg-dim);
   opacity: 0.7;
@@ -1956,6 +1961,22 @@
   padding: 4px 2px;
   background: none;
   border: none;
+}
+/* The person's own name for their agent (agent_name.js), once for answers that
+   follow each other.  Long names are cut, a name never breaks the line. */
+[data-agent-named] .msg.assistant::before {
+  content: var(--agent-name);
+  overflow: hidden;
+  max-width: 100%;
+  margin-bottom: 2px;
+  color: var(--ink-3);
+  font: 600 12px/1.5 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+[data-agent-named] .msg.assistant:not(.pb-folded) + .msg.assistant::before {
+  content: none;
 }
 .msg.assistant .msg-body pre {
   margin: 8px 0;

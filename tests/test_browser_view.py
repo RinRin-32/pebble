@@ -1059,7 +1059,7 @@ def test_the_console_relays_as_the_user(container: Any) -> None:
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
 def test_marks_land_on_the_picture_or_nowhere(tmp_path: Path) -> None:
-    for name in ("browser_view", "browser_input", "redact_credentials"):
+    for name in ("browser_view", "browser_input", "redact_credentials", "agent_name"):
         shutil.copy(SHARED / f"{name}.js", tmp_path / f"{name}.js")
     (tmp_path / "package.json").write_text('{"type":"module"}')
     code = f"""

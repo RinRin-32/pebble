@@ -92,6 +92,8 @@
  *       command window can close inside it; the response arms settle
  *       every unbound chip, so the sweep never needs to).
  */
+
+import { agentName } from "./agent_name.js";
 export function createQueueController(opts) {
   if (!opts || !opts.messagesEl)
     throw new Error("createQueueController: messagesEl required");
@@ -624,7 +626,7 @@ export function settleSendResponse(queue, data, ctx) {
   if (status === "attachments_busy") {
     if (ctx.queuedEl) queue.remove(ctx.queuedEl);
     ctx.renderError(
-      "Attachments can't be sent while the assistant is working. " +
+      `Attachments can't be sent while ${agentName() || "the assistant"} is working. ` +
         "Send a text-only message now, or wait and resend with attachments.",
     );
     return;
