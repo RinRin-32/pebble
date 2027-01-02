@@ -18,6 +18,11 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 
 ### Security
 
+- **The memories API gives each person what they may see**: the general memories, their own,
+  and those of a chat or project that they may open. This holds for listing, searching, saving
+  and deleting. Without a `scope` it lists the general ones and one's own. An unknown chat is
+  now a 404 and not an empty list, a chat or project needs its `scope_id`, and the
+  `coordinator` scope is refused.
 - **Copying, resuming, searching, listing and deleting chats follow the same rule as opening
   them**, also in the slash commands. `/history` and `/workstreams` answer only the person who
   asked (`info` in the response of `/api/command`). A copy stays in the project of the original,

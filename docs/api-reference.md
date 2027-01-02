@@ -1641,9 +1641,14 @@ List structured memories with optional filters. Requires `read` scope.
 | Parameter  | Type   | Required | Default | Description                  |
 |------------|--------|----------|---------|------------------------------|
 | `type`     | string | no       | `""`    | Filter by memory type (user, project, feedback, reference) |
-| `scope`    | string | no       | `""`    | Filter by scope (global, workstream, user) |
+| `scope`    | string | no       | `""`    | Filter by scope (global, workstream, user, project) |
 | `scope_id` | string | no       | `""`    | Scope qualifier. Auto-resolved for `scope=user` when auth is active. |
 | `limit`    | int    | no       | `100`   | Max results (capped at 200)  |
+
+Without `scope` the answer has the general memories and the caller's own. Those of a
+workstream or a project need its `scope_id`, and the caller has to be allowed to open it;
+otherwise, and when there is none, the answer is `404`.
+The same rule holds for the other memory routes below.
 
 **Response:**
 
@@ -1715,7 +1720,10 @@ create, `200` on update.
 
 | Status | Condition                                              |
 |--------|--------------------------------------------------------|
-| 400    | Missing name, empty content, invalid type/scope, name too long, content too long |
+| 400    | Missing name, empty content, invalid type/scope, missing `scope_id`, name too long, content too long |
+| 403    | `scope_id` of another person                           |
+| 404    | No such workstream, or the caller may not open it      |
+| 503    | The database does not answer                           |
 
 ---
 
