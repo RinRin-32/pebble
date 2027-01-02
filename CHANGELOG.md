@@ -19,7 +19,8 @@ Earlier stable lines (`stable/1.6`, `stable/1.5`) are frozen.
 ### Security
 
 - **A chat is deleted for good only by its owner or an administrator**, and only the owner takes
-  back messages that somebody else wrote. Everybody still takes back their own. The page says
+  back messages that somebody else wrote, or sends them again. Everybody still does it with
+  their own. The page says
   why if it does not work.
 - **`/link` and `/global-link` refuse a token that has expired.**
 - **Each `/orchestrate` has its own coordinator memories**, which are deleted with it. What is

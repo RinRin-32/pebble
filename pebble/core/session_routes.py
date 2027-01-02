@@ -1695,6 +1695,16 @@ def make_retry_handler(
         if session is None or ui is None:
             return JSONResponse({"error": "No session"}, status_code=400)
 
+        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
+
+        acting_uid = auth_user_id(request)
+        # It takes the last message back and sends it again.
+        if not await asyncio.to_thread(session.may_rewind, 1, acting_uid):
+            return JSONResponse(
+                {"error": "Only the owner of the chat can send messages of others again"},
+                status_code=403,
+            )
+
         with ws._lock:
             if ws._worker_running:
                 if hasattr(ui, "_enqueue"):
@@ -1706,9 +1716,6 @@ def make_retry_handler(
         # re-send dispatches (the per-kind ``dispatch_retry`` closure
         # calls ``send()`` without identity kwargs). getattr-guarded so
         # per-kind session stubs without the method keep working.
-        from pebble.core.web_helpers import auth_user_id, person_id, writes_for
-
-        acting_uid = auth_user_id(request)
         bind_acting = getattr(session, "bind_acting_user", None)
         if acting_uid and callable(bind_acting):
             bind_acting(acting_uid)

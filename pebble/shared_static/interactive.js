@@ -2882,9 +2882,13 @@ class Pane {
         encodeURIComponent(this.wsId) +
         "/retry",
       { method: "POST" },
-    ).catch((err) => {
-      this.addErrorMessage("Retry failed: " + err.message);
-    });
+    )
+      .then(async (r) => {
+        if (!r.ok) throw new Error(await this._whyNot(r));
+      })
+      .catch((err) => {
+        this.addErrorMessage("Retry failed: " + err.message);
+      });
   }
 
   // Path-keyed rewind (#549) by absolute turn count. Shared by the

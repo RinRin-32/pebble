@@ -174,3 +174,21 @@ def test_the_route_asks(app_client: Any, person: str, status: int) -> None:
     assert client.post(url, json={"turns": 2}, headers=_auth(person)).status_code == status
     assert len(session.messages) == (0 if status == 200 else 2)
     assert client.post(url, json={"turns": 1}, headers=_auth(person)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("writer", "person", "status"),
+    [("bob", "alice", 200), ("bob", "bob", 200), ("bob", "carol", 403), ("alice", "bob", 403)],
+)
+def test_sending_the_last_message_again(
+    app_client: Any, writer: str, person: str, status: int
+) -> None:
+    client, mgr = app_client
+    ws = mgr.create(user_id="alice", name="x")
+    session = make_session(ws_id=ws.id, user_id="alice")
+    session.ui, session.send = ws.ui, lambda *_a, **_k: None
+    _talk(session, writer)
+    ws.session = session
+    got = client.post(f"/v1/api/workstreams/{ws.id}/retry", headers=_auth(person))
+    assert got.status_code == status, got.text
+    assert len(session.messages) == (0 if status == 200 else 1)

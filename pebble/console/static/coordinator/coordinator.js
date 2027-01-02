@@ -4841,9 +4841,13 @@ function createCoordinatorPane(root, wsId, opts) {
     authFetch("/v1/api/workstreams/" + encodeURIComponent(wsId) + "/retry", {
       method: "POST",
       credentials: "include",
-    }).catch((err) => {
-      appendText("error", "Retry failed: " + err.message);
-    });
+    })
+      .then(async (r) => {
+        if (!r.ok) throw new Error(await _whyNot(r));
+      })
+      .catch((err) => {
+        appendText("error", "Retry failed: " + err.message);
+      });
   }
 
   function _editAndResend(msgEl, newText) {
